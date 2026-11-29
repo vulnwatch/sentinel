@@ -178,11 +178,14 @@ Manual-zone exit is an explicit composition owned by `ticket_service`; see
 authoritative common finalization. Each public exit workflow prepares the
 `Analysis` floor, then the private helper converges Product eligibility and
 calls this module's `reconcile_ticket_status()` exactly once as its final
-database mutation, with the original manual-zone status as `previous_status`
-and the same UTC `evaluation_date`. The primitive records the real transition
-and registers one transaction-local Ticket convergence effect for every
-successful manual-zone exit, including when the final evaluated status is
-`Resolved`.
+database mutation, with the same UTC `evaluation_date`. It passes the original
+manual-zone status as `previous_status`, so that the primitive records the
+real transition and registers one transaction-local Ticket convergence effect,
+except after a user's reopen, which records its own transition from `Ignored`
+to the `Analysis` floor: that reconciliation receives no `previous_status` and
+records only a gate result above the floor, and the helper registers the
+effect. Every successful manual-zone exit registers one effect, including when
+the final evaluated status is `Resolved`.
 
 ## `reconcile_ticket_status()`
 
@@ -256,7 +259,8 @@ beyond status changes.
 5. **Post-transition Ticket convergence registration**:
    - Resolve `effective_previous`: use `previous_status` parameter if
       provided (manual-zone exits finalized by
-      `ticket_service._complete_manual_zone_exit()`), otherwise
+      `ticket_service._complete_manual_zone_exit()` other than a user's
+      reopen), otherwise
      capture the ticket's status before gate evaluation as a local
      variable at the start of the function (regression cases)
     - Resolve `new_status`: the status determined by step 2 (regardless of
@@ -295,7 +299,10 @@ beyond status changes.
      before invoking reconcile; step 4 sees no change but step 5
      correctly detects the manual-zone exit via `previous_status`.
      Registration follows the preserved source status;
-     it does not re-check Ticket status after registration.
+     it does not re-check Ticket status after registration. After a user's
+     reopen, which passes no `previous_status`, this step registers nothing
+     for the exit and `_complete_manual_zone_exit()` registers the effect
+     itself (see Manual-zone exit composition).
    - **Registration deduplication**: recursive reconciliation within the same
      caller-owned transaction registers at most one Ticket convergence effect
      for the Ticket (see the registration lifecycle below). Duplicate
@@ -380,6 +387,12 @@ record the real transition origin (e.g., `old_value = Ignored`) rather
 than the intermediate `Analysis` value. Passing
 `previous_status = Ignored` records the correct semantic transition
 (e.g., `Ignored → Analyzed` rather than `Analysis → Analyzed`).
+
+A user's reopen is the exception: it records the acting user's
+`Ignored → Analysis` itself, so `_complete_manual_zone_exit()` passes no
+`previous_status`, and a promotion is the derived `Analysis → Analyzed` or
+`Analysis → Resolved` (`ticket-service.md`, `reopen_from_ignored()`). The
+system reopen and `revert_duplicate()` pass it.
 
 ### Multiple invocations within a transaction
 

@@ -1340,8 +1340,11 @@ and prepare the Ticket at the `Analysis` floor. Entry points and lower services
 never call it directly.
 
 Its semantic inputs are the caller-owned session, the locked Ticket already at
-`Analysis`, the preserved `original_status`, and one UTC `evaluation_date`.
-For `original_status = Duplicated`, `duplicate_of_id` must already be `NULL`.
+`Analysis`, the preserved `original_status`, one UTC `evaluation_date`, and
+whether the caller has already recorded the transition from `original_status`
+to the `Analysis` floor, which only a user's reopen does
+(`reopen_from_ignored()`, step 4). For `original_status = Duplicated`,
+`duplicate_of_id` must already be `NULL`.
 
 **Behavioral steps**:
 
@@ -1350,19 +1353,27 @@ For `original_status = Duplicated`, `duplicate_of_id` must already be `NULL`.
    current persisted assessment, setting, threshold, lifecycle, override, and
    Product inputs; it neither reacquires the Ticket lock nor assigns or
    reconciles.
-2. Call `ticket_mutations.reconcile_ticket_status()` exactly once with
-   `previous_status=original_status` and the same `evaluation_date`.
-3. Ensure the reconciliation result has registered one transaction-local
-   Ticket convergence effect for this successful manual-zone exit, including
-   when the evaluated result is `Resolved`.
+2. Call `ticket_mutations.reconcile_ticket_status()` exactly once with the same
+   `evaluation_date`. When the floor transition is not yet recorded, pass
+   `previous_status=original_status`, so that the one system `status_change`
+   records the transition from the source status to the evaluated status, the
+   `Analysis` floor included. When it is recorded, pass no `previous_status`,
+   so that the reconciliation records a system `status_change` from
+   `Analysis` only for an `Analyzed` or `Resolved` result.
+3. Ensure that one transaction-local Ticket convergence effect is registered
+   for this successful manual-zone exit, including when the evaluated result is
+   `Resolved`. The reconciliation registers it when it receives
+   `previous_status`; otherwise this helper registers it, after the
+   reconciliation.
 
 Changed automatic Product events use the system actor,
 `reason = reactivation`, and ascending `TicketPackageProduct.id` order. Any
-assignment-eligibility sanitation event follows those Product events; the final
-`status_change` remains last. The helper performs no CVE write or CVE lock,
-external I/O, Redis command, task publication, commit, or rollback. Any
-settings, database, eligibility, audit, flush, or reconciliation error escapes
-and rolls back the complete caller-owned transaction.
+assignment-eligibility sanitation event follows those Product events; a final
+gate `status_change`, when one is recorded, remains last. The helper performs
+no CVE write or CVE lock, external I/O, Redis command, task publication,
+commit, or rollback. Any settings, database, eligibility, audit, flush, or
+reconciliation error escapes and rolls back the complete caller-owned
+transaction.
 
 ### `reopen_from_ignored()`
 
@@ -1400,18 +1411,29 @@ composition.
    `Resolved` result retains it.
 4. Set `status = Analysis` and clear `ignore_reason` to `NULL` consecutively
    before any operation that may flush, so that both values are written
-   together under `chk_ticket_ignore_reason_status_coherence`. Then call
-   `_complete_manual_zone_exit()` with the preserved source status and date and
+   together under `chk_ticket_ignore_reason_status_coherence`. For a non-null
+   actor, then create the acting user's `status_change` with
+   `old_value = "Ignored"`, `new_value = "Analysis"`, `comment = NULL`, and
+   `detail = NULL`, whether or not step 3 assigned the actor. Then call
+   `_complete_manual_zone_exit()` with the preserved source status and date,
+   stating for a non-null actor that the floor transition is recorded, and
    return the resulting Ticket. Its final status is `Analysis`, `Analyzed`, or
    `Resolved` from current gate inputs.
 
-**Audit events**: optional actor assignment, zero or more system-attributed
-`product_eligibility_changed` events, optional assignment-eligibility sanitation
-`assignment`, then one system-attributed
-`status_change` from `Ignored` to the final evaluated status. All comments are
-`NULL` except a sanitation assignment's canonical unassignment comment. The
-cleared reason creates no event of its own, and the final `status_change` has
-`detail = NULL`.
+**Audit events**: a user's reopen records, in this order, the optional
+acting-user `assignment` of step 3, the acting-user `status_change` from
+`Ignored` to `Analysis`, zero or more system-attributed
+`product_eligibility_changed` events, the optional assignment-eligibility
+sanitation `assignment`, and, when the final evaluated status is `Analyzed` or
+`Resolved`, one system-attributed `status_change` from `Analysis` to it. The
+user's `status_change` names who reopened the Ticket even when the assignee
+does not change. The system reopen records zero or more system-attributed
+`product_eligibility_changed` events, the optional sanitation `assignment`, and
+then one system-attributed `status_change` from `Ignored` to the final
+evaluated status, so that every event of it is a system event. All comments
+are `NULL` except a sanitation assignment's canonical unassignment comment.
+The cleared reason creates no event of its own, and every `status_change` of a
+reopen has `detail = NULL`.
 
 **Locking and transaction**: a consumer invocation retains its acting User `FOR
 SHARE` and Ticket `FOR UPDATE` locks through assignment, package convergence,
@@ -1427,8 +1449,9 @@ Ticket remains the unique association of the locked CVE, that its status is
 existing system form with `ticket_id` and the caller-supplied
 `evaluation_date`. Step 1 reselects the same Ticket `FOR UPDATE`; that
 same-transaction re-lock is a no-op and does not invert the already-held
-CVE-then-Ticket order. The remaining behavior, audit, convergence registration,
-and exception contracts are identical. If locked-current status is not
+CVE-then-Ticket order. The remaining behavior, convergence registration, and
+exception contracts are identical, and the audit events are those of the system
+reopen above. If locked-current status is not
 `Ignored`, or its reason is not `cve_rejected`, `cve_service` does not invoke
 this boundary and the Ticket keeps its status and reason. The system form does
 not check the reason itself; a direct invalid invocation on a Ticket that is
@@ -2312,8 +2335,13 @@ behavior of `ticket_service` operations:
    as `old_value` and `NULL` as `new_value`. For reopen, force the same
    autoflush and prove that the cleared `ignore_reason` and the `Analysis`
    floor are flushed together without violating
-   `chk_ticket_ignore_reason_status_coherence`, for every reason, and that the
-   final `status_change` has `detail = NULL`
+   `chk_ticket_ignore_reason_status_coherence`, for every reason, and that
+   every `status_change` of the reopen has `detail = NULL`. A user's reopen
+   records its acting-user `Ignored → Analysis` before the package boundary
+   and reconciles without `previous_status`; the system reopen reconciles with
+   `previous_status = Ignored`; both register exactly one convergence effect.
+   The exact event sequences of both forms are covered by
+   `ticket-audit-log.md` (Testing Requirements, 33)
 11. **Manual-zone convergence registration**: both exit workflows register one
      transaction-local Ticket convergence effect for final `Analysis`,
      `Analyzed`, and `Resolved`; registration is deduplicated per Ticket in one
