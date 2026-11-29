@@ -1668,25 +1668,40 @@ class TestReactivationRace:
             created_event("NVD", V31_CRITICAL),
             severity_event(None, "Medium"),
         ]
+        # The direct acting-user exit event: the revert's `duplicate_removed`,
+        # or the reopen's `status_change` to the `Analysis` floor, after
+        # which the reconciliation records only a higher result, from
+        # `Analysis`.
         exit_prefix = [
             assignment_event(actor),
-            *(
-                [
-                    EventRow(
-                        "duplicate_removed",
-                        actor.id,
-                        format_ticket_id(target.sequence_id),
-                        None,
-                        None,
-                        None,
-                    )
-                ]
+            (
+                EventRow(
+                    "duplicate_removed",
+                    actor.id,
+                    format_ticket_id(target.sequence_id),
+                    None,
+                    None,
+                    None,
+                )
                 if target is not None
-                else []
+                else EventRow(
+                    "status_change",
+                    actor.id,
+                    TicketStatus.IGNORED.value,
+                    ANALYSIS,
+                    None,
+                    None,
+                )
             ),
             _reactivation_event(p1, True, False),
             _reactivation_event(p2, False, True),
         ]
+
+        def exit_final(status: str) -> list[EventRow]:
+            if exit_ == "reopen":
+                return [] if status == ANALYSIS else [status_event(ANALYSIS, status)]
+            return [status_event(SOURCE[exit_], status)]
+
         if exit_first:
             # The exit converged from the pre-batch committed state (NULL
             # severity); the batch then applies immediate propagation with
@@ -1701,7 +1716,7 @@ class TestReactivationRace:
             )
             expected = [
                 *exit_prefix,
-                status_event(SOURCE[exit_], ANALYSIS),
+                *exit_final(ANALYSIS),
                 *direct,
                 priority_event(None, "P4"),
                 status_event(ANALYSIS, ANALYZED),
@@ -1724,7 +1739,7 @@ class TestReactivationRace:
                 *direct,
                 priority_event(None, "P4"),
                 *exit_prefix,
-                status_event(SOURCE[exit_], ANALYZED),
+                *exit_final(ANALYZED),
             ]
             assert spies.reconciled.sessions == []
             assert spies.propagated.sessions == []

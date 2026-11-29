@@ -288,17 +288,33 @@ def _claim(actor: User) -> EventRow:
 
 
 def _direct(exit_: str, actor: User, target: Ticket | None) -> list[EventRow]:
-    """None for a reopen; the acting-user `duplicate_removed` with the
-    pre-clear target for a revert."""
+    """The direct acting-user exit event: the reopen's `status_change`
+    `Ignored -> Analysis`, or the revert's `duplicate_removed` with the
+    pre-clear target."""
     if exit_ == "reopen":
-        return []
+        return [
+            EventRow(
+                "status_change",
+                actor.id,
+                TicketStatus.IGNORED.value,
+                TicketStatus.ANALYSIS.value,
+                None,
+                None,
+            )
+        ]
     assert target is not None
     return [EventRow("duplicate_removed", actor.id, _sntl(target), None, None, None)]
 
 
-def _final(exit_: str, status: TicketStatus) -> EventRow:
-    """The one system `status_change` from the preserved source status."""
-    return status_event(SOURCE[exit_].value, status.value)
+def _final(exit_: str, status: TicketStatus) -> list[EventRow]:
+    """The system `status_change` that ends the exit: after a user's
+    reopen, one from the recorded `Analysis` floor only for a higher
+    result; after a revert, the one from `Duplicated`."""
+    if exit_ == "reopen":
+        if status is TicketStatus.ANALYSIS:
+            return []
+        return [status_event(TicketStatus.ANALYSIS.value, status.value)]
+    return [status_event(SOURCE[exit_].value, status.value)]
 
 
 def _reactivation(subject: dict[str, str], old: bool, new: bool) -> EventRow:
@@ -508,7 +524,7 @@ def _exit_events(exit_: str, op: str, s: _Scenario) -> list[EventRow]:
         *_direct(exit_, s.exit_actor, s.target),
         _reactivation(s.p1, suse, not suse),
         _reactivation(s.p2, False, True),
-        _final(exit_, TicketStatus.ANALYZED if suse else TicketStatus.ANALYSIS),
+        *_final(exit_, TicketStatus.ANALYZED if suse else TicketStatus.ANALYSIS),
     ]
 
 
@@ -617,8 +633,16 @@ class TestExitAndCVSSRace:
         assert [e for e in expected if e.event_type == "assignment"] == [
             _claim(s.exit_actor)
         ]
-        assert [e.event_type for e in expected].count("status_change") == (
-            2 if order == "exit-first" else 1
+        # The reopen's one user status event (`Ignored -> Analysis`), and at
+        # most one system status event per transaction: the reopen's
+        # `Analysis` result of the upsert race needs none.
+        statuses = [e for e in expected if e.event_type == "status_change"]
+        assert [e.user_id for e in statuses if e.user_id is not None] == (
+            [s.exit_actor.id] if exit_ == "reopen" else []
+        )
+        exit_system = 0 if (exit_, op) == ("reopen", "upsert") else 1
+        assert len([e for e in statuses if e.user_id is None]) == exit_system + (
+            1 if order == "exit-first" else 0
         )
 
         # Final committed state: SUSE 9.8 is present exactly when the upsert
@@ -824,8 +848,9 @@ class TestExitLockSerialization:
         }
         assert await ticket_events_by_id(world.probe, ticket.id) == [
             _claim(winner_actor),
+            *_direct("reopen", winner_actor, None),
             _reactivation(subject, False, True),
-            _final("reopen", TicketStatus.ANALYZED),
+            *_final("reopen", TicketStatus.ANALYZED),
         ]
         assert await eligibility(world.probe, ticket.id) == [(True, False)]
         await world.probe.rollback()

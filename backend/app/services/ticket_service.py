@@ -153,6 +153,7 @@ from app.services.ticket_convergence_publication import (
     allocate_task_id,
     publish_ticket_convergence,
 )
+from app.services.ticket_convergence_registry import register_ticket_convergence
 from app.services.ticket_deadline_expressions import (
     TicketCurrentPhaseExpressions,
     TicketDueDateExpressions,
@@ -2755,6 +2756,7 @@ async def _complete_manual_zone_exit(
     ticket: Ticket,
     original_status: TicketStatus,
     evaluation_date: date,
+    floor_transition_recorded: bool,
 ) -> None:
     """Shared finalization of `reopen_from_ignored()` and `revert_duplicate()`.
 
@@ -2766,7 +2768,9 @@ async def _complete_manual_zone_exit(
     validated its exact source state and set the `Analysis` floor (and,
     for `Duplicated`, already cleared `duplicate_of_id`).
     `original_status` is that preserved source status; `evaluation_date`
-    the workflow's one UTC date.
+    the workflow's one UTC date. `floor_transition_recorded` is true only
+    after a user's reopen, which has already recorded the acting user's
+    `status_change` from `original_status` to `Analysis`.
 
     Q2: the caller holds its roots (acting User `FOR SHARE` for a consumer
     exit, then the Ticket) through this call. Acquires no lock.
@@ -2775,12 +2779,17 @@ async def _complete_manual_zone_exit(
     (`package_service.converge_manual_zone_exit_eligibility()`), whose
     changed Product events use the system actor and `reason =
     reactivation` in occurrence-ID order; (2) exactly one
-    `reconcile_ticket_status()` with `previous_status = original_status`
-    and the same date, which records the optional sanitation `assignment`
-    and the final system `status_change` from the source status, and (3)
-    registers the one transaction-local Ticket convergence effect for
-    every final status, including `Resolved`. No CVE write or lock,
-    external I/O, Redis command, publication, commit, or rollback.
+    `reconcile_ticket_status()` with the same date, which records the
+    optional sanitation `assignment` and then the final system
+    `status_change`: with `previous_status = original_status` its one
+    transition from the source status, the `Analysis` floor included;
+    when the floor transition is recorded, with no `previous_status`, only
+    a gate result above it, from `Analysis`; (3) registers the one
+    transaction-local Ticket convergence effect of the exit for every final
+    status, including `Resolved` (registration is deduplicated per Ticket,
+    so a reconciliation that received `previous_status` and registered it
+    already leaves one effect). No CVE write or lock, external I/O, Redis
+    command, publication, commit, or rollback.
 
     Q4: returns `None`; the Ticket holds its final evaluated status.
 
@@ -2791,8 +2800,12 @@ async def _complete_manual_zone_exit(
         db, ticket=ticket, evaluation_date=evaluation_date
     )
     await reconcile_ticket_status(
-        ticket, db, previous_status=original_status, evaluation_date=evaluation_date
+        ticket,
+        db,
+        previous_status=None if floor_transition_recorded else original_status,
+        evaluation_date=evaluation_date,
     )
+    register_ticket_convergence(db, ticket.id)
 
 
 async def _reopen_locked_ticket(
@@ -2806,7 +2819,12 @@ async def _reopen_locked_ticket(
 
     The `Analysis` floor and the cleared `ignore_reason` are set together,
     before anything may flush (`chk_ticket_ignore_reason_status_coherence`);
-    the cleared reason creates no event of its own."""
+    the cleared reason creates no event of its own. A user's reopen
+    (`acting_user` not `None`) then records the acting user's
+    `status_change` `Ignored -> Analysis`, whether or not the assignee
+    changed, and the reconciliation records only a gate result above the
+    floor; the system reopen leaves the one transition from `Ignored` to
+    the reconciliation."""
     if ticket.status != TicketStatus.IGNORED:
         raise InvalidTransitionError()
     if evaluation_date is None:
@@ -2815,11 +2833,21 @@ async def _reopen_locked_ticket(
     await auto_assign_actor(ticket, acting_user, db, force=True)
     ticket.status = TicketStatus.ANALYSIS.value
     ticket.ignore_reason = None
+    if acting_user is not None:
+        await TicketAuditLog.log_event(
+            db,
+            ticket_id=ticket.id,
+            event_type=TicketAuditEventType.STATUS_CHANGE,
+            user_id=acting_user.id,
+            old_value=TicketStatus.IGNORED.value,
+            new_value=TicketStatus.ANALYSIS.value,
+        )
     await _complete_manual_zone_exit(
         db,
         ticket=ticket,
         original_status=TicketStatus.IGNORED,
         evaluation_date=evaluation_date,
+        floor_transition_recorded=acting_user is not None,
     )
     return ticket
 
@@ -2857,12 +2885,15 @@ async def reopen_from_ignored(
     resolves the date; (3) `auto_assign_actor(force=True)`: an actor
     eligible to be the assignee of the locked-current Ticket becomes the
     assignee (replacing a different one), otherwise the assignee is
-    unchanged; (4) sets the `Analysis` floor, clears `ignore_reason`, and
-    completes the exit (`_complete_manual_zone_exit()`). Events: optional acting-user
-    `assignment`, system Product events, optional sanitation `assignment`,
-    then one system `status_change` from `Ignored` to the final status;
-    all comments `NULL` except sanitation. Never reads audit history,
-    publishes, or commits.
+    unchanged; (4) sets the `Analysis` floor, clears `ignore_reason`,
+    records the acting user's `status_change` `Ignored -> Analysis`, and
+    completes the exit (`_complete_manual_zone_exit()`). Events: optional
+    acting-user `assignment`, the acting-user `status_change` `Ignored ->
+    Analysis` (also when the assignee is unchanged), system Product
+    events, optional sanitation `assignment`, then, for a final `Analyzed`
+    or `Resolved`, one system `status_change` from `Analysis`; all
+    comments `NULL` except sanitation, every `detail` `NULL`. Never reads
+    audit history, publishes, or commits.
 
     Q4: returns the locked Ticket with its final status (`Analysis`,
     `Analyzed`, or `Resolved`), flushed.
@@ -2912,9 +2943,10 @@ async def reopen_from_ignored_as_system(
     Q3: identical to the consumer form from the exact `Ignored` check on,
     with no actor: the current assignee is retained (the final
     reconciliation sanitizes an ineligible assignee only for
-    `Analysis` or `Analyzed`), and the same Product, sanitation, and
-    final system `status_change` events and convergence registration
-    follow.
+    `Analysis` or `Analyzed`), no user event is recorded, and only system
+    events follow: Product events, optional sanitation, then one
+    `status_change` from `Ignored` to the final status. The convergence
+    registration is the same.
 
     Q4: returns the locked Ticket with its final status, flushed.
 
@@ -3018,6 +3050,7 @@ async def revert_duplicate(
         ticket=ticket,
         original_status=TicketStatus.DUPLICATED,
         evaluation_date=evaluation_date,
+        floor_transition_recorded=False,
     )
     return ticket
 

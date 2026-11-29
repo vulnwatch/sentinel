@@ -216,17 +216,45 @@ def _claim(actor: User, previous: User | None) -> EventRow:
 
 
 def _direct(exit_: str, actor: User, target: Ticket | None) -> list[EventRow]:
-    """The direct exit event: none for a reopen; the acting-user
-    `duplicate_removed` with the pre-clear target for a revert."""
+    """The direct acting-user exit event (ticket-audit-log.md, Canonical
+    Mutation and No-Event Matrix): the reopen's `status_change` `Ignored ->
+    Analysis`, or the revert's `duplicate_removed` with the pre-clear
+    target; `comment` and `detail` `NULL`."""
     if exit_ == "reopen":
-        return []
+        return [
+            EventRow(
+                "status_change",
+                actor.id,
+                TicketStatus.IGNORED.value,
+                TicketStatus.ANALYSIS.value,
+                None,
+                None,
+            )
+        ]
     assert target is not None
     return [EventRow("duplicate_removed", actor.id, _sntl(target), None, None, None)]
 
 
-def _final(exit_: str, status: TicketStatus) -> EventRow:
-    """The one system `status_change` from the preserved source status."""
-    return status_event(SOURCE[exit_].value, status.value)
+def _final(exit_: str, status: TicketStatus) -> list[EventRow]:
+    """The system `status_change` that ends a consumer exit: after a
+    user's reopen, which recorded the `Analysis` floor itself, one
+    transition from `Analysis` only for a higher result; after a revert,
+    the one transition from `Duplicated`."""
+    if exit_ == "reopen":
+        if status is TicketStatus.ANALYSIS:
+            return []
+        return [status_event(TicketStatus.ANALYSIS.value, status.value)]
+    return [status_event(SOURCE[exit_].value, status.value)]
+
+
+def _system_final(status: TicketStatus) -> EventRow:
+    """The one system `status_change` of the system reopen, from `Ignored`."""
+    return status_event(TicketStatus.IGNORED.value, status.value)
+
+
+PREVIOUS_STATUS = {"reopen": None, "revert": TicketStatus.DUPLICATED}
+"""The `previous_status` that a consumer exit passes to the reconciliation:
+none after a user's reopen, which records the floor transition itself."""
 
 
 def _reactivation(subject: dict[str, str], old: bool, new: bool) -> EventRow:
@@ -355,8 +383,10 @@ class TestComposition:
         User `FOR SHARE` then the Ticket `FOR UPDATE` (the revert target is
         not locked); the package boundary receives the locked Ticket at the
         `Analysis` floor (link already cleared) and the workflow date; then
-        exactly one reconciliation with the preserved source status and the
-        same date. No audit history is read and nothing is committed."""
+        exactly one reconciliation with the same date, with the preserved
+        source status for a revert and without one after a user's reopen,
+        which records the floor transition itself. No audit history is read
+        and nothing is committed."""
         actor = await va_user()
         ticket, target = await _source(ticket_factory, exit_)
         composition = _Composition(monkeypatch)
@@ -387,7 +417,7 @@ class TestComposition:
                 "reconcile",
                 {
                     "ticket": result,
-                    "previous_status": SOURCE[exit_],
+                    "previous_status": PREVIOUS_STATUS[exit_],
                     "evaluation_date": expected_date,
                 },
             ),
@@ -408,8 +438,11 @@ class TestComposition:
         assert await ticket_events_by_id(db_session, ticket.id) == [
             _claim(actor, None),
             *_direct(exit_, actor, target),
-            _final(exit_, TicketStatus.ANALYSIS),
+            *_final(exit_, TicketStatus.ANALYSIS),
         ]
+        assert pending_ticket_convergence_effects(db_session) == (
+            TicketConvergenceEffect(ticket.id),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -448,9 +481,9 @@ class TestAssignment:
         different one (`old_value` its username); an actor that already is
         the assignee, a restricted analyst on a confidential Ticket that it
         sees through a grant, a bot account, and an inactive VA actor leave
-        the assignee unchanged without an `assignment` event. The final
-        result is the `Analysis` floor (no package) with an eligible
-        assignee."""
+        the assignee unchanged without an `assignment` event; the direct
+        exit event names the actor in every case. The final result is the
+        `Analysis` floor (no package) with an eligible assignee."""
         owner = await va_user()
         scope = Scope.ALL
         if case.startswith("restricted-actor"):
@@ -486,7 +519,7 @@ class TestAssignment:
         assert await ticket_events_by_id(db_session, ticket.id) == [
             *([_claim(actor, previous)] if claimed else []),
             *_direct(exit_, actor, target),
-            _final(exit_, TicketStatus.ANALYSIS),
+            *_final(exit_, TicketStatus.ANALYSIS),
         ]
 
 
@@ -699,7 +732,45 @@ class TestSystemReopen:
             owner.id,
         )
         assert await ticket_events_by_id(db_session, ticket.id) == [
-            _final("reopen", TicketStatus.ANALYSIS)
+            _system_final(TicketStatus.ANALYSIS)
+        ]
+        assert pending_ticket_convergence_effects(db_session) == (
+            TicketConvergenceEffect(ticket.id),
+        )
+
+    @pytest.mark.parametrize("final", GATE_RESULTS, ids=str)
+    async def test_every_event_is_a_system_event_for_every_final_status(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        va_user: VAUser,
+        tree: TreeBuilder,
+        final: TicketStatus,
+    ) -> None:
+        """ticket-audit-log.md, Testing Requirement 33 (automatic reopen):
+        the reconciliation receives `previous_status = Ignored`, so a
+        Product event and the one `status_change` from `Ignored` to the
+        evaluated status, last, are recorded, every one with the system
+        actor; one effect is registered."""
+        owner = await va_user()
+        ticket = await ticket_factory(
+            status=TicketStatus.IGNORED.value,
+            ignore_reason=TicketIgnoreReason.CVE_REJECTED.value,
+            severity_manual=Severity.HIGH.value,
+            assignee_id=owner.id,
+        )
+        await tree(ticket, status=GATE_TRACK[final], products=(Prod(eligible=False),))
+        (subject,) = await _reactivation_subjects(db_session, ticket.id)
+
+        result = await reopen_from_ignored_as_system(
+            db_session, ticket_id=ticket.id, evaluation_date=EVAL
+        )
+
+        assert result.status == final
+        assert await _state(db_session, ticket.id) == (final, None, owner.id)
+        assert await ticket_events_by_id(db_session, ticket.id) == [
+            _reactivation(subject, False, True),
+            _system_final(final),
         ]
         assert pending_ticket_convergence_effects(db_session) == (
             TicketConvergenceEffect(ticket.id),
@@ -758,9 +829,11 @@ class TestFinalStatus:
         exit_: str,
         final: TicketStatus,
     ) -> None:
-        """The one system `status_change` records the real transition from
-        the preserved source (e.g. `Ignored -> Analyzed`), and every final
-        status, including `Resolved`, registers exactly one effect."""
+        """The final system `status_change` records the real transition:
+        from `Duplicated` after a revert (e.g. `Duplicated -> Analyzed`),
+        from the `Analysis` floor that the user recorded after a reopen
+        (none for a final `Analysis`); every final status, including
+        `Resolved`, registers exactly one effect."""
         actor = await va_user()
         ticket, target = await _source(ticket_factory, exit_)
         await tree_for(final, ticket, tree)
@@ -772,7 +845,7 @@ class TestFinalStatus:
         assert await ticket_events_by_id(db_session, ticket.id) == [
             _claim(actor, None),
             *_direct(exit_, actor, target),
-            _final(exit_, final),
+            *_final(exit_, final),
         ]
         assert pending_ticket_convergence_effects(db_session) == (
             TicketConvergenceEffect(ticket.id),
@@ -817,7 +890,7 @@ class TestFinalStatus:
             _claim(actor, None),
             *_direct(exit_, actor, target),
             *([] if override else [_reactivation(subject, True, False)]),
-            _final(exit_, final),
+            *_final(exit_, final),
         ]
 
     @pytest.mark.parametrize(
@@ -850,9 +923,9 @@ class TestFinalStatus:
         retains it for `Resolved`. This includes a restricted analyst
         retained on a Ticket made confidential while `Ignored` or
         `Duplicated` (ticket-service.md, `set_confidentiality` step 7). The
-        full sequence: direct event, system Product events in occurrence
-        order, the sanitation `assignment`, then the final
-        `status_change`."""
+        full sequence: the direct event of the bot actor, system Product
+        events in occurrence order, the sanitation `assignment`, then any
+        final system `status_change`."""
         actor = await va_user(bot=True)
         assignee = await {
             "inactive": lambda: va_user(active=False),
@@ -888,7 +961,81 @@ class TestFinalStatus:
             _reactivation(detail[0], False, True),
             _reactivation(detail[1], False, True),
             *([unassigned_event(assignee.username, reason)] if cleared else []),
-            _final(exit_, final),
+            *_final(exit_, final),
+        ]
+        assert pending_ticket_convergence_effects(db_session) == (
+            TicketConvergenceEffect(ticket.id),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Attribution of a user's reopen (ticket-audit-log.md, Testing Requirement 33)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestReopenAttribution:
+    @pytest.mark.parametrize("final", GATE_RESULTS, ids=str)
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "current-assignee",
+            "eligible-non-assignee",
+            "restricted-actor-on-confidential-with-grant",
+            "bot-va-actor",
+        ],
+    )
+    async def test_the_user_status_change_names_the_actor_whatever_the_assignee(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        ticket_access_grant_factory: Callable[..., Awaitable[Any]],
+        va_user: VAUser,
+        tree: TreeBuilder,
+        case: str,
+        final: TicketStatus,
+    ) -> None:
+        """A user's reopen records the acting user's `status_change`
+        `Ignored -> Analysis` (`comment` and `detail` `NULL`) whether or not
+        the assignee changes: after the acting-user `assignment` only for an
+        eligible user who is not the assignee, and with no `assignment` for
+        the current assignee, for a restricted analyst who sees the
+        confidential Ticket through a grant, and for a bot account. A final
+        `Analyzed` or `Resolved` follows as the system `status_change` from
+        `Analysis`, last; a final `Analysis` adds no status event. One
+        effect is registered in every case."""
+        owner = await va_user()
+        scope = Scope.ALL
+        if case == "current-assignee":
+            actor = owner
+        elif case == "restricted-actor-on-confidential-with-grant":
+            actor = await va_user(roles=(Role.RESTRICTED_ANALYST,))
+            scope = Scope.NON_CONFIDENTIAL
+        elif case == "bot-va-actor":
+            actor = await va_user(bot=True)
+        else:
+            actor = await va_user()
+        confidential = case == "restricted-actor-on-confidential-with-grant"
+        ticket, _target = await _source(
+            ticket_factory, "reopen", assignee_id=owner.id, is_confidential=confidential
+        )
+        if confidential:
+            await ticket_access_grant_factory(ticket_id=ticket.id, user_id=actor.id)
+        await tree_for(final, ticket, tree)
+
+        result = await _exit(db_session, "reopen", ticket.id, actor, scope=scope)
+
+        claimed = case == "eligible-non-assignee"
+        assert result.status == final
+        assert await _state(db_session, ticket.id) == (
+            final,
+            None,
+            actor.id if claimed else owner.id,
+        )
+        assert await ticket_events_by_id(db_session, ticket.id) == [
+            *([_claim(actor, owner)] if claimed else []),
+            *_direct("reopen", actor, None),
+            *_final("reopen", final),
         ]
         assert pending_ticket_convergence_effects(db_session) == (
             TicketConvergenceEffect(ticket.id),
@@ -916,43 +1063,45 @@ class TestReopenReason:
         reason: TicketIgnoreReason,
     ) -> None:
         """ATR 10 (reopen): an autoflush-capable role lookup is forced at
-        the first operation after the clear (the eligibility convergence).
-        The autoflush issues one Ticket `UPDATE` carrying both `status` and
-        `ignore_reason`, which satisfies
+        the first operation after the clear (the acting user's
+        `status_change` audit write; the actor already is the assignee, so
+        nothing is assigned). The autoflush issues one Ticket `UPDATE`
+        carrying both `status` and `ignore_reason`, which satisfies
         `chk_ticket_ignore_reason_status_coherence`; the persisted row is
         then `Analysis` without a reason. The clear creates no event of its
-        own and the final `status_change` has `detail = NULL`."""
+        own, and the one `status_change` (the user's, to the `Analysis`
+        result) has `detail = NULL`."""
         actor = await va_user()
         ticket = await ticket_factory(
             status=TicketStatus.IGNORED.value,
             ignore_reason=reason.value,
             assignee_id=actor.id,
         )
-        original = package_service.converge_manual_zone_exit_eligibility
+        original_log = TicketAuditLog.log_event
         observed: dict[str, Any] = {}
 
-        async def converge_with_role_lookup(
-            db: AsyncSession, *, ticket: Ticket, evaluation_date: date
-        ) -> Any:
-            start = len(recorder.statements)
-            await db.execute(select(UserRole.role).where(UserRole.user_id == actor.id))
-            observed["autoflush"] = recorder.statements[start:]
-            observed["persisted"] = tuple(
-                (
-                    await db.execute(
-                        select(Ticket.status, Ticket.ignore_reason).where(
-                            Ticket.id == ticket.id
+        async def log_with_role_lookup(*args: Any, **kwargs: Any) -> None:
+            if (
+                kwargs["event_type"] is TicketAuditEventType.STATUS_CHANGE
+                and "autoflush" not in observed
+            ):
+                start = len(recorder.statements)
+                await db_session.execute(
+                    select(UserRole.role).where(UserRole.user_id == actor.id)
+                )
+                observed["autoflush"] = recorder.statements[start:]
+                observed["persisted"] = tuple(
+                    (
+                        await db_session.execute(
+                            select(Ticket.status, Ticket.ignore_reason).where(
+                                Ticket.id == ticket.id
+                            )
                         )
-                    )
-                ).one()
-            )
-            return await original(db, ticket=ticket, evaluation_date=evaluation_date)
+                    ).one()
+                )
+            await original_log(*args, **kwargs)
 
-        monkeypatch.setattr(
-            package_service,
-            "converge_manual_zone_exit_eligibility",
-            converge_with_role_lookup,
-        )
+        monkeypatch.setattr(TicketAuditLog, "log_event", log_with_role_lookup)
 
         with StatementRecorder(db_session) as recorder:
             result = await _exit(db_session, "reopen", ticket.id, actor)
@@ -965,9 +1114,9 @@ class TestReopenReason:
             s for s in _ticket_updates(recorder.statements) if "ignore_reason=" in s
         ] == [flushed]
         assert result.ignore_reason is None
-        assert await ticket_events_by_id(db_session, ticket.id) == [
-            _final("reopen", TicketStatus.ANALYSIS)
-        ]
+        assert await ticket_events_by_id(db_session, ticket.id) == _direct(
+            "reopen", actor, None
+        )
 
 
 @pytest.mark.integration
@@ -1024,7 +1173,7 @@ class TestRevert:
         assert await ticket_events_by_id(db_session, ticket.id) == [
             _claim(actor, None),
             EventRow("duplicate_removed", actor.id, _sntl(target), None, None, None),
-            _final("revert", TicketStatus.ANALYSIS),
+            *_final("revert", TicketStatus.ANALYSIS),
         ]
 
     async def test_other_tickets_keep_their_targets(
@@ -1068,7 +1217,7 @@ class TestRevert:
 
 FAILURES = [
     "package",
-    "audit-duplicate-removed",
+    "audit-direct",
     "audit-product",
     "audit-status",
     "flush",
@@ -1079,14 +1228,22 @@ ROLLBACK_CASES = [
     pytest.param(exit_, failure, id=f"{exit_}-{failure}")
     for exit_ in EXITS
     for failure in FAILURES
-    if not (exit_ == "reopen" and failure == "audit-duplicate-removed")
 ]
 
-_AUDIT_FAILURES = {
-    "audit-duplicate-removed": TicketAuditEventType.DUPLICATE_REMOVED,
-    "audit-product": TicketAuditEventType.PRODUCT_ELIGIBILITY_CHANGED,
-    "audit-status": TicketAuditEventType.STATUS_CHANGE,
-}
+
+def _fails_at(failure: str, event_type: TicketAuditEventType, user_id: Any) -> bool:
+    """Whether an audit write is the injected failure position: the direct
+    acting-user exit event (the reopen's `status_change`, the revert's
+    `duplicate_removed`), a Product event, or the final system
+    `status_change`."""
+    if failure == "audit-direct":
+        return user_id is not None and event_type in (
+            TicketAuditEventType.STATUS_CHANGE,
+            TicketAuditEventType.DUPLICATE_REMOVED,
+        )
+    if failure == "audit-product":
+        return event_type is TicketAuditEventType.PRODUCT_ELIGIBILITY_CHANGED
+    return user_id is None and event_type is TicketAuditEventType.STATUS_CHANGE
 
 
 @pytest.mark.integration
@@ -1102,9 +1259,10 @@ class TestRollback:
         exit_: str,
         failure: str,
     ) -> None:
-        """A VA actor replaces another assignee, the link is cleared, and a
-        Product converges before the final `Ignored/Duplicated -> Analyzed`.
-        A failure at each position (the package boundary, the direct,
+        """A VA actor replaces another assignee, the link is cleared or the
+        user's `Ignored -> Analysis` is recorded, and a Product converges
+        before the final system `Duplicated/Analysis -> Analyzed`. A
+        failure at each position (the package boundary, the direct,
         Product, or final audit write, the flush inserting the final event,
         or the reconciliation) escapes, and the caller's rollback leaves
         status, link, assignee, Product eligibility, events, and pending
@@ -1130,7 +1288,7 @@ class TestRollback:
             raise RuntimeError("injected failure")
 
         async def failing_log(*args: Any, **kwargs: Any) -> None:
-            if kwargs["event_type"] is _AUDIT_FAILURES[failure]:
+            if _fails_at(failure, kwargs["event_type"], kwargs["user_id"]):
                 await failing()
             await original_log(*args, **kwargs)
 
@@ -1138,6 +1296,7 @@ class TestRollback:
             if any(
                 isinstance(o, TicketAuditEvent)
                 and o.event_type == TicketAuditEventType.STATUS_CHANGE
+                and o.user_id is None
                 for o in db_session.new
             ):
                 await failing()
