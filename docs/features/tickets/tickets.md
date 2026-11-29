@@ -951,12 +951,10 @@ Both transitions go through `ticket_service.reopen_from_ignored()`:
    `reconcile_ticket_status` once; it may promote to `Analyzed` or `Resolved`
    if gate conditions are already satisfied
 
-A user's reopen records the user's `status_change` from `Ignored` to
-`Analysis` whether or not the assignee changes, so the Ticket's history names
-who reopened it; a promotion above `Analysis` is a system event. The automatic
-reopen records only system events. See
-[ticket-service.md](ticket-service.md#reopen_from_ignored) (Audit events) for
-the exact sequences.
+A user's reopen records the user's own `status_change` from `Ignored` to
+`Analysis` whether or not the assignee changes; the automatic reopen records
+only system events
+([ticket-service.md](ticket-service.md#reopen_from_ignored), Audit events).
 
 Every successful manual-zone exit registers one transaction-local Ticket
 convergence effect, including an exit whose immediate gate result is `Resolved`.

@@ -864,10 +864,13 @@ execution. The following additional rules apply:
 ### Invocation points
 
 The Ticket convergence workflow that eventually enqueues `catch_up()` is
-registered exclusively by `reconcile_ticket_status()` (step 5) for every
-successful `Ignored` or `Duplicated` exit, including an immediate `Resolved`
-result, and for every `Resolved` regression to an active status. All such
-registrations converge on this single invocation point:
+registered only by the Ticket status owners: by
+`ticket_service._complete_manual_zone_exit()` for every successful `Ignored` or
+`Duplicated` exit, including an immediate `Resolved` result, and by
+`reconcile_ticket_status()` (step 5) for every `Resolved` regression to an
+active status (`docs/features/tickets/ticket-mutations.md`, Transaction-Local
+Ticket Convergence Registration). All such registrations cover these
+transitions:
 
 - Gate-driven regression: Resolved → active (automatic)
 - Un-ignore: Ignored → gate zone (via `ticket_service.reopen_from_ignored()`)

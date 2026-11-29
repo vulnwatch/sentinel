@@ -70,8 +70,8 @@ requested operation and its failure must remain observable, so it is a
 service-owned orchestration boundary that opens and completes its own short
 session (`docs/conventions.md`, Caller-Owned Service Transactions —
 orchestration boundary). It does not accept a caller-supplied session. The
-automatic convergence effects registered by `reconcile_ticket_status()` keep
-using the caller-owned transaction; the API drain consumes them in the
+automatic convergence effects registered by `reconcile_ticket_status()` and
+`_complete_manual_zone_exit()` keep using the caller-owned transaction; the API drain consumes them in the
 dependency's post-commit phase, after the commit and the release of the row
 locks.
 
@@ -1360,11 +1360,12 @@ to the `Analysis` floor, which only a user's reopen does
    `Analysis` floor included. When it is recorded, pass no `previous_status`,
    so that the reconciliation records a system `status_change` from
    `Analysis` only for an `Analyzed` or `Resolved` result.
-3. Ensure that one transaction-local Ticket convergence effect is registered
-   for this successful manual-zone exit, including when the evaluated result is
-   `Resolved`. The reconciliation registers it when it receives
-   `previous_status`; otherwise this helper registers it, after the
-   reconciliation.
+3. After the reconciliation, register the one transaction-local Ticket
+   convergence effect of this successful manual-zone exit, including when the
+   evaluated result is `Resolved`. A reconciliation that received
+   `previous_status` has already registered it, and the deduplication of
+   registration keeps that one effect (`ticket-mutations.md`,
+   Transaction-Local Ticket Convergence Registration).
 
 Changed automatic Product events use the system actor,
 `reason = reactivation`, and ascending `TicketPackageProduct.id` order. Any
@@ -1539,8 +1540,10 @@ current eligibility. The Ticket convergence workflow
    [fetcher-infrastructure.md](../platform/fetcher-infrastructure.md)
    ("Per-Ticket Catch-Up: `catch_up()` Method") for the method contract.
 
-The effect is registered internally by `reconcile_ticket_status()` from the
-preserved manual-zone source status or a `Resolved` regression. Its initial
+The effect is registered internally: by `_complete_manual_zone_exit()` for
+every manual-zone exit, and by `reconcile_ticket_status()` step 5 for a
+`Resolved` regression and for a manual-zone source status passed as
+`previous_status`, one effect per Ticket and transaction. Its initial
 publication attempt runs after commit. CVSS assessment and
 default-version workflows already maintain `CVE.severity` in every status; this
 convergence path neither recalculates severity nor acquires a CVE lock while
@@ -1574,7 +1577,7 @@ convergence publication:
 
 | Term | Meaning |
 |------|---------|
-| **registration** | the transaction-local declaration of one future Ticket convergence publication effect, created by `reconcile_ticket_status()` step 5 |
+| **registration** | the transaction-local declaration of one future Ticket convergence publication effect, created by `reconcile_ticket_status()` step 5 or by `_complete_manual_zone_exit()` |
 | **initial publication attempt** | the synchronous broker call that submits the root Ticket convergence task |
 | **submitted** | the initial publication attempt returned without raising; it proves neither worker start nor workflow outcome |
 | **acceptance_unconfirmed** | the initial publication attempt raised a broker operational error; it is not proof that the broker rejected the task |
@@ -2339,12 +2342,12 @@ behavior of `ticket_service` operations:
    every `status_change` of the reopen has `detail = NULL`. A user's reopen
    records its acting-user `Ignored → Analysis` before the package boundary
    and reconciles without `previous_status`; the system reopen reconciles with
-   `previous_status = Ignored`; both register exactly one convergence effect.
-   The exact event sequences of both forms are covered by
-   `ticket-audit-log.md` (Testing Requirements, 33)
-11. **Manual-zone convergence registration**: both exit workflows register one
-     transaction-local Ticket convergence effect for final `Analysis`,
-     `Analyzed`, and `Resolved`; registration is deduplicated per Ticket in one
+   `previous_status = Ignored`. The exact event sequences of both forms are
+   covered by `ticket-audit-log.md` (Testing Requirements, 33)
+11. **Manual-zone convergence registration**: both exit workflows, and both
+     forms of the reopen, register exactly one transaction-local Ticket
+     convergence effect for final `Analysis`, `Analyzed`, and `Resolved`;
+     registration is deduplicated per Ticket in one
      transaction in first-registration order; rollback, a definitely failed or
      ambiguous commit, and pre-commit cancellation produce no publication; an
      automatic broker operational publication failure is absorbed after commit
