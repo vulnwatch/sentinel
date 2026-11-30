@@ -6,7 +6,9 @@ Ticket locator resolution (Ticket Query Operations > Ticket locator
 resolution), the Ticket list (`list_tickets()`), and the Ticket detail
 read in its consumer and mutation-assembly modes (Ticket Query
 Operations > `get_ticket_detail()`), Ticket creation
-(`create_ticket()`), CVE association (`associate_cve()`), explicit
+(`create_ticket()`), the Ticket's own title and description
+(`update_ticket()`, a supplementary editorial metadata opt-out from
+`ensure_ticket_operable()`), CVE association (`associate_cve()`), explicit
 assignment (`assign_ticket()`), self-unassignment (`unassign_ticket()`),
 and the manual priority override
 (`set_priority_override()`), the manual-zone entries (`ignore_ticket()`,
@@ -263,6 +265,8 @@ class TicketDetailProjection:
     `due_dates` is `None` when no SLA applies (every Ticket-level due
     date is then `null`). `current_phase` is the Ticket current phase and
     its milestone status, derived from the tree's track milestones.
+    `title` and `description` are the Ticket's own text as stored, `None`
+    when it has none (tickets.md, Title and Description).
     `duplicate_of_ticket_id` is the direct target's `SNTL-{n}` identity
     only. `packages` is the package-owned complete tree for the same
     evaluation date and instant.
@@ -279,6 +283,8 @@ class TicketDetailProjection:
     priority_override_at: datetime | None
     priority_basis: PriorityBasisProjection
     assignee: TicketUserProjection | None
+    title: str | None
+    description: str | None
     cve: CVEDetailProjection | None
     duplicate_of_ticket_id: str | None
     is_confidential: bool
@@ -298,11 +304,12 @@ class TicketDetailProjection:
 @dataclass(frozen=True, slots=True)
 class CVESummaryProjection:
     """The compact current CVE of a Ticket (`CVESummary`), with the CNA
-    that owns its record, `None` while none is recorded."""
+    that owns its record, `None` while none is recorded. A list carries no
+    CVE description (tickets.md, Title and Description, No description in
+    a list)."""
 
     cve_id: str
     title: str | None
-    description: str | None
     cna: CNASummaryProjection | None
 
 
@@ -319,7 +326,8 @@ class TicketSummaryProjection:
     `priority_automatic` is based on. `due_dates` is `None` when no SLA
     applies.
     `current_phase` is the Ticket current phase and its milestone status,
-    the values the list filtered by. `package_names` are the directly
+    the values the list filtered by. `title` is the Ticket's own title as
+    stored; a list carries no description. `package_names` are the directly
     included package names in ascending Unicode code-point order.
     """
 
@@ -334,6 +342,7 @@ class TicketSummaryProjection:
     priority_override_at: datetime | None
     priority_basis: PriorityBasisProjection
     assignee: TicketUserProjection | None
+    title: str | None
     cve: CVESummaryProjection | None
     duplicate_of_ticket_id: str | None
     is_confidential: bool
@@ -387,6 +396,8 @@ def _detail_statement(evaluation_date: date) -> Select[*tuple[Any, ...]]:
         select(
             Ticket.sequence_id.label("sequence_id"),
             Ticket.ignore_reason.label("ignore_reason"),
+            Ticket.title.label("title"),
+            Ticket.description.label("description"),
             Ticket.priority_auto.label("priority_automatic"),
             Ticket.priority_override.label("priority_override"),
             func.coalesce(Ticket.priority_override, Ticket.priority_auto).label(
@@ -528,6 +539,8 @@ def _project(
         priority_override_at=row.priority_override_at,
         priority_basis=_priority_basis(context.severity, row),
         assignee=assignee,
+        title=row.title,
+        description=row.description,
         cve=cve_detail_from_row(row),
         duplicate_of_ticket_id=(
             format_ticket_id(duplicate_sequence_id)
@@ -618,7 +631,8 @@ async def get_ticket_detail(
     normalization, then, in one SQL statement and therefore one
     PostgreSQL snapshot, selects the Ticket by `sequence_id` under the
     canonical visibility predicate together with every component of the
-    detail: root fields, resolved severity, effective, automatic, and
+    detail: root fields (including the Ticket's own `title` and
+    `description`), resolved severity, effective, automatic, and
     override priority, the current assignee, the expanded CVE with its
     KEV, EPSS, SSVC, grouped CWE, and ordered external-identifier
     evidence (no inline CVSS), the automatic priority basis classified
@@ -767,7 +781,9 @@ def _cve_prefix(term: str) -> str:
 def _search_condition(term: str) -> ColumnElement[bool]:
     """The multi-field OR search condition on `Ticket` for a normalized,
     non-empty term. Every one-to-many field uses existence semantics, so
-    the condition never multiplies Ticket rows."""
+    the condition never multiplies Ticket rows. The Ticket's own title and
+    the current CVE's title match as case-insensitive substrings; neither
+    description is searched (tickets.md, Search)."""
     escaped = escape_like(term)
     branches: list[ColumnElement[bool]] = []
     digits = _sequence_prefix(term)
@@ -799,6 +815,15 @@ def _search_condition(term: str) -> ColumnElement[bool]:
                 CVEExternalIdentifier.identifier.ilike(
                     f"{escaped}%", escape=LIKE_ESCAPE
                 ),
+            )
+        ).correlate(Ticket)
+    )
+    branches.append(Ticket.title.ilike(f"%{escaped}%", escape=LIKE_ESCAPE))
+    branches.append(
+        exists(
+            select(CVE.id).where(
+                CVE.id == Ticket.cve_id,
+                CVE.title.ilike(f"%{escaped}%", escape=LIKE_ESCAPE),
             )
         ).correlate(Ticket)
     )
@@ -1095,11 +1120,11 @@ def _summary(row: Row[*tuple[Any, ...]]) -> TicketSummaryProjection:
             if row.assignee_id is not None
             else None
         ),
+        title=row.title,
         cve=(
             CVESummaryProjection(
                 cve_id=row.cve_id,
                 title=row.cve_title,
-                description=row.cve_description,
                 cna=cna_summary_from_row(row),
             )
             if row.cve_id is not None
@@ -1199,8 +1224,10 @@ async def list_tickets(
     2. trims `search` once and, when non-empty, matches it by the
        field-specific OR rules of tickets.md (Search) with `%`, `_`, and
        backslash literal: SNTL numeric prefix, case-insensitive CVE-ID
-       prefix, included package-name substring, and case-insensitive
-       external-identifier prefix;
+       prefix, included package-name substring, case-insensitive
+       external-identifier prefix, and case-insensitive substring of the
+       Ticket's own title and of the current CVE's title; neither
+       description is searched;
     3. applies the supplied filters with AND semantics and OR within a
        repeatable filter; `assignee=none` selects unassigned Tickets
        before any User resolution; an unknown assignee or maintainer
@@ -1239,7 +1266,8 @@ async def list_tickets(
        existence check or a correlated aggregate;
     6. projects `package_names` from directly included packages in
        ascending Unicode code-point order (unique per Ticket by
-       `(ticket_id, package_name)`);
+       `(ticket_id, package_name)`), the Ticket's own `title` as stored, and
+       the CVE summary without its description;
     7. orders by the requested keys with `NULL` last in both directions
        (semantic ranks for status, severity, and priority; numeric
        `sequence_id` for `ticket_id`; for `priority_then_current_due`
@@ -1404,6 +1432,7 @@ async def list_tickets(
             Ticket.sequence_id,
             Ticket.status,
             Ticket.ignore_reason,
+            Ticket.title,
             resolved_severity.label("severity"),
             effective_priority.label("priority"),
             Ticket.priority_auto.label("priority_automatic"),
@@ -1430,7 +1459,6 @@ async def list_tickets(
             _LIST_DUPLICATE_TARGET.sequence_id.label("duplicate_sequence_id"),
             CVE.cve_id.label("cve_id"),
             CVE.title.label("cve_title"),
-            CVE.description.label("cve_description"),
             *cna_summary_columns(),
             package_names.label("package_names"),
         )
@@ -1639,6 +1667,31 @@ def _format_utc_instant(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+TICKET_TITLE_MAX_LENGTH: Final = 256
+"""The longest Ticket title in characters (tickets.md, Title and
+Description; `Ticket.title` is `VARCHAR(256)`)."""
+TICKET_DESCRIPTION_MAX_LENGTH: Final = 4096
+"""The longest Ticket description in characters (`VARCHAR(4096)`)."""
+
+
+def _validate_ticket_text(value: str | None, *, field: str, max_length: int) -> None:
+    """Reject an invalid non-null Ticket title or description (tickets.md,
+    Title and Description): it must be a string of 1 through `max_length`
+    characters that is not whitespace-only (`str.strip()` empty). The value
+    is never trimmed. Raises `ValueError` whose message never contains the
+    submitted text; `None` is valid. Pure."""
+    if value is None:
+        return
+    if not isinstance(value, str):
+        raise ValueError(f"Ticket {field} must be a string or None.")
+    if not 1 <= len(value) <= max_length:
+        raise ValueError(
+            f"Ticket {field} must be between 1 and {max_length} characters."
+        )
+    if not value.strip():
+        raise ValueError(f"Ticket {field} must not be whitespace-only.")
+
+
 def _creation_comment(
     source: TicketCreationSource, ingestion_source: CVESourceType | None
 ) -> str:
@@ -1653,6 +1706,8 @@ def _validate_creation_input(
     *,
     acting_user_id: UUID | None,
     cve_id: str | None,
+    title: str | None,
+    description: str | None,
     severity_manual: Severity | None,
     is_confidential: bool,
     coordinated_release_at: datetime | None,
@@ -1667,6 +1722,12 @@ def _validate_creation_input(
         raise ValueError(
             "manual creation requires an acting user; cve_ingestion is a system action."
         )
+    if not manual and (title is not None or description is not None):
+        raise ValueError("title and description require a manual creation.")
+    _validate_ticket_text(title, field="title", max_length=TICKET_TITLE_MAX_LENGTH)
+    _validate_ticket_text(
+        description, field="description", max_length=TICKET_DESCRIPTION_MAX_LENGTH
+    )
     if coordinated_release_at is not None:
         if not is_confidential or not manual:
             raise ValueError(
@@ -1689,6 +1750,8 @@ async def create_ticket(
     *,
     acting_user_id: UUID | None,
     cve_id: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
     severity_manual: Severity | None = None,
     is_confidential: bool = False,
     coordinated_release_at: datetime | None = None,
@@ -1704,7 +1767,10 @@ async def create_ticket(
     forbids `ingestion_source`; `source = CVE_INGESTION` is the system
     path (`acting_user_id = None`, `ingestion_source` set, `cve_id` set,
     not confidential). `cve_id` is a pre-validated CVE-ID string.
-    `severity_manual` is only for CVE-less Tickets.
+    `title` and `description` are the Ticket's own text (tickets.md,
+    Title and Description), permitted only for a manual creation, with or
+    without a CVE, and stored as received. `severity_manual` is only for
+    CVE-less Tickets.
     `coordinated_release_at` is an aware instant, permitted only for a
     confidential manual creation. The API has already enforced
     `manage_confidentiality` for a supplied `is_confidential`.
@@ -1721,15 +1787,18 @@ async def create_ticket(
     is created if absent) under the CVE lock, then reads the existing
     association under that lock, before any INSERT. (3)-(4) Inserts the
     Ticket with its initial fields: `Analysis` assigned to an eligible
-    creator, otherwise `New` unassigned. (5)-(9) Creates, in
-    order, `ticket_created` (exact canonical comment), optional
-    `assignment`, optional `severity_changed` (`NULL -> label`), optional
-    `coordinated_release_changed` (`NULL -> UTC ISO 8601`), and optional
-    `cve_associated`, attributed to the creating user (system for
-    ingestion); every comment but the first is `NULL`. (10) Manual only:
-    `refresh_priority_auto()`, whose optional system `priority_changed`
-    follows every creation event; ingestion leaves the refresh to its
-    caller. (11) Manual creation with a CVE only, last: prepares the
+    creator, otherwise `New` unassigned, with its `title` and
+    `description`. (5)-(11) Creates, in order, `ticket_created` (exact
+    canonical comment), optional `assignment`, optional `title_changed`
+    (`NULL -> title`), optional `description_changed`
+    (`NULL -> description`), optional `severity_changed`
+    (`NULL -> label`), optional `coordinated_release_changed`
+    (`NULL -> UTC ISO 8601`), and optional `cve_associated`, attributed to
+    the creating user (system for ingestion); every comment but the first
+    is `NULL`. (12) Manual only: `refresh_priority_auto()`, whose optional
+    system `priority_changed` follows every creation event; ingestion
+    leaves the refresh to its caller. (13) Manual creation with a CVE
+    only, last: prepares the
     all-source freshness refresh through
     `cve_service.prepare_freshness_refresh()` under the held locks, which
     registers its database-free publication as a post-commit effect or
@@ -1743,7 +1812,10 @@ async def create_ticket(
     (`sequence_id`, timestamps) are not loaded.
 
     Q6: before any database access, raises `ValueError` for a
-    source/actor/`ingestion_source` mismatch, a CRD without confidential
+    source/actor/`ingestion_source` mismatch, a title or description
+    with the ingestion source, a title that is not 1-256 or a description
+    that is not 1-4096 characters or either whitespace-only (the message
+    never contains the text), a CRD without confidential
     manual creation or without a timezone, and an ingestion creation
     without a CVE or marked confidential; `SeverityDerivedError` when both
     `cve_id` and `severity_manual` are given; `CVEIdFormatError` (from
@@ -1763,6 +1835,8 @@ async def create_ticket(
     _validate_creation_input(
         acting_user_id=acting_user_id,
         cve_id=cve_id,
+        title=title,
+        description=description,
         severity_manual=severity_manual,
         is_confidential=is_confidential,
         coordinated_release_at=coordinated_release_at,
@@ -1794,6 +1868,8 @@ async def create_ticket(
     )
     ticket = Ticket(
         cve_id=cve.id if cve is not None else None,
+        title=title,
+        description=description,
         severity_manual=severity_manual.value if severity_manual is not None else None,
         is_confidential=is_confidential,
         coordinated_release_at=coordinated_release_at,
@@ -1819,6 +1895,22 @@ async def create_ticket(
             event_type=TicketAuditEventType.ASSIGNMENT,
             user_id=assignee.id,
             new_value=assignee.username,
+        )
+    if title is not None:
+        await TicketAuditLog.log_event(
+            db,
+            ticket_id=ticket.id,
+            event_type=TicketAuditEventType.TITLE_CHANGED,
+            user_id=acting_user_id,
+            new_value=title,
+        )
+    if description is not None:
+        await TicketAuditLog.log_event(
+            db,
+            ticket_id=ticket.id,
+            event_type=TicketAuditEventType.DESCRIPTION_CHANGED,
+            user_id=acting_user_id,
+            new_value=description,
         )
     if severity_manual is not None:
         await TicketAuditLog.log_event(
@@ -3142,6 +3234,113 @@ async def dispatch_ticket_convergence(
         )
         raise TicketConvergenceDispatchError() from None
     return task_id
+
+
+# ---------------------------------------------------------------------------
+# Ticket Text Operations (ticket-service.md, `update_ticket`)
+# ---------------------------------------------------------------------------
+
+
+async def update_ticket(
+    db: AsyncSession,
+    *,
+    ticket_id: UUID,
+    title: str | MISSING | None = MISSING,
+    description: str | MISSING | None = MISSING,
+    acting_user_id: UUID,
+    caller: TicketCaller,
+) -> Ticket:
+    """Set, change, or clear the Ticket's own title and description.
+
+    Category A supplementary editorial metadata consumer mutation
+    (ticket-service.md, `update_ticket`; tickets.md, Title and
+    Description, Update Ticket).
+
+    Q1: `ticket_id` is the internal Ticket UUID (the API resolves the
+    public `SNTL-{n}` locator first). `title` and `description` follow
+    the Omitted Values convention: `MISSING` keeps the stored value,
+    `None` clears it, and a string of 1-256 (title) or 1-4096
+    (description) characters that is not whitespace-only sets or replaces
+    it, stored as received. `acting_user_id` is the authenticated acting
+    user (there is no system caller); `caller` is the request-resolved
+    caller information whose `user_id` must identify `acting_user_id`.
+
+    Q2: the caller has verified `triage_ticket` and owns the transaction.
+    Locks only the Ticket `FOR UPDATE` (no User lock: the operation never
+    assigns). Does not call `ensure_ticket_operable()`: valid in every
+    Ticket status, including `Ignored` and `Duplicated`.
+
+    Q3: (2) revalidates accessibility from locked-current state; (3)
+    compares each supplied field with its locked-current value by exact
+    string equality, and a request whose supplied values all equal the
+    stored ones is a no-op with no write (so `updated_at` is unchanged)
+    or event; (4) persists only the changed fields and creates, in this
+    order, one acting-user `title_changed` when the title changed and one
+    `description_changed` when the description changed, with the
+    preserved and new texts (`NULL` for an absent side) and `comment` and
+    `detail` `NULL`; (5) the event inserts flush the columns and events.
+    Never assigns (`auto_assign_actor()`), reconciles, refreshes the
+    automatic priority, changes status, exits the manual zone, registers
+    a post-commit effect, reads audit history, or commits.
+
+    Q4: returns the locked Ticket in its post-mutation state.
+
+    Q5: re-invocation with the same values is the step-3 no-op.
+
+    Q6: raises `ValueError` before any database operation when `caller`
+    does not identify `acting_user_id`, when neither field is supplied,
+    or when a supplied string is invalid (the message never contains the
+    text). Raises `TicketNotFoundError` for a missing or inaccessible
+    Ticket before any other decision. Audit, database, and flush
+    exceptions propagate and roll back the values and the events
+    together.
+    """
+    if caller.user_id != acting_user_id:
+        raise ValueError("caller must identify the acting user.")
+    if title is MISSING and description is MISSING:
+        raise ValueError("At least one field must be provided.")
+    if title is not MISSING:
+        _validate_ticket_text(title, field="title", max_length=TICKET_TITLE_MAX_LENGTH)
+    if description is not MISSING:
+        _validate_ticket_text(
+            description,
+            field="description",
+            max_length=TICKET_DESCRIPTION_MAX_LENGTH,
+        )
+
+    ticket = await lock_accessible_ticket(db, ticket_id, caller)
+    old_title, old_description = ticket.title, ticket.description
+    # An omitted field keeps its stored value, so it never differs.
+    new_title = old_title if title is MISSING else title
+    new_description = old_description if description is MISSING else description
+    title_changed = new_title != old_title
+    description_changed = new_description != old_description
+    if not title_changed and not description_changed:
+        return ticket
+
+    if title_changed:
+        ticket.title = new_title
+    if description_changed:
+        ticket.description = new_description
+    if title_changed:
+        await TicketAuditLog.log_event(
+            db,
+            ticket_id=ticket.id,
+            event_type=TicketAuditEventType.TITLE_CHANGED,
+            user_id=acting_user_id,
+            old_value=old_title,
+            new_value=new_title,
+        )
+    if description_changed:
+        await TicketAuditLog.log_event(
+            db,
+            ticket_id=ticket.id,
+            event_type=TicketAuditEventType.DESCRIPTION_CHANGED,
+            user_id=acting_user_id,
+            old_value=old_description,
+            new_value=new_description,
+        )
+    return ticket
 
 
 # ---------------------------------------------------------------------------

@@ -669,6 +669,8 @@ class TestSetSeverity:
                 "evidence": [],
             },
             "assignee": assignee,
+            "title": None,
+            "description": None,
             "cve": None,
             "duplicate_of_ticket_id": None,
             "is_confidential": False,

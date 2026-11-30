@@ -3133,6 +3133,29 @@ visibility predicate.
   enum filters, `assignee=none` before resolution, and unknown optional
   assignee/maintainer values producing an empty page. Package-name search and
   `package_names` exclude directly excluded package occurrences.
+- Ticket list title-search tests cover the Ticket's own title and the CVE
+  title (`docs/features/tickets/tickets.md`, Search): a match in another
+  letter case and in the middle of the title, a term with literal percent,
+  underscore, and backslash, a Ticket without a title, a Ticket without a CVE,
+  a CVE without a title, a Ticket whose own title and CVE title differ (each
+  matches), a term found only in a description (no match), and the search
+  combined with another filter by AND. A confidential Ticket whose title or
+  CVE title alone matches is listed and counted for a caller who can see it
+  and neither listed nor counted for one who cannot.
+- Ticket text tests (`docs/features/tickets/tickets.md`, Update Ticket; Create
+  Ticket) cover creation with and without a title and a description, with and
+  without a CVE; the update that sets, changes, and clears each field, an
+  omitted field kept, an empty body, `null`-only and unchanged bodies, the
+  length bounds 256/257 and 4096/4097, empty and whitespace-only strings,
+  surrounding whitespace kept, `Ignored` and `Duplicated` Tickets without
+  `TICKET_NOT_MUTABLE`, an unassigned `New` Ticket left unassigned and `New`,
+  `403` without `triage_ticket`, missing and inaccessible Tickets
+  (`404 TICKET_NOT_FOUND`), and the locked-current race of Locked mutations
+  above. `TicketDetail` returns the Ticket's title and description beside the
+  CVE's, `TicketSummary` returns the Ticket's title beside the CVE's and
+  neither description, and the OpenAPI document publishes the `minLength` and
+  `maxLength` of both members in both request bodies and their nullability,
+  and no `description` in `TicketSummary` and its `CVESummary`.
 - Ticket list `product` and `track` tests cover exact, case-sensitive matching
   without trimming; an IBS and a Git track reference; a historical Product;
   unknown values producing an empty page; and each exclusion level that
@@ -5122,7 +5145,7 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   NVD run; the CNAs with their short names, metadata, display names,
   auto-ignore flags, and CNA audit events, and the CNA of every CVE; the
   Tickets with their
-  identifiers, status, ignore reason,
+  identifiers, status, ignore reason, title, description,
   assignee, confidentiality, access grant, coordinated release date, and
   severity; the
   priorities of every Ticket: the automatic priority with its basis, the

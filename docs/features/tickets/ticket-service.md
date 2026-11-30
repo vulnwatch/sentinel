@@ -3,10 +3,11 @@
 ## Purpose
 
 Centralize Ticket reads, lifecycle operations, and cross-domain Ticket
-compositions — listing, detail assembly, creation, CVE association, assignment
-and self-unassignment, priority override, manual-zone entry and exit, and
-confidentiality management, including the Coordinated Release Date — in a
-single service module (`ticket_service`). This ensures that:
+compositions — listing, detail assembly, creation, the Ticket's own title and
+description, CVE association, assignment and self-unassignment, priority
+override, manual-zone entry and exit, and confidentiality management,
+including the Coordinated Release Date — in a single service module
+(`ticket_service`). This ensures that:
 
 - `FOR UPDATE` locking is consistently applied on the Ticket row
 - every `TicketAuditEvent` required by the owning domain contract is created
@@ -15,8 +16,8 @@ single service module (`ticket_service`). This ensures that:
   on gate conditions (severity changes, status reconciliation)
 - `auto_assign_actor()` is applied uniformly for unassigned tickets
 - `ensure_ticket_operable()` enforces mutability except for the explicit
-  lifecycle, dispatch, visibility-only, and embargo-metadata opt-outs
-  documented below
+  lifecycle, dispatch, visibility-only, embargo-metadata, and editorial
+  opt-outs documented below
 - Business rules (idempotency) are enforced regardless of entry point
 
 Gate primitives and CVSS/severity mutations are handled by
@@ -99,9 +100,10 @@ the dataset user that stands for the authenticated caller
 inherently user-initiated — there is no system scenario for granting or
 revoking explicit access.
 
-`assign_ticket()`, `unassign_ticket()`, `set_priority_override()`,
-`ignore_ticket()`, `mark_as_duplicate()`, `revert_duplicate()`,
-`set_confidentiality()`, `set_coordinated_release_date()`, and direct
+`assign_ticket()`, `unassign_ticket()`, `update_ticket()`,
+`set_priority_override()`, `ignore_ticket()`, `mark_as_duplicate()`,
+`revert_duplicate()`, `set_confidentiality()`,
+`set_coordinated_release_date()`, and direct
 access-grant operations require a non-null authorized acting user. Their API
 handlers must not use system attribution. `create_ticket()` and
 `reopen_from_ignored()` retain their documented system callers.
@@ -201,6 +203,8 @@ Explicit opt-outs (functions that do NOT call `ensure_ticket_operable`):
 - `set_coordinated_release_date` — embargo-metadata operation valid in every
   Ticket status of a confidential Ticket or of one that retains a CRD; it
   neither assigns, reconciles, nor exits the manual zone
+- `update_ticket` — supplementary editorial metadata operation valid in every
+  Ticket status; it neither assigns, reconciles, nor exits the manual zone
 - `dispatch_ticket_convergence` — validates its own eligible status set
 
 `ignore_ticket` calls `ensure_ticket_operable` (which catches
@@ -347,8 +351,9 @@ The result contains a collection of Ticket summary projections plus `total`,
 2. Normalize `search` by trimming outer whitespace once. An empty result means
    no search filter. Percent, underscore, and backslash remain literal input;
    they do not become SQL pattern syntax. Apply the field-specific OR matching
-   rules in `tickets.md` only to directly included package occurrences and
-   current CVE/external-identifier state.
+   rules in `tickets.md` only to directly included package occurrences,
+   current CVE/external-identifier state, the current CVE title, and the
+   Ticket's current title; descriptions are never searched.
 3. Apply simultaneously supplied client filters with AND semantics. Values
    inside one repeatable status, ignore-reason, CNA, severity, priority,
    overdue, or current-phase filter use OR semantics.
@@ -418,7 +423,8 @@ The result contains a collection of Ticket summary projections plus `total`,
 6. Project `package_names` from directly included package occurrences only,
    deduplicate exact persisted strings, and sort them in ascending Unicode
    code-point order. Database or deployment collation is not the API order.
-   Project the CVE summary with the `CNASummary` of its CNA
+   Project the Ticket's own `title` as stored. Project the CVE summary,
+   without the CVE description, with the `CNASummary` of its CNA
    (`docs/features/tickets/cna.md`, Response Schemas) from the same
    observation.
 7. Apply the requested order and an internal `Ticket.id` UUID tie-breaker in
@@ -460,8 +466,8 @@ The result is the semantic projection represented by `TicketDetail` in
 1. Resolves a public locator through the SNTL-only contract and selects the root
    through the canonical visibility predicate. Missing, malformed, UUID, and
    inaccessible locators raise `TicketNotFoundError`.
-2. Projects the root fields (including `ignore_reason` and
-   `coordinated_release_at`), resolved
+2. Projects the root fields (including the Ticket's own `title` and
+   `description`, `ignore_reason`, and `coordinated_release_at`), resolved
    severity, effective, automatic, and override priority, the override
    provenance with the complete current reference of the User who set it
    ([ticket-priority.md](ticket-priority.md#persistence-and-effective-priority)),
@@ -529,6 +535,8 @@ async def create_ticket(
     *,
     acting_user_id: UUID | None,
     cve_id: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
     severity_manual: Severity | None = None,
     is_confidential: bool = False,
     coordinated_release_at: datetime | None = None,
@@ -549,7 +557,16 @@ mapping location is an implementation choice.
 
 - If `cve_id` is provided: CVE Resolution Behavior applies (placeholder
   creation if unknown, conflict check if already associated with another
-  ticket, and the post-commit freshness refresh of step 11)
+  ticket, and the post-commit freshness refresh of step 13)
+- `title` and `description` are the Ticket's own text
+  ([tickets.md](tickets.md#title-and-description)) and are permitted only with
+  `source = manual`. A non-null `title` must have 1 through 256 characters and
+  a non-null `description` 1 through 4096, and neither may be whitespace-only
+  (`str.strip()` empty); the value is stored as received, without trimming.
+  A violation, or either text with `source = cve_ingestion`, raises
+  `ValueError` before database access, with a message that never contains the
+  submitted text. The API rejects an invalid value earlier through schema
+  validation
 - If the API request supplies `is_confidential` (`true` or `false`): the
   acting user must hold `manage_confidentiality` capability (enforced at the
   API layer; see `docs/features/identity/rbac.md`, Business Rule 13)
@@ -585,9 +602,9 @@ mapping location is an implementation choice.
    `FOR NO KEY UPDATE` on the CVE before reading association state or
    inserting the Ticket. A newly inserted CVE is already owned by the
    transaction. If no CVE is provided, no row lock is required
-3. INSERT new Ticket row with initial fields, including
-   `coordinated_release_at` when supplied (all unspecified columns
-   use database defaults: `duplicate_of_id = NULL`,
+3. INSERT new Ticket row with initial fields, including `title`,
+   `description`, and `coordinated_release_at` when supplied (all unspecified
+   columns use database defaults: `duplicate_of_id = NULL`,
    `updated_at = now(UTC)`, etc.)
 4. Determine initial status:
    - If step 1 found the locked acting User eligible:
@@ -596,26 +613,32 @@ mapping location is an implementation choice.
 5. Create `TicketAuditEvent` (`ticket_created`) with the exact canonical
    comment selected from `source` and `ingestion_source`. This is
    always the first event in the Ticket's history, before every optional
-   severity, CRD, assignment, or CVE-association event below
+   assignment, title, description, severity, CRD, or CVE-association event
+   below
 6. If assigned (step 4): create `TicketAuditEvent` (`assignment`)
-7. If `severity_manual` provided: create `TicketAuditEvent`
+7. If `title` provided: create `TicketAuditEvent` (`title_changed`, creating
+   user, `old_value = NULL`, `new_value` = the title)
+8. If `description` provided: create `TicketAuditEvent`
+   (`description_changed`, creating user, `old_value = NULL`, `new_value` =
+   the description)
+9. If `severity_manual` provided: create `TicketAuditEvent`
    (`severity_changed`, `old_value = NULL`, `new_value = <severity>`)
-8. If `coordinated_release_at` provided: create `TicketAuditEvent`
+10. If `coordinated_release_at` provided: create `TicketAuditEvent`
    (`coordinated_release_changed`, creating user, `old_value = NULL`,
    `new_value` = the stored instant in UTC ISO 8601 format)
-9. If CVE associated: create `TicketAuditEvent` (`cve_associated`)
-10. For `source = manual`, call `ticket_mutations.refresh_priority_auto()` for
+11. If CVE associated: create `TicketAuditEvent` (`cve_associated`)
+12. For `source = manual`, call `ticket_mutations.refresh_priority_auto()` for
    the new Ticket under the held locks. A resulting `priority_changed` (system,
    `NULL -> Px`) follows every creation event above. For
    `source = cve_ingestion`, do not refresh: the calling `upsert_cve()` owns the
    single refresh after its CVSS batch (see
    [ticket-priority.md](ticket-priority.md#refresh-points))
-11. For manual create-with-CVE, use the locked-current CVE and new Ticket to
+13. For manual create-with-CVE, use the locked-current CVE and new Ticket to
    prepare an all-source freshness refresh through `cve_service`. Validate
    registry capability and enabled state and register publication only after all
    creation and audit work succeeds. This applies to both a newly created
    placeholder and an existing CVE
-12. Return the created Ticket
+14. Return the created Ticket
 
 For a manual creation whose locked-current CVE is already `REJECTED`, these
 same steps remain authoritative: initial status still comes only from step 4,
@@ -654,11 +677,12 @@ Ticket still commits. Unexpected database, bootstrap-invariant, registration,
 or transaction errors escape and roll back normally. Periodic sync or manual
 refetch recovers the accepted crash gap; there is no durable dispatch row.
 
-**Audit events**: Up to 6, in this order: `ticket_created`, optional
-`assignment`, optional `severity_changed`, optional
-`coordinated_release_changed`, optional `cve_associated`, and, for manual
-creation only, optional system `priority_changed`. Every event except
-`ticket_created` uses `comment = NULL`.
+**Audit events**: Up to 8, in this order: `ticket_created`, optional
+`assignment`, optional `title_changed`, optional `description_changed`,
+optional `severity_changed`, optional `coordinated_release_changed`, optional
+`cve_associated`, and, for manual creation only, optional system
+`priority_changed`. Every event except `ticket_created` uses
+`comment = NULL`.
 
 ### associate_cve
 
@@ -1813,6 +1837,84 @@ workflow.
 - [tickets.md](tickets.md#rerun-ticket-convergence) — operator rerun API,
   authorization order, response, and errors
 
+## Ticket Text Operations
+
+### update_ticket
+
+Sets, changes, or clears the Ticket's own title and description. Semantics are
+owned by [tickets.md](tickets.md#title-and-description); the API operation is
+[Update Ticket](tickets.md#update-ticket).
+
+```python
+async def update_ticket(
+    db: AsyncSession,
+    *,
+    ticket_id: UUID,
+    title: str | MISSING | None = MISSING,
+    description: str | MISSING | None = MISSING,
+    acting_user_id: UUID,
+) -> Ticket:
+```
+
+`MISSING` is Pydantic's omitted-value sentinel (`docs/conventions.md`,
+Omitted Values): an omitted field keeps its stored value, `None` clears it,
+and a string sets or replaces it. `acting_user_id` is the authorized user; no
+system caller exists. Consumer use also supplies the caller information
+required to evaluate the canonical visibility predicate. The API requires
+`triage_ticket` before calling.
+
+**Preconditions**: at least one of `title` and `description` is supplied; a
+supplied string `title` has 1 through 256 characters and a supplied string
+`description` 1 through 4096, and neither is whitespace-only (`str.strip()`
+empty). A violation raises `ValueError` before database access, with a message
+that never contains the submitted text. The API rejects such a request earlier
+with `422 VALIDATION_ERROR`.
+
+**Behavioral steps**:
+
+1. Acquire `FOR UPDATE` on the Ticket row. No User lock is acquired because
+   the operation never assigns.
+2. Revalidate consumer accessibility from the locked-current Ticket. Missing or
+   inaccessible raises `TicketNotFoundError` before every other decision.
+   This function does not call `ensure_ticket_operable()`; it is valid in
+   every Ticket status, including `Ignored` and `Duplicated`.
+3. **Idempotency check**: compare each supplied field with its locked-current
+   stored value, strings by exact equality. If no supplied field differs,
+   return the Ticket unchanged with no write, no change of `updated_at`, and
+   no event.
+4. Persist every supplied field whose value differs, which updates
+   `updated_at`. Then create, in this order, one `title_changed` event when
+   the title changed and one `description_changed` event when the description
+   changed. Each is attributed to `acting_user_id`, with `old_value` the
+   preserved stored text or `NULL` and `new_value` the new text or `NULL`, and
+   `comment` and `detail` `NULL`. A supplied field equal to its stored value
+   creates no event.
+5. Flush the columns and events, then return the locked-current updated
+   Ticket.
+
+**Concurrency**: the operation serializes with every other Ticket mutation on
+the Ticket lock and classifies its result from the state observed after
+waiting. Two concurrent updates of one field each create one event in
+serialization order with the true locked previous value; the last committed
+value stands. A waiter whose supplied values equal the committed state is a
+no-op.
+
+**reconcile_ticket_status**: NOT called — the text is not gate-relevant.
+
+**auto_assign_actor**: Not called. The text is supplementary editorial
+metadata, not Ticket work; `refresh_priority_auto()` is not called either,
+and no post-commit effect is registered.
+
+**Transaction and exceptions**: the function flushes but neither commits nor
+rolls back. It propagates `TicketNotFoundError`, `ValueError` for a violated
+precondition, and database, audit, and flush failures. Any failure or caller
+rollback leaves neither the new values nor the events. The API returns the
+`TicketDetail` projection of the post-mutation Ticket under
+[`get_ticket_detail()`](#get_ticket_detail).
+
+**Audit events**: `title_changed` and `description_changed`, each only when
+its stored value actually changes.
+
 ## Confidentiality Management
 
 ### set_confidentiality
@@ -2243,6 +2345,7 @@ ticket_mutations (infrastructure)
 | ticket_service function | ensure_ticket_operable | reconcile_ticket_status | recalculate_cvss_chain | auto_assign_actor | package convergence |
 |------------------------|:----------------------:|:----------------------:|:---------------------:|:---------------------:|:-------------------:|
 | create_ticket          | —                      | —                      | —                     | —                     | —                   |
+| update_ticket          | —                      | —                      | —                     | —                     | —                   |
 | associate_cve          | ✓                      | ✓                      | ✓                     | ✓                     | —                   |
 | assign_ticket          | ✓                      | ✓                      | —                     | —                     | —                   |
 | unassign_ticket        | ✓                      | —                      | —                     | —                     | —                   |
@@ -2365,9 +2468,10 @@ behavior of `ticket_service` operations:
      acknowledgement tolerance; and no Ticket mutation or audit event
 13. **Canonical comments and creation order**: manual and every canonical CVE
     source create the exact `ticket_created.comment`; creation keeps
-    `ticket_created`, optional assignment, optional manual severity, optional
-    Coordinated Release Date, optional CVE association, and optional
-    manual-creation `priority_changed` order. Normal status transitions use NULL comments,
+    `ticket_created`, optional assignment, optional title, optional
+    description, optional manual severity, optional Coordinated Release Date,
+    optional CVE association, and optional manual-creation `priority_changed`
+    order. Normal status transitions use NULL comments,
     while the automatic rejection uses exactly `CVE rejected`, the automatic
     CNA-policy ignore exactly `CNA auto-ignore policy`, and a user's
     ignore with the reason `cve_rejected` uses NULL. Every transition into
@@ -2398,7 +2502,8 @@ behavior of `ticket_service` operations:
     reconciliation, or post-commit registration. Cover
     User-then-CVE-then-Ticket association, both ordered duplicate roots,
     manual-zone exits, convergence
-    dispatch, confidentiality, the Coordinated Release Date, and grants.
+    dispatch, confidentiality, the Coordinated Release Date, the Ticket's
+    title and description, and grants.
     Separately verify that an authorized
     mutation which itself removes the caller's last visibility path returns its
     normal success response and only later requests are denied
@@ -2555,6 +2660,33 @@ behavior of `ticket_service` operations:
     audit or flush failure rolls back completely. The trigger conditions in
     `upsert_cve()` are covered by `docs/features/tickets/cna.md` (Testing
     Requirements)
+26. **Title and description**: manual creation stores a title, a
+    description, both, or neither, with and without a CVE, and records
+    `title_changed` and `description_changed` with the creating user,
+    `old_value = NULL`, `comment` and `detail` `NULL`, after the optional
+    `assignment` and before the optional `severity_changed`; either text with
+    the ingestion source, an empty, whitespace-only, 257-character title, or
+    4097-character description raises `ValueError` before database access,
+    while 256 and 4096 characters and text with surrounding whitespace are
+    stored unchanged. `update_ticket()` sets, changes, and clears each field
+    with one exact acting-user event per changed field, title before
+    description; omitted fields keep their values; a request whose supplied
+    values equal the stored ones, and a field equal to its stored value
+    beside a changed one, create no event, and a no-op keeps `updated_at`; a
+    request without a supplied field raises `ValueError`. It succeeds in every
+    status, `Ignored` and `Duplicated` included, without
+    `TicketNotMutableError`, and on an unassigned `New` Ticket by a user
+    eligible to be its assignee it neither assigns nor changes the status;
+    no reconciliation, priority refresh, or convergence registration occurs;
+    the absence of a User lock is proven by completion while an independent
+    session holds the acting User `FOR NO KEY UPDATE`. CVE association, CVE
+    ingestion of the Ticket's placeholder CVE (title and description written
+    to the CVE), confidentiality changes, ignore, duplicate marking, and their
+    exits leave the Ticket's text unchanged and never write it to the CVE.
+    Independent sessions race two updates of one field: both commit, the last
+    value stands, and the second event carries the first's value as
+    `old_value`. An audit or flush failure rolls back values and events
+    together
 
 ## Cross-references
 

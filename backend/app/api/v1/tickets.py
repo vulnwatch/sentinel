@@ -11,7 +11,8 @@ Priority Override
 Ignore Ticket (`ignore_ticket`), Mark Ticket as Duplicate
 (`mark_as_duplicate`), Reopen Ticket (`reopen_from_ignored`), Revert
 Duplicate Status (`revert_duplicate`), Rerun Ticket Convergence
-(`dispatch_ticket_convergence`), Set Confidentiality
+(`dispatch_ticket_convergence`), Update Ticket (`update_ticket`, the
+Ticket's own title and description), Set Confidentiality
 (`set_confidentiality`), Set Coordinated Release Date
 (`set_coordinated_release_date`), Access Grant Management
 (`grant_access`, `revoke_access`, `list_access_grants`), and Set Severity
@@ -123,6 +124,7 @@ from app.schemas.ticket import (
     TicketPriorityUpdateRequest,
     TicketSeverityUpdateRequest,
     TicketSummary,
+    TicketUpdateRequest,
     validate_duplicate_of_ticket_id,
 )
 from app.services import ticket_mutations, ticket_service
@@ -224,8 +226,10 @@ def _ticket_list_query(
                 "prefix, case-insensitive). CVE ID: case-insensitive prefix "
                 "(`CVE-` optional for a year-number term such as `2024-1234`). "
                 "Included package names: case-insensitive substring. External "
-                "identifiers (e.g. GHSA IDs): case-insensitive prefix. Outer "
-                "whitespace is trimmed; `%`, `_`, and backslash are literal."
+                "identifiers (e.g. GHSA IDs): case-insensitive prefix. The "
+                "Ticket's own title and the title of its CVE: case-insensitive "
+                "substring; descriptions are not searched. Outer whitespace is "
+                "trimmed; `%`, `_`, and backslash are literal."
             )
         ),
     ] = None,
@@ -520,11 +524,11 @@ def serialize_ticket_summary(summary: TicketSummaryProjection) -> TicketSummary:
                 summary.priority_basis
             ),
             "assignee": _user_reference(summary.assignee),
+            "title": summary.title,
             "cve": (
                 CVESummary(
                     cve_id=cve.cve_id,
                     title=cve.title,
-                    description=cve.description,
                     cna=serialize_cna_summary(cve.cna),
                 )
                 if cve is not None
@@ -568,6 +572,8 @@ def serialize_ticket_detail(detail: TicketDetailProjection) -> TicketDetail:
             "priority_override_at": detail.priority_override_at,
             "priority_automatic_basis": serialize_priority_basis(detail.priority_basis),
             "assignee": _user_reference(detail.assignee),
+            "title": detail.title,
+            "description": detail.description,
             "cve": serialize_cve_detail(detail.cve) if detail.cve is not None else None,
             "duplicate_of_ticket_id": detail.duplicate_of_ticket_id,
             "is_confidential": detail.is_confidential,
@@ -659,10 +665,11 @@ def _severity_derived_error() -> AppError:
     summary="Create Ticket",
     description=(
         "Creates a Ticket manually, optionally associated with a CVE (an "
-        "unknown CVE is created as a placeholder record), with an initial "
-        "manual severity (only without a CVE), as confidential, and with an "
-        "initial Coordinated Release Date (only when confidential, and not "
-        "before the creation instant of the Ticket). A creator "
+        "unknown CVE is created as a placeholder record), with a title and a "
+        "description of its own, with an initial manual severity (only "
+        "without a CVE), as confidential, and with an initial Coordinated "
+        "Release Date (only when confidential, and not before the creation "
+        "instant of the Ticket). A creator "
         "eligible to be the assignee of the new Ticket (active, not a bot "
         "account, holding `triage_ticket`, and with scope `all` when the "
         "Ticket is confidential) is assigned and the Ticket starts in "
@@ -731,6 +738,8 @@ async def create_ticket(
             db,
             acting_user_id=principal.user.id,
             cve_id=body.cve_id,
+            title=body.title,
+            description=body.description,
             severity_manual=(
                 _SEVERITY_INPUT[body.severity] if body.severity is not None else None
             ),
@@ -803,6 +812,73 @@ async def get_ticket(
         )
     except TicketNotFoundError:
         raise ticket_not_found_error() from None
+    return TicketDetailResponse(data=serialize_ticket_detail(detail))
+
+
+@router.patch(
+    "/tickets/{ticket_id}",
+    response_model=TicketDetailResponse,
+    summary="Update Ticket",
+    description=(
+        "Sets, changes, or clears the Ticket's own title and description. A "
+        "string sets or replaces a member, JSON `null` clears it, and an "
+        "omitted member keeps its value; at least one member is required. "
+        "When set, the Ticket's title and description represent it instead "
+        "of those of its CVE. Valid in every Ticket status, including "
+        "`ignored` and `duplicated`; it never assigns the Ticket, changes "
+        "its status, or refreshes its priority. A request whose values equal "
+        "the stored ones is an idempotent success. Returns the post-mutation "
+        "Ticket detail. Requires `triage_ticket`."
+    ),
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": (
+                "`TICKET_NOT_FOUND`: Ticket identifier is malformed, does not "
+                "exist, or identifies a Ticket inaccessible to the caller."
+            ),
+        },
+    },
+)
+async def update_ticket(
+    ticket_id: TicketIdPath,
+    body: TicketUpdateRequest,
+    db: DatabaseSession,
+    principal: Annotated[
+        AuthenticatedPrincipal, Depends(require_capability(Capability.TRIAGE_TICKET))
+    ],
+    caller: AuthenticatedTicketCaller,
+    ticket: Annotated[ResolvedTicket, Depends(require_accessible_ticket)],
+) -> TicketDetailResponse:
+    """Update Ticket — see `docs/features/tickets/tickets.md`.
+
+    Authorization follows `docs/api-spec.md` (Authorization Chain
+    Evaluation Order, flow 3): authentication, then `triage_ticket`
+    before any Ticket lookup, then the delegated preliminary SNTL
+    resolution and body validation. `update_ticket()` revalidates
+    accessibility from locked-current state; it is a supplementary
+    editorial metadata opt-out from `ensure_ticket_operable()` and never
+    produces `TICKET_NOT_MUTABLE`. It takes no evaluation date, so the
+    handler captures one UTC date at workflow entry solely for the
+    `TicketDetail` assembled from the locked post-state inside the same
+    transaction (`docs/features/tickets/ticket-service.md`,
+    `get_ticket_detail()`).
+    """
+    evaluation_date = _utc_now().date()
+    try:
+        await ticket_service.update_ticket(
+            db,
+            ticket_id=ticket.id,
+            title=body.title,
+            description=body.description,
+            acting_user_id=principal.user.id,
+            caller=caller,
+        )
+    except TicketNotFoundError:
+        raise ticket_not_found_error() from None
+    detail = await ticket_service.assemble_ticket_detail(
+        db, ticket_id=ticket.id, evaluation_date=evaluation_date
+    )
     return TicketDetailResponse(data=serialize_ticket_detail(detail))
 
 

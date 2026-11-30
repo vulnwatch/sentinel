@@ -274,10 +274,10 @@ class TestSummaryProjection:
                     bot=True,
                     avatar_url=None,
                 ),
+                title=None,
                 cve=CVESummaryProjection(
                     cve_id="CVE-2099-40001",
                     title="Fictional title",
-                    description="Fictional description",
                     cna=None,
                 ),
                 duplicate_of_ticket_id=_sntl(target),
@@ -575,6 +575,182 @@ class TestSearch:
         assert page.total == 1
         assert await _ids(db_session, search="pkg-55") == [_sntl(ticket)]
         assert _sntl(other) not in await _ids(db_session, search="55")
+
+
+@pytest.mark.integration
+class TestTitleSearch:
+    """tickets.md, Search: the Ticket's own title and the title of its CVE
+    match as case-insensitive substrings; neither description is searched
+    (testing-strategy.md, Ticket list title-search tests)."""
+
+    async def test_ticket_title_matches_in_any_letter_case_and_mid_string(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+    ) -> None:
+        cve = await cve_factory()
+        titled = await ticket_factory(
+            title="Fictional Heap Overflow in fictional-LZ4", cve_id=cve.id
+        )
+        untitled = await ticket_factory()
+
+        for term in ("heap overflow", "OVERFLOW IN FICT", "lz4", "  Heap "):
+            assert await _ids(db_session, search=term) == [_sntl(titled)], term
+        assert _sntl(untitled) not in await _ids(db_session, search="fictional")
+
+    async def test_cve_title_matches_in_any_letter_case_and_mid_string(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+    ) -> None:
+        cve = await cve_factory(title="Fictional Buffer Overread in fictional-zlib")
+        with_cve = await ticket_factory(cve_id=cve.id)
+        untitled_cve = await cve_factory()
+        await ticket_factory(cve_id=untitled_cve.id)
+        await ticket_factory()
+
+        for term in ("buffer overread", "OVERREAD IN", "zLiB"):
+            assert await _ids(db_session, search=term) == [_sntl(with_cve)], term
+
+    async def test_ticket_and_cve_titles_each_match_the_same_single_row(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+        ticket_package_factory: Factory,
+    ) -> None:
+        """Both titles are searched whichever represents the Ticket; a term
+        found in both titles and in two package names is one row."""
+        cve = await cve_factory(title="Fictional alpha flaw, shared-term")
+        ticket = await ticket_factory(
+            title="Fictional beta flaw, shared-term", cve_id=cve.id
+        )
+        for name in ("shared-term-a", "shared-term-b"):
+            await ticket_package_factory(ticket_id=ticket.id, package_name=name)
+
+        assert await _ids(db_session, search="alpha") == [_sntl(ticket)]
+        assert await _ids(db_session, search="BETA") == [_sntl(ticket)]
+        page = await _list(db_session, search="shared-term")
+        assert [item.ticket_id for item in page.items] == [_sntl(ticket)]
+        assert page.total == 1
+
+    async def test_descriptions_are_never_searched(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+    ) -> None:
+        """A term found only in the Ticket's description or only in the
+        CVE's description matches nothing."""
+        cve = await cve_factory(
+            title="Fictional title", description="Mentions fictional-quux"
+        )
+        await ticket_factory(cve_id=cve.id, description="Mentions fictional-corge")
+        await ticket_factory(title="Other fictional title")
+
+        assert await _ids(db_session, search="quux") == []
+        assert await _ids(db_session, search="corge") == []
+        assert await _ids(db_session, search="mentions") == []
+
+    async def test_wildcard_characters_in_titles_are_literal(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+    ) -> None:
+        """Percent, underscore, and backslash are literal in both the
+        Ticket's title and the CVE's title."""
+        by_title: dict[str, Ticket] = {}
+        for title in ("ticket a%b", "ticket axb", "ticket lib_q", "ticket libxq"):
+            by_title[title] = await ticket_factory(title=title)
+        for title in ("cve back\\slash", "cve backxslash", "cve c_d", "cve cxd"):
+            cve = await cve_factory(title=title)
+            by_title[title] = await ticket_factory(cve_id=cve.id)
+
+        assert await _ids(db_session, search="a%b") == [_sntl(by_title["ticket a%b"])]
+        assert await _ids(db_session, search="b_q") == [_sntl(by_title["ticket lib_q"])]
+        assert await _ids(db_session, search="k\\s") == [
+            _sntl(by_title["cve back\\slash"])
+        ]
+        assert await _ids(db_session, search="c_d") == [_sntl(by_title["cve c_d"])]
+        assert await _ids(db_session, search="%") == [_sntl(by_title["ticket a%b"])]
+        assert set(await _ids(db_session, search="_")) == _set(
+            [by_title["ticket lib_q"], by_title["cve c_d"]]
+        )
+
+    async def test_title_search_combines_with_another_filter_by_and(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+    ) -> None:
+        cve = await cve_factory(title="Fictional gamma flaw")
+        analysis_cve = await ticket_factory(
+            cve_id=cve.id, status=TicketStatus.ANALYSIS.value
+        )
+        analysis_own = await ticket_factory(
+            title="Fictional gamma issue", status=TicketStatus.ANALYSIS.value
+        )
+        await ticket_factory(title="Fictional gamma report")
+        await ticket_factory(
+            title="Fictional delta report", status=TicketStatus.ANALYSIS.value
+        )
+
+        page = await _list(
+            db_session,
+            search="GAMMA",
+            status=[TicketStatus.ANALYSIS],
+            per_page=1,
+        )
+
+        assert page.total == 2
+        assert set(
+            await _ids(db_session, search="GAMMA", status=[TicketStatus.ANALYSIS])
+        ) == _set([analysis_cve, analysis_own])
+
+    async def test_confidential_ticket_matched_by_a_title_only_if_visible(
+        self,
+        db_session: AsyncSession,
+        clock: Clock,
+        ticket_factory: Factory,
+        cve_factory: Factory,
+        user_factory: Factory,
+        ticket_access_grant_factory: Factory,
+    ) -> None:
+        """A confidential Ticket that only its own title or only its CVE
+        title matches is listed and counted for a caller who can see it
+        (scope `all`, an access grant), and neither listed nor counted for
+        one who cannot."""
+        caller_user: User = await user_factory()
+        restricted = TicketCaller.authenticated(caller_user.id, Scope.NON_CONFIDENTIAL)
+        own_title = await ticket_factory(
+            is_confidential=True, title="Fictional embargoed epsilon"
+        )
+        cve = await cve_factory(title="Fictional embargoed epsilon in a CVE")
+        cve_title = await ticket_factory(is_confidential=True, cve_id=cve.id)
+        await ticket_access_grant_factory(
+            ticket_id=cve_title.id, user_id=caller_user.id
+        )
+
+        expectations = {
+            ROLELESS_CALLER: [],
+            restricted: [cve_title],
+            ALL_SCOPE: [own_title, cve_title],
+        }
+        for caller, visible in expectations.items():
+            page = await _list(db_session, caller, search="Epsilon", per_page=1)
+            assert page.total == len(visible), caller
+            assert set(await _ids(db_session, caller, search="Epsilon")) == _set(
+                visible
+            ), caller
 
 
 # ---------------------------------------------------------------------------

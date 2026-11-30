@@ -27,7 +27,7 @@ each event type must be populated.
 ### Event Type Contract
 
 When the canonical mutation matrix requires an event, the owning service
-populates it according to this table. The enum remains a closed inventory of 31
+populates it according to this table. The enum remains a closed inventory of 33
 event types; an explicit no-event boundary is not represented by an additional
 event type.
 
@@ -46,6 +46,8 @@ event type.
 | `product_released` | Product release detected via updateinfo.xml | `NULL` | `NULL` | Advisory-issued `released_at` timestamp in UTC ISO 8601 format | `NULL` | Product subject plus `advisory_id` (see detail contract) |
 | `ticket_created` | Ticket created (CVE ingestion or manual creation) | `NULL` for automatic creation, creating user for manual creation | `NULL` | `NULL` | Exactly `Ticket created manually`, or `CVE ingested from {source}` using the canonical source label in `cve-service.md` | `NULL` |
 | `cve_associated` | CVE associated with a ticket that previously had no CVE | Acting user for explicit association; creating user or `NULL` when included in Ticket creation | `NULL` | CVE-ID string (e.g., `"CVE-2024-1234"`) | `NULL` | `NULL` |
+| `title_changed` | The Ticket's own title set, changed, or cleared, including when supplied at manual creation (see `tickets.md`, Title and Description) | Acting user (creating user at creation) | Previous title or `NULL` | New title or `NULL` | `NULL` | `NULL` |
+| `description_changed` | The Ticket's own description set, changed, or cleared, including when supplied at manual creation | Acting user (creating user at creation) | Previous description or `NULL` | New description or `NULL` | `NULL` | `NULL` |
 | `severity_changed` | CVSS resolution changes `CVE.severity`, an authorized user sets/clears manual severity, or CVE association hands over from manual to CVSS-derived severity | `NULL` for every CVSS-derived value, including association handover; acting user only for direct `set_severity_manual()` and for manual severity supplied at manual Ticket creation | Old severity (e.g., `High`) or `NULL` | New severity (e.g., `Critical`) or `NULL` | `NULL` | `NULL` |
 | `priority_changed` | An automatic refresh changes the Ticket's effective priority, or an authorized user sets, changes, or clears the priority override (see `ticket-priority.md`) | `NULL` for automatic changes; acting user for override changes | Previous effective priority (`P1`–`P4`) or `NULL` | New effective priority (`P1`–`P4`) or `NULL`; may equal the old value for an override change | `NULL` | `NULL` for automatic changes; `{"override_action": "..."}` for override changes (see detail contract) |
 | `cvss_assessment_changed` | CVSS assessment added, modified, or removed | Acting user for manual SUSE changes, `NULL` for trusted external ingestion | Previous canonical `"provider_name vX.Y vector_string (score)"` or `NULL` if new | Current canonical `"provider_name vX.Y vector_string (score)"` or `NULL` if removed | `NULL` | `NULL` |
@@ -122,9 +124,11 @@ event type.
   record. Unchanged, rejected, not-found, concurrent-loser no-op, and rolled-
   back assessment outcomes likewise create none.
 - Event insertion order is deterministic. Ticket creation records
-  `ticket_created` first, then optional assignment, optional manual severity,
-  optional Coordinated Release Date, optional CVE association, and, for manual
-  creation, optional automatic `priority_changed` events. CVE association
+  `ticket_created` first, then optional assignment, optional title, optional
+  description, optional manual severity, optional Coordinated Release Date,
+  optional CVE association, and, for manual creation, optional automatic
+  `priority_changed` events. An update of the Ticket's text records
+  `title_changed` before `description_changed`. CVE association
   records `cve_associated` before its derived severity handover. An effective
   manual SUSE chain records optional `assignment`, optional system
   `New → Analysis`, `cvss_assessment_changed`, optional derived
@@ -201,6 +205,13 @@ event type.
   ineligible assignee that it clears (see the matrix below). Neither direction
   modifies the Coordinated
   Release Date or creates a `coordinated_release_changed` event.
+- `title_changed` and `description_changed` are created only when the stored
+  text of their field changes: an unchanged value, including one supplied
+  beside a changed field, and a rejected or rolled-back request create none.
+  Their values are the complete stored texts, which the Ticket audit log
+  returns to every caller who can see the Ticket and which remain after a
+  later change or clear. CVE association, ingestion, and every other workflow
+  leave the Ticket's text unchanged and create neither event.
 - `coordinated_release_changed` is created only when the stored CRD changes. An
   unchanged value, including the same instant supplied with a different UTC
   offset, and a rejected or rolled-back request create no event. Values use the
@@ -282,7 +293,7 @@ an intentional no-event contract, not missing audit coverage.
 
 | Domain outcome | Required Ticket event or explicit no-event contract | Semantic actor | Owner and serialization root |
 |---|---|---|---|
-| Ticket creation | `ticket_created` first, then optional `assignment`, optional `severity_changed`, optional `coordinated_release_changed`, optional `cve_associated`, and, for manual creation, optional system `priority_changed` | Direct creation events use the acting user; ingestion uses system | `ticket_service`; manual path locks User, then optional CVE before insert; system path locks optional CVE before insert |
+| Ticket creation | `ticket_created` first, then optional `assignment`, optional `title_changed`, optional `description_changed`, optional `severity_changed`, optional `coordinated_release_changed`, optional `cve_associated`, and, for manual creation, optional system `priority_changed` | Direct creation events use the acting user; ingestion uses system | `ticket_service`; manual path locks User, then optional CVE before insert; system path locks optional CVE before insert |
 | Direct assignment or reassignment | One `assignment`; optional system `New → Analysis`; optional final gate event | Acting user for assignment, system for derived status | `ticket_service`; target User then Ticket |
 | Self-unassignment | One `assignment` with `new_value = NULL`; no status or other event | Acting user | `ticket_service`; Ticket |
 | Auto-assignment during an effective mutation | One `assignment`; system `New → Analysis` when applicable | Acting user for assignment, system for promotion | Owning mutation service; stabilized acting User then optional CVE then Ticket |
@@ -305,6 +316,7 @@ an intentional no-event contract, not missing audit coverage.
 | Direct package, track, or Product exclusion/restoration | Exactly one corresponding direct event; ordinary assignment/status events remain separate | Acting user | `package_service`; acting User then Ticket |
 | Confidentiality toggle or manual access grant/revoke | One `confidentiality_changed`, `access_grant_added`, or `access_grant_removed`. Effective `true` to `false` deletes all grants atomically but produces only `confidentiality_changed`. Effective `false` to `true` that clears an ineligible assignee of a `New`, `Analysis`, or `Analyzed` Ticket adds one system `assignment` after `confidentiality_changed` | Acting user for the direct event; system for the assignment clear | `ticket_service`; target User then Ticket for grant/revoke, Ticket plus a fresh unlocked User/role observation for confidentiality |
 | Coordinated Release Date set, change, or clear | One `coordinated_release_changed`; no assignment, reconciliation, or status event | Acting user | `ticket_service`; Ticket |
+| Ticket title or description set, change, or clear | One `title_changed` and one `description_changed` for the fields that change, in that order; no assignment, reconciliation, priority, or status event | Acting user | `ticket_service`; Ticket |
 | User deactivation or reactivation with retained Ticket grants | None for grants; ordinary identity and Ticket-unassignment events remain unchanged | N/A for grant state | `user_service`; User root and its documented side effects |
 | Manual reference create/update/delete | One direct event, or one event per changed PATCH field | Acting user | `reference_service`; parent Ticket lock |
 | Automatic reference upsert | None; fetcher execution and current rows are the evidence | N/A | `reference_service`; owning ingestion transaction |
@@ -1101,6 +1113,15 @@ required event sequence or explicit no-event outcome. For audited mutations:
     event and that one `status_change` from `Ignored` to the evaluated status
     is last. Every `status_change` of a reopen has `comment` and `detail`
     `NULL`
+34. `title_changed` and `description_changed` tests assert acting-user
+    attribution (the creating user at creation), the complete previous and
+    new texts with `NULL` for the absent side, `comment` and `detail` `NULL`,
+    the creation-order position after the optional `assignment` and before
+    the optional `severity_changed`, the title before the description in one
+    update, no event for an unchanged field or a no-op update, a rejected
+    request, a CVE association, or an ingestion, and the events of a
+    confidential Ticket only for a caller who can see it; `log_event()`
+    rejects a non-NULL `comment` or `detail` for either type
 
 `AGENTS.md` enforces these requirements through Quality and findings
 (mandatory tests) and its audit routing rule, and its Reviewer Trigger Matrix

@@ -1569,6 +1569,8 @@ class TestAssociateCve:
                 "evidence": [{"kind": "kev", "value": "2099-01-15"}],
             },
             "assignee": assignee,
+            "title": None,
+            "description": None,
             "cve": {
                 **_placeholder_cve(world.cve_string),
                 "title": _NEW_TITLE,
@@ -1715,6 +1717,8 @@ class TestAssociateCve:
                 "evidence": [],
             },
             "assignee": assignee,
+            "title": None,
+            "description": None,
             "cve": _placeholder_cve(_NEW_CVE_ID),
             "duplicate_of_ticket_id": None,
             "is_confidential": False,

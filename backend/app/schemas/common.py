@@ -44,6 +44,19 @@ AVATAR_URL_DESCRIPTION = (
 (`docs/features/identity/user-avatars.md`, Avatar URL)."""
 
 
+def reject_whitespace_only(value: str | None) -> str | None:
+    """Reject a request text that is whitespace-only, as Python
+    `str.strip()` removes it; the value is returned unchanged, never
+    trimmed, and `None` passes. An omitted member keeps its default, which
+    the field validator does not see. Shared by the request members
+    whose contract forbids whitespace-only text, such as the title and
+    description of a Ticket reference and of a Ticket. The message never
+    contains the submitted value."""
+    if value is not None and not value.strip():
+        raise ValueError("Value must not be whitespace-only.")
+    return value
+
+
 class PaginationMeta(BaseModel):
     """The `meta` object of a paginated list response.
 

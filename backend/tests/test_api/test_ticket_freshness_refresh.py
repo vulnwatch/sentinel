@@ -5,7 +5,7 @@ creation with a CVE (`POST /api/v1/tickets`) and CVE association
 
 Owning specifications:
 
-- docs/features/tickets/ticket-service.md (`create_ticket` step 11,
+- docs/features/tickets/ticket-service.md (`create_ticket` step 13,
   Post-commit freshness, Audit events; `associate_cve` step 14 and the
   no-eligible-source and best-effort paragraphs; Architectural Test
   Requirements 13 and 19);
@@ -381,7 +381,7 @@ class TestPublicationAfterCommit:
         refetchable source with the canonical CVE-ID, while no request
         session is in a transaction; a disabled and a non-refetchable source
         are not published (cve-service.md, Callers and Ordering;
-        ticket-service.md, `create_ticket` step 11 / `associate_cve` step
+        ticket-service.md, `create_ticket` step 13 / `associate_cve` step
         14)."""
         nvd = await api.fetcher(NVD)
         mitre = await api.fetcher(MITRE, queue="git")

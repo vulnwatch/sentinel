@@ -37,6 +37,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 
+from pydantic import MISSING
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -673,15 +674,37 @@ class _ManualTicket:
     confidential: bool = False
     coordinated_release_days: int | None = None
     """A confidential creation's coordinated release date `T + days`."""
+    title: str | None = None
+    """The Ticket's own title at creation (Tickets, the text at creation)."""
+    description: str | None = None
+    """The Ticket's own description at creation."""
 
 
 _MANUAL_TICKETS: Final = (
     _ManualTicket(
-        18, "asmith", "CVE-2099-0018", confidential=True, coordinated_release_days=14
+        18,
+        "asmith",
+        "CVE-2099-0018",
+        confidential=True,
+        coordinated_release_days=14,
+        title="Fictional authentication bypass in fictional-openssh",
+        description=(
+            "Reported privately by a fictional researcher; coordinated on a "
+            "fictional distribution list."
+        ),
     ),
     _ManualTicket(19, "bwilson", "CVE-2099-0019"),
     _ManualTicket(20, "cwhite", "CVE-2099-0020"),
-    _ManualTicket(21, "asmith", severity=Severity.HIGH),
+    _ManualTicket(
+        21,
+        "asmith",
+        severity=Severity.HIGH,
+        title="Fictional memory corruption reported upstream",
+        description=(
+            "Reported on a fictional upstream issue tracker before any CVE was "
+            "requested."
+        ),
+    ),
     _ManualTicket(22, "bwilson"),
 )
 """The manual creations between the first ingestions (CVEs, step 4)."""
@@ -700,11 +723,22 @@ _TRAILING_MANUAL_TICKETS: Final = (
         coordinated_release_days=21,
     ),
     _ManualTicket(30, "asmith", severity=Severity.HIGH),
-    _ManualTicket(31, "bwilson", _REJECTED_LATER),
+    _ManualTicket(
+        31,
+        "bwilson",
+        _REJECTED_LATER,
+        title="Fictional race condition in fictional-sudo",
+    ),
     _ManualTicket(32, "bwilson"),
 )
 """The manual creations after the last ingestion that creates a Ticket
 (CVEs, step 10)."""
+_SNTL_21_TITLE: Final = "Fictional heap overflow in fictional-lz4"
+"""The title that the Ticket work gives `SNTL-21` (Ticket work)."""
+_SNTL_22_DESCRIPTION: Final = (
+    "Reported a second time by a fictional partner; tracked in SNTL-21."
+)
+"""The description that the Ticket work gives the `Duplicated` `SNTL-22`."""
 
 
 def _ticket_number(cve_id: str) -> int:
@@ -1582,6 +1616,8 @@ class _Load:
                 db,
                 acting_user_id=self.user_ids[ticket.creator],
                 cve_id=ticket.cve_id,
+                title=ticket.title,
+                description=ticket.description,
                 severity_manual=ticket.severity,
                 is_confidential=ticket.confidential,
                 coordinated_release_at=None
@@ -2066,6 +2102,30 @@ class _Load:
 
         await self.run(change)
 
+    async def ticket_text(
+        self,
+        number: int,
+        actor: str,
+        *,
+        title: str | MISSING | None = MISSING,
+        description: str | MISSING | None = MISSING,
+    ) -> None:
+        """`update_ticket()` of the text of `SNTL-{number}` by `actor`; an
+        omitted field keeps its value."""
+        ticket_id = self.ticket_ids[number]
+
+        async def change(db: AsyncSession) -> None:
+            await ticket_service.update_ticket(
+                db,
+                ticket_id=ticket_id,
+                title=title,
+                description=description,
+                acting_user_id=self.user_ids[actor],
+                caller=await self.caller(db, actor),
+            )
+
+        await self.run(change)
+
     async def priority_override(
         self, number: int, priority: TicketPriority, actor: str
     ) -> None:
@@ -2226,10 +2286,14 @@ class _Load:
         await self.access(18, _BOT, "asmith", granted=False)
         # SNTL-19
         await self.confidentiality(19, True, "bwilson")
-        # SNTL-22: marking it as a duplicate repoints its duplicate SNTL-32.
+        # SNTL-21
+        await self.ticket_text(21, "bwilson", title=_SNTL_21_TITLE)
+        # SNTL-22: marking it as a duplicate repoints its duplicate SNTL-32;
+        # the description is then set on the `Duplicated` Ticket.
         await self.add_package("fictional-lz4")
         await self.duplicate(32, 22, "bwilson")
         await self.duplicate(22, 21, "bwilson")
+        await self.ticket_text(22, "bwilson", description=_SNTL_22_DESCRIPTION)
         # SNTL-25
         await self.ignore(25, TicketIgnoreReason.OTHER, "asmith")
         # SNTL-26

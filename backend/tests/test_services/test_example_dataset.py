@@ -725,6 +725,25 @@ COORDINATED_RELEASE_DAYS: Final = {18: 14, 27: -2, 29: 21}
 """Tickets and Aged Tickets: `SNTL-n` -> coordinated release date in days
 from `T`."""
 
+TICKET_TEXTS: Final[dict[int, tuple[str | None, str | None]]] = {
+    18: (
+        "Fictional authentication bypass in fictional-openssh",
+        "Reported privately by a fictional researcher; coordinated on a "
+        "fictional distribution list.",
+    ),
+    21: (
+        "Fictional heap overflow in fictional-lz4",
+        "Reported on a fictional upstream issue tracker before any CVE was requested.",
+    ),
+    22: (
+        None,
+        "Reported a second time by a fictional partner; tracked in SNTL-21.",
+    ),
+    31: ("Fictional race condition in fictional-sudo", None),
+}
+"""Tickets and Ticket work: `SNTL-n` -> the Ticket's own (title,
+description) after the load; every other Ticket has neither."""
+
 SHARES: Final = {"triage": 10, "submission": 60, "um": 70, "qa": 100, "release": 100}
 """ticket-deadlines.md, Phase Shares: the cumulative milestone of each due
 date, in percent of the deadline window."""
@@ -1179,6 +1198,10 @@ ATTRIBUTED_TICKET_EVENTS: Final = frozenset(
         (21, "ticket_created", "asmith"),
         (22, "ticket_created", "bwilson"),
         (27, "ticket_created", "asmith"),
+        (18, "title_changed", "asmith"),
+        (18, "description_changed", "asmith"),
+        (21, "title_changed", "asmith"),
+        (21, "description_changed", "asmith"),
         (18, "coordinated_release_changed", "asmith"),
         # Ticket work: the direct event of each operation, by its actor.
         (9, "assignment", "eblack"),
@@ -1229,8 +1252,10 @@ ATTRIBUTED_TICKET_EVENTS: Final = frozenset(
         (18, "access_grant_added", "asmith"),
         (18, "access_grant_removed", "asmith"),
         (19, "confidentiality_changed", "bwilson"),
+        (21, "title_changed", "bwilson"),
         (22, "package_added", "bwilson"),
         (22, "duplicate_set", "bwilson"),
+        (22, "description_changed", "bwilson"),
         (26, "assignment", "bwilson"),  # auto-assignment of the package addition
         (26, "package_added", "bwilson"),
         (26, "track_status_changed", "bwilson"),
@@ -1248,6 +1273,7 @@ ATTRIBUTED_TICKET_EVENTS: Final = frozenset(
         (30, "package_added", "asmith"),
         (30, "track_status_changed", "asmith"),
         (31, "ticket_created", "bwilson"),
+        (31, "title_changed", "bwilson"),
         (32, "ticket_created", "bwilson"),
         (32, "duplicate_set", "bwilson"),
         (32, "duplicate_target_changed", None),  # the repoint of SNTL-22's mark
@@ -2292,6 +2318,7 @@ class TestTickets:
             db: AsyncSession,
         ) -> tuple[
             dict[int, tuple[str | None, datetime | None, int | None]],
+            dict[int, tuple[str | None, str | None]],
             set[tuple[int, str, str]],
         ]:
             names = await usernames(db)
@@ -2307,6 +2334,10 @@ class TestTickets:
                 )
                 for ticket in tickets
             }
+            texts = {
+                ticket.sequence_id: (ticket.title, ticket.description)
+                for ticket in tickets
+            }
             grants = {
                 (
                     sequence[grant.ticket_id],
@@ -2315,9 +2346,9 @@ class TestTickets:
                 )
                 for grant in (await db.scalars(select(TicketAccessGrant))).all()
             }
-            return attributes, grants
+            return attributes, texts, grants
 
-        attributes, grants = read(loaded.url, reader)
+        attributes, texts, grants = read(loaded.url, reader)
 
         expected: dict[int, tuple[str | None, datetime | None, int | None]] = (
             dict.fromkeys(TICKETS, (None, None, None))
@@ -2330,6 +2361,8 @@ class TestTickets:
         expected[29] = ("Medium", loaded.now + timedelta(days=21), None)
         expected[30] = ("High", None, None)
         assert attributes == expected
+        # Tickets and Ticket work: the Ticket's own title and description.
+        assert texts == {n: TICKET_TEXTS.get(n, (None, None)) for n in TICKETS}
         # The access grant of `cwhite` on SNTL-18, the revoked grant of
         # `security-scanner` gone; none on SNTL-19.
         assert grants == {(18, "cwhite", "asmith")}
@@ -2470,6 +2503,86 @@ class TestTickets:
         assert released is not None
         assert released["advisory_id"] == "SUSE-SU-2099:0001-1"
         assert released["product_cpe"] == SERVER_15_SP7
+
+    def test_ticket_text_events(self, loaded: Loaded) -> None:
+        """Tickets (the text at creation) and Ticket work: exactly the
+        `title_changed` and `description_changed` events of the three
+        creations with text, the title change of `SNTL-21`, and the
+        description of the `Duplicated` `SNTL-22`, in insertion order, with
+        their actors and complete texts (ticket-audit-log.md, Event Type
+        Contract)."""
+
+        async def reader(
+            db: AsyncSession,
+        ) -> list[tuple[int, str, str | None, str | None, str | None, Any, Any]]:
+            actor = aliased(User)
+            rows = await db.execute(
+                select(
+                    Ticket.sequence_id,
+                    TicketAuditEvent.event_type,
+                    actor.username,
+                    TicketAuditEvent.old_value,
+                    TicketAuditEvent.new_value,
+                    TicketAuditEvent.comment,
+                    TicketAuditEvent.detail,
+                )
+                .join(Ticket, Ticket.id == TicketAuditEvent.ticket_id)
+                .outerjoin(actor, actor.id == TicketAuditEvent.user_id)
+                .where(
+                    TicketAuditEvent.event_type.in_(
+                        ["title_changed", "description_changed"]
+                    )
+                )
+                .order_by(Ticket.sequence_id, TicketAuditEvent.id)
+            )
+            return [tuple(row) for row in rows]
+
+        sntl_18_title, sntl_18_description = TICKET_TEXTS[18]
+        sntl_21_title, sntl_21_description = TICKET_TEXTS[21]
+        sntl_22_description = TICKET_TEXTS[22][1]
+        sntl_31_title = TICKET_TEXTS[31][0]
+        sntl_21_created_title = "Fictional memory corruption reported upstream"
+        assert read(loaded.url, reader) == [
+            (18, "title_changed", "asmith", None, sntl_18_title, None, None),
+            (
+                18,
+                "description_changed",
+                "asmith",
+                None,
+                sntl_18_description,
+                None,
+                None,
+            ),
+            (21, "title_changed", "asmith", None, sntl_21_created_title, None, None),
+            (
+                21,
+                "description_changed",
+                "asmith",
+                None,
+                sntl_21_description,
+                None,
+                None,
+            ),
+            (
+                21,
+                "title_changed",
+                "bwilson",
+                sntl_21_created_title,
+                sntl_21_title,
+                None,
+                None,
+            ),
+            (
+                22,
+                "description_changed",
+                "bwilson",
+                None,
+                sntl_22_description,
+                None,
+                None,
+            ),
+            (31, "title_changed", "bwilson", None, sntl_31_title, None, None),
+        ]
 
     def test_restorations_follow_their_exclusions(self, loaded: Loaded) -> None:
         """Ticket work of `SNTL-16`: `asmith` excludes and restores one

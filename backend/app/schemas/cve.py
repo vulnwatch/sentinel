@@ -130,7 +130,9 @@ class CVEExternalIdentifierResponse(BaseModel):
 
 
 class CVESummary(BaseModel):
-    """Compact CVE representation for list views."""
+    """Compact CVE representation for list views, without the description
+    (`docs/features/tickets/tickets.md`, Title and Description, No
+    description in a list)."""
 
     cve_id: str = Field(description="CVE identifier (e.g. `CVE-2024-1234`).")
     title: str | None = Field(
@@ -140,7 +142,6 @@ class CVESummary(BaseModel):
             "no source provides one."
         )
     )
-    description: str | None = Field(description="Vulnerability description.")
     cna: CNASummary | None = Field(description=_CNA_DESCRIPTION)
 
 
