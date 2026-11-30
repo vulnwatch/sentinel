@@ -3,8 +3,9 @@
 See `docs/features/tickets/tickets.md` (Response Schemas > TicketSummary
 and TicketDetail, Shared Sub-Schemas > PriorityBasis and
 PriorityEvidence, Endpoint -> Schema Mapping, List Tickets, Create Ticket,
-Set Severity Manual, Mark Ticket as Duplicate, Set Confidentiality, Set
-Coordinated Release Date, Access Grant Management and
+Update Ticket, Title and Description, Set Severity Manual, Mark Ticket as
+Duplicate, Set Confidentiality, Set Coordinated Release Date, Access Grant
+Management and
 TicketAccessGrantResponse) for the authoritative contract,
 `docs/features/tickets/ticket-priority.md` (API Surface) for the priority
 fields, and `docs/features/tickets/ticket-deadlines.md` (Actors and
@@ -46,6 +47,7 @@ from app.schemas.common import (
     SeverityValue,
     TicketStatusValue,
     UserReference,
+    reject_whitespace_only,
 )
 from app.schemas.cve import CVEDetail, CVESummary
 from app.schemas.package import CurrentPhaseValue, PackageDetail
@@ -138,6 +140,16 @@ _PRIORITY_OVERRIDE_AT_DESCRIPTION = (
 )
 _PRIORITY_BASIS_DESCRIPTION = "What `priority_automatic` is based on."
 _ASSIGNEE_DESCRIPTION = "Current assignee, or `null` if unassigned."
+_TITLE_DESCRIPTION = (
+    "The Ticket's own title, or `null` when it has none. When set, it "
+    "represents the Ticket instead of `cve.title`; when `null`, `cve.title` "
+    "does, if any. Plain text, returned exactly as stored."
+)
+_DESCRIPTION_DESCRIPTION = (
+    "The Ticket's own description, or `null` when it has none. When set, it "
+    "represents the Ticket instead of `cve.description`; when `null`, "
+    "`cve.description` does, if any. Plain text, returned exactly as stored."
+)
 _DUPLICATE_OF_DESCRIPTION = (
     "Canonical identity (`SNTL-{n}`) of the Ticket this Ticket duplicates, or "
     "`null`. Only the identifier is exposed: following it applies ordinary "
@@ -201,6 +213,25 @@ _CURRENT_PHASE_MILESTONE_DESCRIPTION = (
 )
 _CREATED_AT_DESCRIPTION = "Creation timestamp (UTC)."
 _UPDATED_AT_DESCRIPTION = "Last modification timestamp (UTC)."
+
+
+# Request-member descriptions of the Ticket's own text, shared by Create
+# Ticket and Update Ticket (tickets.md, Title and Description). The lengths
+# are published as `minLength`/`maxLength`; no `pattern` expresses the
+# whitespace rule exactly, so the description states it (`docs/api-spec.md`,
+# Published Input Constraints).
+_TITLE_REQUEST_DESCRIPTION = (
+    "The Ticket's own title: 1-256 characters, not whitespace-only (as Python "
+    "`str.strip()`), not trimmed. Stored and returned exactly as sent, as "
+    "plain text; when set, it represents the Ticket instead of the title of "
+    "its CVE."
+)
+_DESCRIPTION_REQUEST_DESCRIPTION = (
+    "The Ticket's own description: 1-4096 characters, not whitespace-only (as "
+    "Python `str.strip()`), not trimmed. Stored and returned exactly as sent, "
+    "as plain text; when set, it represents the Ticket instead of the "
+    "description of its CVE."
+)
 
 
 _CRD_OUT_OF_RANGE: Final = (
@@ -360,6 +391,8 @@ class TicketSummary(BaseModel):
         description=_PRIORITY_BASIS_DESCRIPTION
     )
     assignee: UserReference | None = Field(description=_ASSIGNEE_DESCRIPTION)
+    title: str | None = Field(description=_TITLE_DESCRIPTION)
+    description: str | None = Field(description=_DESCRIPTION_DESCRIPTION)
     cve: CVESummary | None = Field(
         description="Summary of the associated CVE, or `null` if no CVE."
     )
@@ -472,6 +505,8 @@ class TicketDetail(BaseModel):
         description=_PRIORITY_BASIS_DESCRIPTION
     )
     assignee: UserReference | None = Field(description=_ASSIGNEE_DESCRIPTION)
+    title: str | None = Field(description=_TITLE_DESCRIPTION)
+    description: str | None = Field(description=_DESCRIPTION_DESCRIPTION)
     cve: CVEDetail | None = Field(
         description="Expanded data of the associated CVE, or `null` if no CVE."
     )
@@ -696,8 +731,31 @@ class TicketCreateRequest(BaseModel):
     field accepts only a JSON boolean (`docs/api-spec.md`, JSON Request
     Body Scalar Types). A non-null `coordinated_release_at` without
     `is_confidential: true` fails with the global `422 VALIDATION_ERROR`.
+    `title` and `description` are nullable, and omitting either equals
+    sending `null`; an empty, whitespace-only, or over-length string fails
+    with the global `422 VALIDATION_ERROR`.
     """
 
+    title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=256,
+        description=(
+            f"{_TITLE_REQUEST_DESCRIPTION} Accepted with and without `cve_id`. "
+            "Omitted or `null` creates the Ticket without a title."
+        ),
+        examples=["Fictional authentication bypass in fictional-openssh"],
+    )
+    description: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4096,
+        description=(
+            f"{_DESCRIPTION_REQUEST_DESCRIPTION} Omitted or `null` creates the "
+            "Ticket without a description."
+        ),
+        examples=["Reported privately by a fictional researcher."],
+    )
     cve_id: Annotated[str, Field(json_schema_extra=_CVE_ID_SCHEMA)] | None = Field(
         default=None,
         description=(
@@ -746,6 +804,8 @@ class TicketCreateRequest(BaseModel):
         examples=["2026-10-06T14:00:00Z"],
     )
 
+    _check_text = field_validator("title", "description")(reject_whitespace_only)
+
     @field_validator("coordinated_release_at", mode="before")
     @classmethod
     def _parse_coordinated_release_at(cls, value: object) -> datetime | None:
@@ -757,6 +817,49 @@ class TicketCreateRequest(BaseModel):
             raise ValueError(
                 "coordinated_release_at requires is_confidential to be true."
             )
+        return self
+
+
+class TicketUpdateRequest(BaseModel):
+    """Request body of `PATCH /api/v1/tickets/{ticket_id}`.
+
+    See `docs/features/tickets/tickets.md` (Update Ticket, Title and
+    Description). Partial update (`docs/api-spec.md`, Partial Update
+    Semantics): an omitted member stays `MISSING` and keeps the stored
+    value, JSON `null` clears it, and a string sets or replaces it; both
+    members are nullable and published without a default. A body without
+    either member, or an empty, whitespace-only, or over-length string,
+    fails with the global `422 VALIDATION_ERROR`.
+    """
+
+    title: str | MISSING | None = Field(
+        default=MISSING,
+        min_length=1,
+        max_length=256,
+        description=(
+            f"{_TITLE_REQUEST_DESCRIPTION} Omitted keeps the title; `null` "
+            "clears it, so that the title of the CVE, if any, represents the "
+            "Ticket."
+        ),
+        examples=["Fictional heap overflow in fictional-libarchive", None],
+    )
+    description: str | MISSING | None = Field(
+        default=MISSING,
+        min_length=1,
+        max_length=4096,
+        description=(
+            f"{_DESCRIPTION_REQUEST_DESCRIPTION} Omitted keeps the description; "
+            "`null` clears it."
+        ),
+        examples=["Reported by a fictional researcher."],
+    )
+
+    _check_text = field_validator("title", "description")(reject_whitespace_only)
+
+    @model_validator(mode="after")
+    def _require_at_least_one_field(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided.")
         return self
 
 

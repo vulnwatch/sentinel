@@ -17,7 +17,9 @@ Consumers:
 - `tests/test_api/test_ticket_package_exclusion.py`
   (`POST .../packages/{package_id}[/tracks/{track_id}[/products/
   {ticket_package_product_id}]]/exclude|restore`);
-- `tests/test_api/test_package_search.py` (`GET /api/v1/packages`).
+- `tests/test_api/test_package_search.py` (`GET /api/v1/packages`);
+- `tests/test_api/test_ticket_update.py`
+  (`PATCH /api/v1/tickets/{ticket_id}`).
 
 The complete error bodies are transcribed from docs/api-spec.md (Global
 Responses, Ticket Accessibility Check, Manual-Zone Mutability Guard).
@@ -79,6 +81,8 @@ TICKET_DETAIL_FIELDS = {
     "priority_override_at",
     "priority_automatic_basis",
     "assignee",
+    "title",
+    "description",
     "cve",
     "duplicate_of_ticket_id",
     "is_confidential",

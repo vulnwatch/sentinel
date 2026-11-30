@@ -2,7 +2,8 @@
 
 See `docs/data-model.md` (Ticket, TicketStatus Enum, TicketIgnoreReason
 Enum, TicketPriority Enum), `docs/features/tickets/tickets.md` (SNTL-{n}
-Format, Ignore Reason, Confidential Tickets, Coordinated Release Date),
+Format, Title and Description, Ignore Reason, Confidential Tickets,
+Coordinated Release Date),
 `docs/features/tickets/ticket-priority.md` (Persistence and Effective
 Priority), and
 `docs/features/tickets/cvss-scoring.md` (Unified CVE Severity) for the full
@@ -141,6 +142,13 @@ class Ticket(Base):
         default=TicketStatus.NEW.value,
         server_default=TicketStatus.NEW.value,
     )
+    # The Ticket's own text (docs/features/tickets/tickets.md, Title and
+    # Description), validated by `ticket_service` (1-256 and
+    # 1-4096 characters, not whitespace-only, stored as received); `NULL`
+    # means none. Not indexed: the list search matches the title only as a
+    # case-insensitive substring (docs/data-model.md, Ticket).
+    title: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(4096), nullable=True)
     # Not indexed: the `ignore_reason` filter uses the same unindexed
     # approach as the `status` filter (docs/data-model.md, Ticket).
     ignore_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)

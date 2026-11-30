@@ -210,6 +210,13 @@ _CANONICAL: dict[TicketAuditEventType, _Case] = {
     _T.CONFIDENTIALITY_CHANGED: _Case(
         _T.CONFIDENTIALITY_CHANGED, old_value="false", new_value="true"
     ),
+    _T.TITLE_CHANGED: _Case(
+        _T.TITLE_CHANGED, new_value="Fictional heap overflow in fictional-lz4"
+    ),
+    _T.DESCRIPTION_CHANGED: _Case(
+        _T.DESCRIPTION_CHANGED,
+        new_value="Reported by a fictional researcher.",
+    ),
     _T.COORDINATED_RELEASE_CHANGED: _Case(
         _T.COORDINATED_RELEASE_CHANGED, new_value="2026-10-06T14:00:00Z"
     ),
@@ -340,9 +347,9 @@ class TestRegistration:
         assert dict(CVE_SOURCE_AUDIT_LABELS) == _EXPECTED_SOURCE_LABELS
         assert set(CVE_SOURCE_AUDIT_LABELS) == set(CVESourceType)
 
-    def test_canonical_cases_cover_all_31_event_types(self) -> None:
+    def test_canonical_cases_cover_all_33_event_types(self) -> None:
         assert set(_CANONICAL) == set(TicketAuditEventType)
-        assert len(_CANONICAL) == 31
+        assert len(_CANONICAL) == 33
 
 
 # ---------------------------------------------------------------------------

@@ -47,6 +47,8 @@ def creation_events(
     creator_id: uuid.UUID | None,
     comment: str = MANUAL_COMMENT,
     assignee_username: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
     severity: str | None = None,
     coordinated_release: str | None = None,
     cve_id: str | None = None,
@@ -56,7 +58,9 @@ def creation_events(
 
     `creator_id` is the creating User (`None` for a CVE-ingestion creation);
     `comment` the exact `ticket_created.comment`; `assignee_username` the
-    active VA creator's username when the creation assigns;
+    active VA creator's username when the creation assigns; `title` and
+    `description` the Ticket's own text (`title_changed` and
+    `description_changed`, `NULL -> text`, by the creating user);
     `severity` the PascalCase manual severity label;
     `coordinated_release` the UTC ISO 8601 `Z` value of the Coordinated
     Release Date; `cve_id` the associated CVE-ID string; `priority` the
@@ -68,6 +72,12 @@ def creation_events(
     if assignee_username is not None:
         events.append(
             EventRow("assignment", creator_id, None, assignee_username, None, None)
+        )
+    if title is not None:
+        events.append(EventRow("title_changed", creator_id, None, title, None, None))
+    if description is not None:
+        events.append(
+            EventRow("description_changed", creator_id, None, description, None, None)
         )
     if severity is not None:
         events.append(

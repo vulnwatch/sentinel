@@ -6,19 +6,20 @@ Owning specifications:
 - docs/features/tickets/ticket-service.md (Acting user convention;
   Concurrency control: creation paragraph; `create_ticket`; Service
   Exceptions; Architectural Test Requirement 13, 19 (creation part), 20
-  (creation-with-CRD part)).
+  (creation-with-CRD part), 26 (creation part)).
 - docs/features/tickets/tickets.md (Ticket Creation; CVE Resolution
-  Behavior: conflict, normal, already rejected; Coordinated Release Date).
+  Behavior: conflict, normal, already rejected; Coordinated Release Date;
+  Title and Description).
 - docs/features/tickets/cve-service.md (`upsert_cve()` Parameter `source`
   label table; On-Demand Fetch: `ensure_cve_exists()`).
 - docs/features/tickets/ticket-priority.md (Decision Table; Refresh Points:
   manual Ticket creation; Testing Requirement 3).
 - docs/features/tickets/ticket-audit-log.md (Event Type Contract:
   `ticket_created`, `assignment`, `severity_changed`,
-  `coordinated_release_changed`, `cve_associated`, `priority_changed`;
-  Canonical Automatic Comment Vocabulary; Canonical Mutation and No-Event
-  Matrix: Ticket creation; Cross-Event Ordering; Testing Requirements 1-7,
-  28, 29).
+  `title_changed`, `description_changed`, `coordinated_release_changed`,
+  `cve_associated`, `priority_changed`; Canonical Automatic Comment
+  Vocabulary; Canonical Mutation and No-Event Matrix: Ticket creation;
+  Cross-Event Ordering; Testing Requirements 1-7, 28, 29, 34).
 - docs/features/platform/testing-strategy.md (Audit Trail Testing; Ticket
   Accessibility: identifier-only exceptions).
 
@@ -902,3 +903,239 @@ class TestRejectedCVE:
             select(CVE.cve_state).where(CVE.id == cve.id)
         )
         assert cve_state == "REJECTED"
+
+
+# ---------------------------------------------------------------------------
+# The Ticket's own title and description (ticket-service.md, ATR 13 and 26;
+# ticket-audit-log.md, Testing Requirement 34)
+# ---------------------------------------------------------------------------
+
+
+TITLE = "Fictional authentication bypass in fictional-openssh"
+DESCRIPTION = "Reported privately by a fictional researcher."
+MAX_TITLE = "  " + "T" * 252 + " \t"
+"""256 characters with surrounding whitespace, stored unchanged."""
+MAX_DESCRIPTION = "\n" + "Fictional line.\n" * 255 + "D" * 14 + " "
+"""4096 characters with surrounding whitespace, stored unchanged."""
+SECRET = "Fictional embargoed flaw "
+"""A marker that a rejection message must not repeat."""
+
+INVALID_TEXTS = [
+    pytest.param({"title": ""}, id="empty-title"),
+    pytest.param({"title": "\u2003\u00a0\t\n"}, id="whitespace-only-title"),
+    pytest.param({"title": SECRET + "t" * (257 - len(SECRET))}, id="257-title"),
+    pytest.param({"description": ""}, id="empty-description"),
+    pytest.param({"description": "\u2003 \u3000\r\n"}, id="whitespace-only-desc"),
+    pytest.param(
+        {"description": SECRET + "d" * (4097 - len(SECRET))}, id="4097-description"
+    ),
+]
+"""Texts that `create_ticket()` and `update_ticket()` reject with
+`ValueError` (tickets.md, Title and Description). The whitespace-only
+values use non-ASCII whitespace so that the message check is meaningful."""
+
+
+async def _texts(db: AsyncSession, ticket_id: uuid.UUID) -> tuple[Any, Any]:
+    row = (
+        await db.execute(
+            select(Ticket.title, Ticket.description).where(Ticket.id == ticket_id)
+        )
+    ).one()
+    return row[0], row[1]
+
+
+@pytest.mark.integration
+class TestTicketText:
+    @pytest.mark.parametrize("cve_kind", [None, "placeholder"])
+    @pytest.mark.parametrize(
+        ("title", "description"),
+        [
+            pytest.param(None, None, id="neither"),
+            pytest.param(TITLE, None, id="title"),
+            pytest.param(None, DESCRIPTION, id="description"),
+            pytest.param(TITLE, DESCRIPTION, id="both"),
+        ],
+    )
+    async def test_text_is_stored_with_creator_events_after_the_assignment(
+        self,
+        db_session: AsyncSession,
+        va_user: VAUser,
+        title: str | None,
+        description: str | None,
+        cve_kind: str | None,
+    ) -> None:
+        """Steps 3, 7, and 8: the text is stored as received; each supplied
+        field creates one creator-attributed event (`NULL -> text`,
+        `comment` and `detail` `NULL`) after the optional `assignment` and
+        before the optional `cve_associated`. The placeholder CVE receives
+        neither text."""
+        creator = await va_user()
+        cve_id = NEW_CVE_ID if cve_kind is not None else None
+
+        ticket = await _manual(
+            db_session, creator, cve_id=cve_id, title=title, description=description
+        )
+
+        assert await _texts(db_session, ticket.id) == (title, description)
+        assert await ticket_events(db_session, ticket) == creation_events(
+            creator_id=creator.id,
+            assignee_username=creator.username,
+            title=title,
+            description=description,
+            cve_id=cve_id,
+        )
+        if cve_id is not None:
+            cve = (
+                await db_session.execute(
+                    select(CVE.title, CVE.description).where(CVE.cve_id == cve_id)
+                )
+            ).one()
+            assert tuple(cve) == (None, None)
+
+    @pytest.mark.parametrize(
+        ("severity", "cve_kind", "priority"),
+        [
+            pytest.param(Severity.HIGH, None, "P3", id="manual-severity"),
+            pytest.param(None, "evidence", "P1", id="evidence-cve"),
+        ],
+    )
+    async def test_complete_creation_sequence(
+        self,
+        db_session: AsyncSession,
+        va_user: VAUser,
+        cve_factory: Factory,
+        cve_kev_entry_factory: Factory,
+        severity: Severity | None,
+        cve_kind: str | None,
+        priority: str,
+    ) -> None:
+        """Every optional event in the contractual order: `ticket_created`,
+        `assignment`, `title_changed`, `description_changed`,
+        `severity_changed` (or none with a CVE), `coordinated_release_changed`,
+        `cve_associated` (with a CVE), and the system `priority_changed`."""
+        creator = await va_user()
+        cve_id = (
+            (await _evidence_cve(cve_factory, cve_kev_entry_factory)).cve_id
+            if cve_kind is not None
+            else None
+        )
+
+        ticket = await _manual(
+            db_session,
+            creator,
+            cve_id=cve_id,
+            title=TITLE,
+            description=DESCRIPTION,
+            severity_manual=severity,
+            is_confidential=True,
+            coordinated_release_at=CRD_UTC,
+        )
+
+        events = await ticket_events(db_session, ticket)
+        assert [e.event_type for e in events] == [
+            "ticket_created",
+            "assignment",
+            "title_changed",
+            "description_changed",
+            *(["severity_changed"] if severity is not None else []),
+            "coordinated_release_changed",
+            *(["cve_associated"] if cve_id is not None else []),
+            "priority_changed",
+        ]
+        assert events == creation_events(
+            creator_id=creator.id,
+            assignee_username=creator.username,
+            title=TITLE,
+            description=DESCRIPTION,
+            severity=severity.value if severity is not None else None,
+            coordinated_release=CRD_UTC_VALUE,
+            cve_id=cve_id,
+            priority=priority,
+        )
+
+    async def test_unassigned_creation_starts_with_the_text_events(
+        self, db_session: AsyncSession, va_user: VAUser
+    ) -> None:
+        """Without an assignment the text events follow `ticket_created`
+        directly, still attributed to the (ineligible) creator."""
+        creator = await _creator(va_user, "admin")
+
+        ticket = await _manual(
+            db_session, creator, title=TITLE, description=DESCRIPTION
+        )
+
+        assert await ticket_events(db_session, ticket) == creation_events(
+            creator_id=creator.id, title=TITLE, description=DESCRIPTION
+        )
+
+    async def test_maximum_lengths_and_surrounding_whitespace_are_kept(
+        self, db_session: AsyncSession, va_user: VAUser
+    ) -> None:
+        creator = await va_user()
+        assert (len(MAX_TITLE), len(MAX_DESCRIPTION)) == (256, 4096)
+
+        ticket = await _manual(
+            db_session, creator, title=MAX_TITLE, description=MAX_DESCRIPTION
+        )
+
+        assert await _texts(db_session, ticket.id) == (MAX_TITLE, MAX_DESCRIPTION)
+        events = await ticket_events(db_session, ticket)
+        assert [(e.event_type, e.new_value) for e in events[2:]] == [
+            ("title_changed", MAX_TITLE),
+            ("description_changed", MAX_DESCRIPTION),
+        ]
+
+    @pytest.mark.parametrize("text", INVALID_TEXTS)
+    async def test_invalid_text_raises_before_database_access(
+        self, db_session: AsyncSession, text: dict[str, Any]
+    ) -> None:
+        """The message never contains the submitted text."""
+        with (
+            StatementRecorder(db_session) as recorder,
+            pytest.raises(ValueError, match=r"title|description") as raised,
+        ):
+            await create_ticket(
+                db_session, acting_user_id=uuid.uuid4(), source=MANUAL, **text
+            )
+
+        assert recorder.statements == []
+        (value,) = text.values()
+        if value:
+            assert value not in str(raised.value)
+        assert SECRET.strip() not in str(raised.value)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param({"title": SECRET}, id="title"),
+            pytest.param({"description": SECRET}, id="description"),
+        ],
+    )
+    async def test_text_with_the_ingestion_source_raises_before_database_access(
+        self, db_session: AsyncSession, text: dict[str, Any]
+    ) -> None:
+        with (
+            StatementRecorder(db_session) as recorder,
+            pytest.raises(ValueError, match=r"title|description") as raised,
+        ):
+            await create_ticket(
+                db_session,
+                acting_user_id=None,
+                cve_id="CVE-2099-0103",
+                source=INGESTION,
+                ingestion_source=CVESourceType.NVD,
+                **text,
+            )
+
+        assert recorder.statements == []
+        assert SECRET.strip() not in str(raised.value)
+
+    async def test_ingestion_creates_the_ticket_without_text(
+        self, db_session: AsyncSession
+    ) -> None:
+        ticket = await _ingest(db_session, NEW_CVE_ID)
+
+        assert await _texts(db_session, ticket.id) == (None, None)
+        assert {
+            e.event_type for e in await ticket_events(db_session, ticket)
+        }.isdisjoint({"title_changed", "description_changed"})

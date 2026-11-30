@@ -693,7 +693,7 @@ class TestExploitationEnums:
 class TestTicketAuditEventTypeEnum:
     """TicketAuditEventType stored values per data-model.md
     (TicketAuditEventType Enum) and ticket-audit-log.md (Event Type
-    Contract): a closed inventory of exactly 31 values."""
+    Contract): a closed inventory of exactly 33 values."""
 
     def test_exact_values(self) -> None:
         assert [member.value for member in TicketAuditEventType] == [
@@ -719,6 +719,8 @@ class TestTicketAuditEventTypeEnum:
             "cvss_assessment_changed",
             "product_eligibility_changed",
             "confidentiality_changed",
+            "title_changed",
+            "description_changed",
             "coordinated_release_changed",
             "access_grant_added",
             "access_grant_removed",
@@ -731,7 +733,7 @@ class TestTicketAuditEventTypeEnum:
         ]
 
     def test_count(self) -> None:
-        assert len(TicketAuditEventType) == 31
+        assert len(TicketAuditEventType) == 33
 
     def test_values_fit_event_type_column(self) -> None:
         # TicketAuditEvent.event_type is VARCHAR(50).

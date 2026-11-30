@@ -89,6 +89,8 @@ _TICKET_SUMMARY_FIELDS = {
     "priority_override_at",
     "priority_automatic_basis",
     "assignee",
+    "title",
+    "description",
     "cve",
     "duplicate_of_ticket_id",
     "is_confidential",
@@ -201,6 +203,8 @@ class TestListEndpoint:
                 "bot": True,
                 "avatar_url": None,
             },
+            "title": None,
+            "description": None,
             "cve": {
                 "cve_id": "CVE-2099-50001",
                 "title": "Fictional title",
@@ -664,6 +668,55 @@ class TestListEndpoint:
             authenticated_client, search="42", sort_by="ticket_id", sort_order="asc"
         ) == [_sntl(first), _sntl(second)]
 
+    async def test_summary_returns_the_ticket_text_beside_the_cve_text(
+        self,
+        authenticated_client: AsyncClient,
+        fixed_clock: list[datetime],
+        ticket_factory: Factory,
+        cve_factory: Factory,
+    ) -> None:
+        """tickets.md, TicketSummary and Search: the Ticket's own `title`
+        and `description` are returned as stored beside `cve.title` and
+        `cve.description`, `null` when absent, and a title search through
+        the query parameter matches either title, never a description."""
+        cve = await cve_factory(
+            cve_id="CVE-2099-50002",
+            title="Fictional CVE title",
+            description="Fictional CVE description",
+        )
+        texted: Ticket = await ticket_factory(
+            cve_id=cve.id,
+            title=" Fictional Ticket title ",
+            description="Fictional Ticket description\n",
+        )
+        plain: Ticket = await ticket_factory()
+
+        response = await authenticated_client.get(
+            _PATH, params={"search": "ticket TITLE"}
+        )
+        everything = await authenticated_client.get(_PATH, params={"per_page": 100})
+
+        assert response.status_code == 200
+        (item,) = response.json()["data"]
+        assert (item["ticket_id"], item["title"], item["description"]) == (
+            _sntl(texted),
+            " Fictional Ticket title ",
+            "Fictional Ticket description\n",
+        )
+        assert item["cve"] == {
+            "cve_id": "CVE-2099-50002",
+            "title": "Fictional CVE title",
+            "description": "Fictional CVE description",
+            "cna": None,
+        }
+        by_id = {i["ticket_id"]: i for i in everything.json()["data"]}
+        assert (by_id[_sntl(plain)]["title"], by_id[_sntl(plain)]["description"]) == (
+            None,
+            None,
+        )
+        assert await _ids(authenticated_client, search="cve title") == [_sntl(texted)]
+        assert await _ids(authenticated_client, search="description") == []
+
     async def test_page_beyond_the_last_is_empty_with_the_correct_total(
         self,
         authenticated_client: AsyncClient,
@@ -958,6 +1011,8 @@ class TestSerializer:
                     bot=False,
                     avatar_url=None,
                 ),
+                title=None,
+                description=None,
                 cve=CVESummaryProjection(
                     cve_id="CVE-2099-1",
                     title=None,
@@ -1204,9 +1259,35 @@ class TestOpenApiContract:
             "priority_automatic_basis",
             "ticket_id",
             "status",
+            "title",
+            "description",
         ):
             assert summary[field]["description"] == detail[field]["description"]
             assert summary[field].get("anyOf") == detail[field].get("anyOf")
             assert summary[field].get("$ref") == detail[field].get("$ref")
         assert "VA (Vulnerability Analyst)" in summary["triage_due_at"]["description"]
         assert "qa_due_at" in summary["release_due_at"]["description"]
+
+    def test_ticket_text_is_a_required_nullable_string_in_both_schemas(self) -> None:
+        """tickets.md, TicketSummary and TicketDetail: `title` and
+        `description` are `string | null`, always present."""
+        schemas = self._schemas()
+
+        for name in ("TicketSummary", "TicketDetail"):
+            schema = schemas[name]
+            for field in ("title", "description"):
+                assert schema["properties"][field]["anyOf"] == [
+                    {"type": "string"},
+                    {"type": "null"},
+                ], (name, field)
+                assert field in schema["required"], (name, field)
+        assert (
+            "cve.title"
+            in schemas["TicketSummary"]["properties"]["title"]["description"]
+        )
+        assert "search" in {p["name"] for p in self._operation()["parameters"]}
+        search = next(
+            p for p in self._operation()["parameters"] if p["name"] == "search"
+        )
+        assert "title" in search["description"]
+        assert "descriptions are not searched" in search["description"]

@@ -27,6 +27,7 @@ from pydantic import (
 )
 
 from app.core.reference_urls import MAX_REFERENCE_URL_LENGTH, normalize_reference_url
+from app.schemas.common import reject_whitespace_only
 
 type ReferenceTypeValue = Literal["advisory", "patch", "issue", "article"]
 """Lowercase wire values of `ReferenceType`; JSON `null` is uncategorized."""
@@ -50,12 +51,6 @@ def _validate_url(value: str) -> str:
     # The Core boundary raises a `ValueError` whose message never contains
     # the submitted value. The raw value is kept: the service normalizes it.
     normalize_reference_url(value)
-    return value
-
-
-def _reject_whitespace_only(value: str | None) -> str | None:
-    if value is not None and not value.strip():
-        raise ValueError("Value must not be whitespace-only.")
     return value
 
 
@@ -96,7 +91,7 @@ class TicketReferenceCreate(BaseModel):
     )
 
     _check_url = field_validator("url")(_validate_url)
-    _check_text = field_validator("title", "description")(_reject_whitespace_only)
+    _check_text = field_validator("title", "description")(reject_whitespace_only)
 
 
 class TicketReferenceUpdate(BaseModel):
@@ -135,7 +130,7 @@ class TicketReferenceUpdate(BaseModel):
     )
 
     _check_url = field_validator("url")(_validate_url)
-    _check_text = field_validator("title", "description")(_reject_whitespace_only)
+    _check_text = field_validator("title", "description")(reject_whitespace_only)
 
     @model_validator(mode="after")
     def _require_at_least_one_field(self) -> Self:

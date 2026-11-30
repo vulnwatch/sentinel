@@ -1001,6 +1001,8 @@ class TestCreateTicket:
                 "evidence": [],
             },
             "assignee": assignee,
+            "title": None,
+            "description": None,
             "cve": _placeholder_cve(_NEW_CVE_ID),
             "duplicate_of_ticket_id": None,
             "is_confidential": True,
@@ -1440,6 +1442,8 @@ class TestOpenApiContract:
         assert "required" not in schema
         properties = schema["properties"]
         assert set(properties) == {
+            "title",
+            "description",
             "cve_id",
             "severity",
             "is_confidential",
