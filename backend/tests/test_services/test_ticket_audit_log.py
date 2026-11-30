@@ -1209,6 +1209,35 @@ async def _page_ids(db: AsyncSession, ticket: Ticket, **kwargs: Any) -> list[uui
     return [item.id for item in result.items]
 
 
+_INDEX_POPULATION_TICKETS = 20
+_INDEX_POPULATION_EVENTS = 10
+"""Other Tickets, and user-attributed events per Ticket, that make the
+statistics of the index plan tests representative: `ticket_id` equality is
+selective, while `user_id IS NOT NULL` matches nearly every event."""
+
+
+async def _add_index_population(
+    db: AsyncSession, ticket_factory: _Factory, user_id: uuid.UUID
+) -> None:
+    """Add the index plan population (`_INDEX_POPULATION_TICKETS` other
+    Tickets with `_INDEX_POPULATION_EVENTS` events of `user_id` each) and
+    analyze `ticket_audit_event`, inside the test transaction: the rows and
+    their column statistics roll back with the test (testing-strategy.md,
+    Test Independence). `ticket` needs no fresh statistics: both plans
+    select the parent Ticket by its unique `sequence_id`, whose estimate is
+    one row whatever the statistics of `ticket`."""
+    for _ in range(_INDEX_POPULATION_TICKETS):
+        other: Ticket = await ticket_factory()
+        db.add_all(
+            TicketAuditEvent(
+                ticket_id=other.id, event_type="ticket_created", user_id=user_id
+            )
+            for _ in range(_INDEX_POPULATION_EVENTS)
+        )
+    await db.flush()
+    await db.execute(text("ANALYZE ticket_audit_event"))
+
+
 @pytest.mark.unit
 class TestListTicketEventsInputGuards:
     @pytest.mark.parametrize(
@@ -1416,10 +1445,17 @@ class TestListTicketEventsProjection:
         self,
         db_session: AsyncSession,
         ticket_factory: _Factory,
+        user_factory: _Factory,
         ticket_audit_event_factory: _Factory,
     ) -> None:
+        """With a population of other Tickets' events and fresh statistics
+        (`_add_index_population`), so the plan does not depend on what
+        earlier tests left in the worker database's statistics."""
         ticket: Ticket = await ticket_factory()
         await ticket_audit_event_factory(ticket_id=ticket.id)
+        await _add_index_population(
+            db_session, ticket_factory, (await user_factory()).id
+        )
         captured: list[tuple[str, Any]] = []
 
         def _record(*args: Any) -> None:
@@ -1433,6 +1469,7 @@ class TestListTicketEventsProjection:
             )
         finally:
             event.remove(sync_engine, "before_cursor_execute", _record)
+        assert len(captured) == 1
         statement, parameters = captured[0]
 
         connection = await db_session.connection()
@@ -2253,13 +2290,6 @@ class TestListTicketActorsInputGuards:
         assert excinfo.value is failure
 
 
-_INDEX_POPULATION_TICKETS = 20
-_INDEX_POPULATION_EVENTS = 10
-"""Other Tickets, and user-attributed events per Ticket, that make the
-statistics of the index plan test representative: `ticket_id` equality is
-selective, while `user_id IS NOT NULL` matches nearly every event."""
-
-
 @pytest.mark.integration
 class TestListTicketActorsProjection:
     async def test_each_actor_is_listed_once_in_code_point_order(
@@ -2479,25 +2509,15 @@ class TestListTicketActorsProjection:
         ticket_audit_event_factory: _Factory,
     ) -> None:
         """With a population of other Tickets' user-attributed events and
-        fresh statistics (the population and its column statistics roll
-        back with the test), so the plan does not depend on what earlier
-        tests left in the worker database's statistics: statistics in which
-        nearly every `user_id` is `NULL`
+        fresh statistics (`_add_index_population`), so the plan does not
+        depend on what earlier tests left in the worker database's
+        statistics: statistics in which nearly every `user_id` is `NULL`
         make the `user_id IS NOT NULL` condition look selective enough for
         the planner to prefer `ix_ticket_audit_event_user_id`."""
         ticket: Ticket = await ticket_factory()
         actor: User = await user_factory()
         await ticket_audit_event_factory(ticket_id=ticket.id, user_id=actor.id)
-        for _ in range(_INDEX_POPULATION_TICKETS):
-            other: Ticket = await ticket_factory()
-            db_session.add_all(
-                TicketAuditEvent(
-                    ticket_id=other.id, event_type="ticket_created", user_id=actor.id
-                )
-                for _ in range(_INDEX_POPULATION_EVENTS)
-            )
-        await db_session.flush()
-        await db_session.execute(text("ANALYZE ticket_audit_event"))
+        await _add_index_population(db_session, ticket_factory, actor.id)
         captured: list[tuple[str, Any]] = []
 
         def _record(*args: Any) -> None:
@@ -2511,6 +2531,7 @@ class TestListTicketActorsProjection:
             )
         finally:
             event.remove(sync_engine, "before_cursor_execute", _record)
+        assert len(captured) == 1
         statement, parameters = captured[0]
 
         connection = await db_session.connection()
