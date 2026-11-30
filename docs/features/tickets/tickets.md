@@ -254,10 +254,19 @@ with or without a CVE and whatever the state of its CVE. They stand beside
 Ticket instead of the title of its CVE; when the Ticket's `title` is `NULL`,
 the CVE's title, if any, represents it. The same holds for the description.
 Ticket responses return the Ticket's text and the CVE's text in separate
-fields (`title` and `description` of [TicketSummary](#ticketsummary) and
-[TicketDetail](#ticketdetail), and `title` and `description` of their `cve`),
-without a field that combines them, so that a client applies the precedence
-and can still show the CVE's text.
+fields, without a field that combines them, so that a client applies the
+precedence and can still show the CVE's text: [TicketDetail](#ticketdetail)
+returns `title` and `description` beside `title` and `description` of its
+`cve`, and [TicketSummary](#ticketsummary), the row of a list, returns only
+`title` beside `cve.title`.
+
+**No description in a list**: neither the Ticket's description nor the CVE's
+is part of a [TicketSummary](#ticketsummary). A list row names the Ticket by
+its title, and either description can be long (up to 4096 characters for the
+Ticket's; a CVE description written by a source is longer), so that every
+list page would carry and read text that a list does not show. A client reads
+the descriptions of one Ticket from [Get Ticket](#get-ticket); the CVE's is
+also returned by List CVEs ([cve-tracking.md](cve-tracking.md#list-cves)).
 
 **No automatic change**: Sentinel never copies, clears, or overwrites either
 text by itself. CVE association, CVE ingestion, the population of a
@@ -1653,13 +1662,14 @@ Decision Table nor the EPSS threshold.
 `exploitation`, `kind`, and the `value` of a `ssvc_exploitation` element are
 response enums (`docs/api-spec.md`, Response Enums).
 
-**CVESummary** — compact CVE representation for list views:
+**CVESummary** — compact CVE representation for list views, without the
+description (see [Title and Description](#title-and-description), No
+description in a list):
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `cve_id` | string | CVE identifier (e.g., `CVE-2024-1234`) |
 | `title` | string \| null | Brief summary (max 256 chars): the CNA title or the GitHub advisory summary, whichever source wrote last. Null if no source provides one |
-| `description` | string \| null | Vulnerability description |
 | `cna` | CNASummary \| null | CNA that owns the CVE Record, with its display name ([cna.md](cna.md#response-schemas)); `null` when no CNA is recorded |
 
 **CVEDetail** — expanded CVE representation for detail views:
@@ -1815,7 +1825,6 @@ views without the full package tree.
 | `priority_automatic_basis` | PriorityBasis | What `priority_automatic` is based on |
 | `assignee` | UserSummary \| null | Current assignee, or `null` if unassigned |
 | `title` | string \| null | The Ticket's own title, or `null` when it has none. When set, it represents the Ticket instead of `cve.title`; when `null`, `cve.title` does, if any. See [Title and Description](#title-and-description) |
-| `description` | string \| null | The Ticket's own description, or `null` when it has none. When set, it represents the Ticket instead of `cve.description`; when `null`, `cve.description` does, if any |
 | `cve` | CVESummary \| null | Associated CVE summary, or `null` if no CVE |
 | `duplicate_of_ticket_id` | string \| null | Duplicate target Ticket identity (`SNTL-{n}`), or `null` |
 | `is_confidential` | boolean | Whether the ticket is confidential |
@@ -1851,7 +1860,7 @@ projection with the full package tree, and uses expanded CVE data.
 | `priority_automatic_basis` | PriorityBasis | What `priority_automatic` is based on |
 | `assignee` | UserSummary \| null | Current assignee, or `null` if unassigned |
 | `title` | string \| null | The Ticket's own title, as in `TicketSummary` |
-| `description` | string \| null | The Ticket's own description, as in `TicketSummary` |
+| `description` | string \| null | The Ticket's own description, or `null` when it has none. When set, it represents the Ticket instead of `cve.description`; when `null`, `cve.description` does, if any. See [Title and Description](#title-and-description) |
 | `cve` | CVEDetail \| null | Expanded CVE data with dates, or `null` if no CVE |
 | `duplicate_of_ticket_id` | string \| null | Duplicate target Ticket identity (`SNTL-{n}`), or `null` |
 | `is_confidential` | boolean | Whether the ticket is confidential |
@@ -1868,9 +1877,10 @@ projection with the full package tree, and uses expanded CVE data.
 | `updated_at` | datetime | Last modification timestamp (UTC) |
 
 `TicketDetail` does not include `package_names`; `packages[].package_name`
-provides the full-tree equivalent. `duplicate_of_ticket_id` is selected from
-the referenced target's `sequence_id`; no duplicate chain is followed and no
-other target content is loaded or exposed.
+provides the full-tree equivalent. Unlike `TicketSummary`, it includes the
+Ticket's `description` and, in `cve`, the CVE's. `duplicate_of_ticket_id` is
+selected from the referenced target's `sequence_id`; no duplicate chain is
+followed and no other target content is loaded or exposed.
 
 #### TicketConvergenceDispatchResponse
 

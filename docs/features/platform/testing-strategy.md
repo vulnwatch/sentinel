@@ -3151,9 +3151,11 @@ visibility predicate.
   `TICKET_NOT_MUTABLE`, an unassigned `New` Ticket left unassigned and `New`,
   `403` without `triage_ticket`, missing and inaccessible Tickets
   (`404 TICKET_NOT_FOUND`), and the locked-current race of Locked mutations
-  above. `TicketSummary` and `TicketDetail` return the Ticket's text beside
-  the CVE's, and the OpenAPI document publishes the `minLength` and
-  `maxLength` of both members in both request bodies and their nullability.
+  above. `TicketDetail` returns the Ticket's title and description beside the
+  CVE's, `TicketSummary` returns the Ticket's title beside the CVE's and
+  neither description, and the OpenAPI document publishes the `minLength` and
+  `maxLength` of both members in both request bodies and their nullability,
+  and no `description` in `TicketSummary` and its `CVESummary`.
 - Ticket list `product` and `track` tests cover exact, case-sensitive matching
   without trimming; an IBS and a Git track reference; a historical Product;
   unknown values producing an empty page; and each exclusion level that

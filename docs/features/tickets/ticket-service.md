@@ -423,8 +423,8 @@ The result contains a collection of Ticket summary projections plus `total`,
 6. Project `package_names` from directly included package occurrences only,
    deduplicate exact persisted strings, and sort them in ascending Unicode
    code-point order. Database or deployment collation is not the API order.
-   Project the Ticket's own `title` and `description` as stored.
-   Project the CVE summary with the `CNASummary` of its CNA
+   Project the Ticket's own `title` as stored. Project the CVE summary,
+   without the CVE description, with the `CNASummary` of its CNA
    (`docs/features/tickets/cna.md`, Response Schemas) from the same
    observation.
 7. Apply the requested order and an internal `Ticket.id` UUID tie-breaker in
