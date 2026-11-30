@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.30.0](https://github.com/vulnwatch/sentinel/compare/v0.29.0...v0.30.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* CVESummary, the cve of each TicketSummary returned by GET /api/v1/tickets, no longer has the description member.
+
+### Features
+
+* give a Ticket its own text and drop list descriptions ([#1408](https://github.com/vulnwatch/sentinel/issues/1408)) ([abd535f](https://github.com/vulnwatch/sentinel/commit/abd535f884b0c6dd9a8d2d2ca2e2a7c81b28b438))
+* list the signed-in user's own Ticket audit events ([#1396](https://github.com/vulnwatch/sentinel/issues/1396)) ([7a23555](https://github.com/vulnwatch/sentinel/commit/7a235556e35e05a1915294be5fa64734da4b96e6))
+
+
+### Bug Fixes
+
+* record who reopens an Ignored Ticket in its audit log ([#1398](https://github.com/vulnwatch/sentinel/issues/1398)) ([5903670](https://github.com/vulnwatch/sentinel/commit/59036707804f961b0d721a82e72273562f95182c))
+
+
+### Dependencies
+
+* **deps:** Update dependency pydantic to v2.14.4 ([#1381](https://github.com/vulnwatch/sentinel/issues/1381)) ([937315e](https://github.com/vulnwatch/sentinel/commit/937315e4e2ac925fade60dc4bdfd4fc12c4d01a2))
+* **deps:** Update dependency swagger-ui-dist to v5.35.1 ([#1382](https://github.com/vulnwatch/sentinel/issues/1382)) ([124da75](https://github.com/vulnwatch/sentinel/commit/124da7511937700209b204270a78204073e0052d))
+* **deps:** Update python:3.15-slim Docker digest to 08a4c22 ([#1388](https://github.com/vulnwatch/sentinel/issues/1388)) ([eabc45e](https://github.com/vulnwatch/sentinel/commit/eabc45e7010f71cc80da2644ab4fb42480fb0ba0))
+
 ## [0.29.0](https://github.com/vulnwatch/sentinel/compare/v0.28.1...v0.29.0) (2026-11-26)
 
 
