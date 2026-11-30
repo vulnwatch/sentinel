@@ -18,7 +18,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import delete, event, func, select, update
+from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,6 +49,12 @@ _TRACK: dict[str, str] = {
     "track": "SUSE:SLE-15-SP6:Update",
     "package": "fictional-package",
 }
+_INDEX_POPULATION_TICKETS = 20
+_INDEX_POPULATION_EVENTS = 10
+"""Other Tickets, and another user's events per Ticket, that make the
+statistics of the index plan test representative: `user_id` equality on the
+caller is selective, while a full `ticket_id` index scan reads every event
+and a nested loop driven by `ticket` probes every Ticket."""
 
 
 def _sntl(ticket: Ticket) -> str:
@@ -311,10 +317,33 @@ class TestProjection:
         ticket_audit_event_factory: _Factory,
     ) -> None:
         """docs/data-model.md (TicketAuditEvent, Indexes): the inherited
-        `user_id` index serves the mandatory actor scope."""
+        `user_id` index serves the mandatory actor scope.
+
+        With a population of another user's events on other Tickets and
+        fresh statistics of both tables that the statement scans (the
+        population and its column statistics roll back with the test), so
+        the plan does not depend on what earlier tests left in the worker
+        database's statistics: statistics that estimate an empty
+        `ticket_audit_event` or `ticket` make a full scan of
+        `ix_ticket_audit_event_ticket_id` as cheap as the `user_id` index
+        (testing-strategy.md, Test Independence)."""
         user: User = await user_factory()
+        other: User = await user_factory()
         ticket: Ticket = await ticket_factory()
         await ticket_audit_event_factory(ticket_id=ticket.id, user_id=user.id)
+        for _ in range(_INDEX_POPULATION_TICKETS):
+            populated: Ticket = await ticket_factory()
+            db_session.add_all(
+                TicketAuditEvent(
+                    ticket_id=populated.id,
+                    event_type="ticket_created",
+                    user_id=other.id,
+                )
+                for _ in range(_INDEX_POPULATION_EVENTS)
+            )
+        await db_session.flush()
+        await db_session.execute(text("ANALYZE ticket_audit_event"))
+        await db_session.execute(text("ANALYZE ticket"))
         captured: list[tuple[str, Any]] = []
 
         def _record(*args: Any) -> None:
@@ -326,6 +355,7 @@ class TestProjection:
             await list_own_ticket_events(db_session, caller=_all(user))
         finally:
             event.remove(sync_engine, "before_cursor_execute", _record)
+        assert len(captured) == 1
         statement, parameters = captured[0]
 
         connection = await db_session.connection()
