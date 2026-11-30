@@ -236,10 +236,15 @@ are typically the Tickets that users create manually.
 
 **Values**: a non-null title is a string of 1 through 256 characters, and a
 non-null description one of 1 through 4096 characters, the limits of the CVE
-JSON 5 `title` and `descriptions[].value`. Neither may be whitespace-only. The
-text is stored and returned exactly as received, without trimming,
-normalization, or interpretation of markup; a client presents it as plain
-text. `NULL` means that the Ticket has no text of its own for that field.
+JSON 5 `title` and `descriptions[].value`. Neither may be whitespace-only:
+every character a Unicode whitespace character, as Python's `str.strip()`
+removes them. The OpenAPI document publishes the lengths as `minLength` and
+`maxLength` and states the whitespace rule in the description of the member,
+since no `pattern` expresses that set exactly (`docs/api-spec.md`, Published
+Input Constraints). The text is stored and returned exactly as received,
+without trimming, normalization, or interpretation of markup; a client
+presents it as plain text. `NULL` means that the Ticket has no text of its own
+for that field.
 
 **Every Ticket, beside the CVE's text**: the fields exist for every Ticket,
 with or without a CVE and whatever the state of its CVE. They stand beside
@@ -280,8 +285,11 @@ zone (see [Mutability Guard](#mutability-guard) and
 not the description (see [Search](#search)).
 
 **Confidentiality**: the title and the description of a confidential Ticket
-are protected Ticket-derived content (see
-[Identifier Disclosure Boundary](#identifier-disclosure-boundary)).
+are protected Ticket-derived content: they can name an embargoed issue and its
+reporter. Like every other content of the Ticket, they reach only callers who
+can see it, through Ticket reads and the Ticket audit log, and the `search`
+matches them only within the visible candidate set
+([Confidentiality Filtering](#confidentiality-filtering), Read Atomicity).
 
 **Audit**: every effective change of either field, at creation included,
 creates one `title_changed` or `description_changed` event (see
@@ -1446,15 +1454,6 @@ identify a RESERVED, unpublished CVE under embargo. It reaches only callers who
 can see the Ticket: Ticket reads apply Ticket visibility, and every CVE read,
 lists included, selects only accessible CVEs (Confidentiality Filtering;
 `docs/api-spec.md`, Anti-Enumeration Boundary).
-
-The [title and description](#title-and-description) of a confidential Ticket
-are protected Ticket-derived content in the same way: they can name an
-embargoed issue and its reporter. They reach only callers who can see the
-Ticket, through Ticket reads and the Ticket audit log, which apply Ticket
-visibility. The `search` of [List Tickets](#list-tickets) matches them only
-among the Tickets that the caller can see, so a search term never lists,
-counts, or otherwise reveals a Ticket that the caller cannot see.
-Declassification leaves them unchanged.
 
 **Accepted risk — `duplicate_of_ticket_id` and confidential targets**: A
 Duplicated ticket that is non-confidential may have a
@@ -3056,11 +3055,6 @@ table:
   manual severity, setting, changing, or clearing the priority override, and
   setting, changing, or clearing the Ticket's title and description:
   `triage_ticket` capability
-- The title and the description of a confidential Ticket are protected
-  content (see [Identifier Disclosure Boundary](#identifier-disclosure-boundary)).
-  They are free text that can contain personal data, so operational logs never
-  record them (`docs/features/platform/logging.md`, Secrets and PII
-  Discipline)
 - Refetching an accessible CVE: `triage_ticket` capability
 - Rerunning complete Ticket convergence: `triage_ticket` OR
   `manage_fetchers`, plus ordinary Ticket visibility

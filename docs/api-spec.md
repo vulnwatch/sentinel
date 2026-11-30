@@ -1232,11 +1232,12 @@ gate state.
 - `set_coordinated_release_date`, which changes only the embargo metadata of a
   Ticket, and with it the informational remediation deadlines, and neither
   assigns nor reconciles or exits the manual zone;
-- `create_reference`, `update_reference`, and `delete_reference`, and
+- `create_reference`, `update_reference`, `delete_reference`, and
   `update_ticket`, which change only supplementary editorial metadata (manual
   references, and the Ticket's own title and description) and do not assign,
   reconcile, change status, or exit the manual zone;
 - `dispatch_ticket_convergence`, which validates its own eligible status set;
+  and
 - CVE on-demand refetch preparation, which performs dispatch only and is valid
   in every associated Ticket status.
 

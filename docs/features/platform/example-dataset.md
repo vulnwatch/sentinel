@@ -732,7 +732,7 @@ The manual Ticket creations are `create_ticket()` calls with the `manual`
 source by the creator of the table, with the CVE and the manual severity of
 the table. Three of them also give the Ticket a text of its own
 (`docs/features/tickets/tickets.md`, Title and Description), and every other
-Ticket has none:
+Ticket is created without one. The text at creation:
 
 | Ticket | Title | Description |
 |---|---|---|
@@ -743,6 +743,10 @@ Ticket has none:
 `SNTL-18` is confidential, and its CVE has no title, since only NVD ingests
 it; the CVE of `SNTL-31` receives the MITRE title `Fictional flaw
 CVE-2099-0027` after the creation, beside which the Ticket keeps its own.
+After the load, the Ticket work (below) has changed the title of `SNTL-21` to
+`Fictional heap overflow in fictional-lz4` and given `SNTL-22` the
+description `Reported a second time by a fictional partner; tracked in
+SNTL-21.`, without a title; every other Ticket has the text of its creation.
 
 `SNTL-18`, `SNTL-27`, and `SNTL-29` are created confidential,
 `SNTL-18` and `SNTL-29` with their coordinated release dates and `SNTL-27`

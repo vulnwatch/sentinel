@@ -564,8 +564,9 @@ mapping location is an implementation choice.
   a non-null `description` 1 through 4096, and neither may be whitespace-only
   (`str.strip()` empty); the value is stored as received, without trimming.
   A violation, or either text with `source = cve_ingestion`, raises
-  `ValueError` before database access. The API rejects an invalid value
-  earlier through schema validation
+  `ValueError` before database access, with a message that never contains the
+  submitted text. The API rejects an invalid value earlier through schema
+  validation
 - If the API request supplies `is_confidential` (`true` or `false`): the
   acting user must hold `manage_confidentiality` capability (enforced at the
   API layer; see `docs/features/identity/rbac.md`, Business Rule 13)
@@ -1849,8 +1850,8 @@ async def update_ticket(
     db: AsyncSession,
     *,
     ticket_id: UUID,
-    title: str | None | MISSING = MISSING,
-    description: str | None | MISSING = MISSING,
+    title: str | MISSING | None = MISSING,
+    description: str | MISSING | None = MISSING,
     acting_user_id: UUID,
 ) -> Ticket:
 ```
@@ -1865,8 +1866,9 @@ required to evaluate the canonical visibility predicate. The API requires
 **Preconditions**: at least one of `title` and `description` is supplied; a
 supplied string `title` has 1 through 256 characters and a supplied string
 `description` 1 through 4096, and neither is whitespace-only (`str.strip()`
-empty). A violation raises `ValueError` before database access. The API
-rejects such a request earlier with `422 VALIDATION_ERROR`.
+empty). A violation raises `ValueError` before database access, with a message
+that never contains the submitted text. The API rejects such a request earlier
+with `422 VALIDATION_ERROR`.
 
 **Behavioral steps**:
 
