@@ -307,7 +307,10 @@ Analysis / Analyzed / Resolved ──manual──→ Duplicated
 The following matrix is exhaustive. A transition not represented by one of its
 rows is illegal. "Evaluated" means the owner prepares the `Analysis` floor and
 then records one semantic transition from the preserved source status to the
-highest valid gate-zone status (`Analysis`, `Analyzed`, or `Resolved`).
+highest valid gate-zone status (`Analysis`, `Analyzed`, or `Resolved`). A
+user's Reopen instead records the user's transition from `Ignored` to the
+`Analysis` floor and then, for a higher result, a system transition from
+`Analysis` to it.
 
 | From | To | Trigger | Mode and actor | Owning service/function |
 |---|---|---|---|---|
@@ -317,7 +320,7 @@ highest valid gate-zone status (`Analysis`, `Analyzed`, or `Resolved`).
 | `New` | `Ignored` | Ingestion creates the non-confidential Ticket of a published CVE whose CNA is under the auto-ignore policy, or records or changes the CNA of its CVE to such a CNA; the reason is `cna_policy` (`docs/features/tickets/cna.md`, When the Policy Applies) | Automatic; system | `cve_service.upsert_cve()` orchestrates `ticket_service.ignore_new_for_cna_policy()` |
 | `Analysis` | `Ignored` | User invokes Ignore with a reason | Manual; acting user | `ticket_service.ignore_ticket()` |
 | `New`, `Analysis`, `Analyzed`, `Resolved` | `Duplicated` | User marks the Ticket as duplicate | Manual; acting user | `ticket_service.mark_as_duplicate()` |
-| `Ignored` | evaluated `Analysis`, `Analyzed`, or `Resolved` | User invokes Reopen, or associated CVE changes from `REJECTED` to `PUBLISHED` while the reason is `cve_rejected` | Manual or automatic; final status event is system-attributed | `ticket_service.reopen_from_ignored()` and `_complete_manual_zone_exit()` |
+| `Ignored` | evaluated `Analysis`, `Analyzed`, or `Resolved` | User invokes Reopen, or associated CVE changes from `REJECTED` to `PUBLISHED` while the reason is `cve_rejected` | Manual: the `Ignored → Analysis` event is attributed to the acting user and a higher gate result to the system; automatic: one system-attributed status event | `ticket_service.reopen_from_ignored()` and `_complete_manual_zone_exit()` |
 | `Duplicated` | evaluated `Analysis`, `Analyzed`, or `Resolved` | User invokes Revert Duplicate | Manual; final status event is system-attributed | `ticket_service.revert_duplicate()` and `_complete_manual_zone_exit()` |
 | `Analysis` | `Analyzed` or `Resolved` | A gate-relevant mutation makes the corresponding status the highest valid result | Automatic; system | `ticket_mutations.reconcile_ticket_status()` |
 | `Analyzed` | `Analysis` or `Resolved` | A gate-relevant mutation changes the highest valid result | Automatic; system | `ticket_mutations.reconcile_ticket_status()` |
@@ -947,6 +950,11 @@ Both transitions go through `ticket_service.reopen_from_ignored()`:
    eligibility from current PostgreSQL inputs, then calls
    `reconcile_ticket_status` once; it may promote to `Analyzed` or `Resolved`
    if gate conditions are already satisfied
+
+A user's reopen records the user's own `status_change` from `Ignored` to
+`Analysis` whether or not the assignee changes; the automatic reopen records
+only system events
+([ticket-service.md](ticket-service.md#reopen_from_ignored), Audit events).
 
 Every successful manual-zone exit registers one transaction-local Ticket
 convergence effect, including an exit whose immediate gate result is `Resolved`.

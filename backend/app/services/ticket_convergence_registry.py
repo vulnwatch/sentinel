@@ -3,8 +3,10 @@
 Implements the lifecycle in `docs/features/tickets/ticket-mutations.md`
 (Transaction-Local Ticket Convergence Registration, steps 1-5) and the
 "registration" term of `docs/features/tickets/ticket-service.md` (Ticket
-Convergence > Publication vocabulary). `ticket_mutations.reconcile_ticket_status()`
-step 5 is the only registrant; transaction owners consume the effects
+Convergence > Publication vocabulary). The registrants are
+`ticket_mutations.reconcile_ticket_status()` step 5 and
+`ticket_service._complete_manual_zone_exit()`, which registers the effect
+of every manual-zone exit; transaction owners consume the effects
 through `ticket_convergence_publication.drain_ticket_convergence()`.
 
 - **Registration** appends one immutable `TicketConvergenceEffect`

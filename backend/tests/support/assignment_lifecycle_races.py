@@ -565,6 +565,17 @@ def reopen_path(ticket: Ticket, actor: User) -> Path:
     return run
 
 
-REOPENED = status_event(TicketStatus.IGNORED.value, TicketStatus.ANALYSIS.value)
-"""The final system `status_change` of the reopen: a CVE-less Ticket
-without severity or packages evaluates to the `Analysis` floor."""
+def reopened(actor: User) -> EventRow:
+    """The acting user's `status_change` `Ignored -> Analysis` of the
+    reopen, recorded whether or not the actor was assigned: a CVE-less
+    Ticket without severity or packages evaluates to the `Analysis` floor,
+    so no system status event follows (ticket-service.md,
+    `reopen_from_ignored()`, Audit events)."""
+    return EventRow(
+        "status_change",
+        actor.id,
+        TicketStatus.IGNORED.value,
+        TicketStatus.ANALYSIS.value,
+        None,
+        None,
+    )

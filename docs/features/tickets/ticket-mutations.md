@@ -178,11 +178,14 @@ Manual-zone exit is an explicit composition owned by `ticket_service`; see
 authoritative common finalization. Each public exit workflow prepares the
 `Analysis` floor, then the private helper converges Product eligibility and
 calls this module's `reconcile_ticket_status()` exactly once as its final
-database mutation, with the original manual-zone status as `previous_status`
-and the same UTC `evaluation_date`. The primitive records the real transition
-and registers one transaction-local Ticket convergence effect for every
-successful manual-zone exit, including when the final evaluated status is
-`Resolved`.
+database mutation, with the same UTC `evaluation_date`. It passes the original
+manual-zone status as `previous_status`, so that the primitive records the
+real transition, except after a user's reopen, which records its own
+transition from `Ignored` to the `Analysis` floor: that reconciliation
+receives no `previous_status` and records only a gate result above the floor.
+The helper then registers one transaction-local Ticket convergence effect for
+every successful manual-zone exit, including when the final evaluated status
+is `Resolved`.
 
 ## `reconcile_ticket_status()`
 
@@ -202,9 +205,10 @@ current reality (gate conditions + data freshness).
 - May null `assignee_id` and create an `assignment` audit event if the
   current assignee is no longer eligible to be the assignee of the Ticket
   (assignment-eligibility sanitation)
-- May register one transaction-local Ticket convergence effect after any
-  manual-zone exit or a `Resolved` gate regression, whose consumption
-  publishes the package-tree and fetcher catch-up workflow
+- May register one transaction-local Ticket convergence effect after a
+  manual-zone exit that passes `previous_status` or a `Resolved` gate
+  regression, whose consumption publishes the package-tree and fetcher
+  catch-up workflow
 
 Callers must be aware that invoking this function may produce mutations
 beyond status changes.
@@ -231,7 +235,7 @@ beyond status changes.
    If `ticket.status ∈ {Ignored, Duplicated}`, raise `ValueError` before any
    query or effect: invoking the function on a Ticket that remains in the
    manual zone is an internal contract violation (manual-zone exits first
-   prepare the `Analysis` floor and pass `previous_status`).
+   prepare the `Analysis` floor).
 2. Resolve one `evaluation_date` and evaluate gate conditions from highest to
    lowest using the canonical actionability expressions from
    `package-model.md` (two active tiers;
@@ -289,9 +293,9 @@ beyond status changes.
      explicit rerun endpoint. See the registration lifecycle below and
      `ticket-service.md` (Ticket Convergence) for the publisher boundary and
      publication policies.
-   - **Note**: step 5 is independent of step 4. In the
-      `ticket_service._complete_manual_zone_exit()` case, the public workflow
-      has already set the status
+    - **Note**: step 5 is independent of step 4. When
+       `ticket_service._complete_manual_zone_exit()` passes `previous_status`,
+       the public workflow has already set the status
      before invoking reconcile; step 4 sees no change but step 5
      correctly detects the manual-zone exit via `previous_status`.
      Registration follows the preserved source status;
@@ -381,6 +385,12 @@ than the intermediate `Analysis` value. Passing
 `previous_status = Ignored` records the correct semantic transition
 (e.g., `Ignored → Analyzed` rather than `Analysis → Analyzed`).
 
+A user's reopen is the exception: it records the acting user's
+`Ignored → Analysis` itself, so `_complete_manual_zone_exit()` passes no
+`previous_status`, and a promotion is the derived `Analysis → Analyzed` or
+`Analysis → Resolved` (`ticket-service.md`, `reopen_from_ignored()`). The
+system reopen and `revert_duplicate()` pass it.
+
 ### Multiple invocations within a transaction
 
 `reconcile_ticket_status` is idempotent and may be called multiple times in a
@@ -393,8 +403,9 @@ mutation chain.
 
 ### Transaction-Local Ticket Convergence Registration
 
-Step 5 declares one future publication effect in the caller-owned transaction.
-Its lifecycle is:
+Step 5 declares one future publication effect in the caller-owned transaction;
+`ticket_service._complete_manual_zone_exit()` declares the effect of every
+manual-zone exit through the same registry. The lifecycle of an effect is:
 
 1. **Registration**: append one immutable semantic effect to a registry
    attached to the caller-owned session and transaction. The effect carries
@@ -403,8 +414,9 @@ Its lifecycle is:
    or Celery I/O, allocates no task ID, creates no `TicketAuditEvent`, and
    publishes nothing.
 2. **Deduplication and order**: at most one effect exists per Ticket in one
-   transaction, and a repeated `reconcile_ticket_status()` invocation for the
-   same Ticket does not add a second one. Effects for different Tickets are
+   transaction, and a repeated `reconcile_ticket_status()` invocation or the
+   registration of a manual-zone exit for the same Ticket does not add a
+   second one. Effects for different Tickets are
    consumed in first-registration order. The registry is bound to the
    transaction and not merely to the session object, even when it is attached
    to a reusable `AsyncSession`: a new transaction inherits no pending effect

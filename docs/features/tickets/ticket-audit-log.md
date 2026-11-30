@@ -33,7 +33,7 @@ event type.
 
 | `event_type` | Trigger | `user_id` | `old_value` | `new_value` | `comment` | `detail` |
 |---|---|---|---|---|---|---|
-| `status_change` | Ticket status transitions (manual or system-initiated) | Authorized acting user for direct manual transitions; `NULL` for derived or automatic transitions | Previous status (e.g., `New`) | New status (e.g., `Analysis`) | Exactly `CVE rejected` for the automatic CVE rejection and `CNA auto-ignore policy` for the automatic ignore of the CNA policy; otherwise `NULL`, also for a user's ignore with the reason `cve_rejected` | `{"ignore_reason": "..."}` for a transition into `Ignored`; otherwise `NULL` (see detail contract) |
+| `status_change` | Ticket status transitions (manual or system-initiated) | Authorized acting user for direct manual transitions, including the `Ignored → Analysis` of a user's reopen; `NULL` for derived or automatic transitions, including the gate result above `Analysis` that follows a user's reopen and the transition of the automatic reopen | Previous status (e.g., `New`) | New status (e.g., `Analysis`) | Exactly `CVE rejected` for the automatic CVE rejection and `CNA auto-ignore policy` for the automatic ignore of the CNA policy; otherwise `NULL`, also for a user's ignore with the reason `cve_rejected` | `{"ignore_reason": "..."}` for a transition into `Ignored`; otherwise `NULL` (see detail contract) |
 | `assignment` | Ticket assigned, reassigned, unassigned by its assignee, or system-unassigned | Authorized acting user for direct assignment, auto-assignment, and self-unassignment; `NULL` for system unassignment | Previous assignee username or `NULL` | New assignee username or `NULL` (unassigned) | `NULL` for assignment, reassignment, and self-unassignment; system unassignment uses `Unassigned from {username}: {reason}` with a closed reason below | `NULL` |
 | `duplicate_set` | Ticket marked as duplicate | Authorized acting user | `NULL` | `SNTL-{n}` identifier of the original ticket | `NULL` | `NULL` |
 | `duplicate_removed` | Duplicate mark reverted | Authorized acting user | `SNTL-{n}` identifier of the original ticket | `NULL` | `NULL` | `NULL` |
@@ -134,7 +134,12 @@ event type.
   its workflow and precedes assignment-eligibility sanitation and the final
   gate event. A direct override records optional `assignment` and system
   `New → Analysis`, then `priority_changed`, then the optional final gate
-  event. An external chain begins with
+  event. A user's reopen records optional `assignment`, the acting user's
+  `status_change` `Ignored → Analysis`, automatic Product events, optional
+  assignment-eligibility sanitation, then the optional system gate
+  `status_change` from `Analysis`; the automatic reopen records the same
+  Product and sanitation events, then one system `status_change` from
+  `Ignored` to the evaluated status. An external chain begins with
   `cvss_assessment_changed` because it never assigns. Product events are ordered
   by `TicketPackageProduct.id` ascending; multiple maintainer events are ordered
   by `User.id` ascending; duplicate-dependent events follow the locked dependent
@@ -282,8 +287,8 @@ an intentional no-event contract, not missing audit coverage.
 | Self-unassignment | One `assignment` with `new_value = NULL`; no status or other event | Acting user | `ticket_service`; Ticket |
 | Auto-assignment during an effective mutation | One `assignment`; system `New → Analysis` when applicable | Acting user for assignment, system for promotion | Owning mutation service; stabilized acting User then optional CVE then Ticket |
 | User deactivation, bot marking, role-origin removal that leaves the assignee ineligible, or assignment-eligibility sanitation | One `assignment` per effectively cleared non-NULL assignee | System | `user_service`: User `FOR NO KEY UPDATE` then ordered Ticket locks; reconciliation sanitation: existing Ticket lock plus a fresh unlocked User/role observation |
-| Ignore, mark duplicate, reopen, or revert duplicate | Direct `status_change`, `duplicate_set`, or `duplicate_removed` as applicable; the ignore `status_change` carries the ignore reason in `detail`, and the reopen clears the reason without an event of its own; one `duplicate_target_changed` per repointed dependent; derived Product, sanitation, and final status events retain their normal contracts | Acting user for the direct ignore, duplicate-set, or duplicate-remove decision; reopen's resulting gate status and all other derived consequences use system | `ticket_service`; Ticket, ordered multi-Ticket, or locked dependent roots as specified there |
-| CVE association and rejection/revert | `cve_associated`; applicable derived severity/Product/status events; rejection uses one `status_change` carrying the reason `cve_rejected`. A rejected orphan records creation/association, then CVSS events, then `New -> Ignored` | Acting user for association; system for derived changes and rejection/revert status | manual `ticket_service`: User then CVE then Ticket; system `cve_service`: CVE then Ticket |
+| Ignore, mark duplicate, reopen, or revert duplicate | Direct `status_change`, `duplicate_set`, or `duplicate_removed` as applicable; the ignore `status_change` carries the ignore reason in `detail`; a user's reopen records the direct `status_change` `Ignored → Analysis`, to the gate-zone floor, whether or not the assignee changes, and clears the reason without an event of its own; one `duplicate_target_changed` per repointed dependent; derived Product, sanitation, and final status events retain their normal contracts, and after a user's reopen the final status event records a gate result above the floor as a transition from `Analysis` | Acting user for the direct ignore, reopen, duplicate-set, or duplicate-remove decision; the gate result above `Analysis` after a reopen and all other derived consequences use system | `ticket_service`; Ticket, ordered multi-Ticket, or locked dependent roots as specified there |
+| CVE association and rejection/revert | `cve_associated`; applicable derived severity/Product/status events; rejection uses one `status_change` carrying the reason `cve_rejected`. A rejected orphan records creation/association, then CVSS events, then `New -> Ignored`. The automatic reopen of a revert records only system events (Rules, event order), so the log distinguishes it from a user's reopen | Acting user for association; system for derived changes and rejection/revert status | manual `ticket_service`: User then CVE then Ticket; system `cve_service`: CVE then Ticket |
 | CNA auto-ignore policy | One system `status_change` `New -> Ignored` carrying the reason `cna_policy`, after every other event of the same ingestion (Cross-Event Ordering; `docs/features/tickets/cna.md`, When the Policy Applies) | System | `cve_service`: CVE, then at most one CNA row, then Ticket |
 | CNA row creation, short name, or metadata, and `CVE.cna_id` | None; an administrative change of `CNA.auto_ignore` records a `CNAAuditEvent` in its own trail (`docs/features/tickets/cna.md`, CNA Audit Log) | N/A | `cna_service` and `cve_service`; CNA row |
 | Manual severity | One `severity_changed`, optional system `priority_changed`, plus ordinary assignment/status consequences | Acting user for severity; system for derived status | `ticket_mutations`; acting User then Ticket |
@@ -731,8 +736,9 @@ Level): it exposes no other user's activity.
   - the derived consequences of a user's action, which the owning contracts
     attribute to the system (Event Type Contract, Rules; the Semantic actor
     column of the matrix), such as the `New → Analysis` promotion after an
-    assignment, the resulting status of a reopen, CVSS-derived severity, and
-    the final gate-derived `status_change`;
+    assignment, CVSS-derived severity, and the final gate-derived
+    `status_change`, including the gate result above `Analysis` that follows
+    a reopen;
   - the actions that record no Ticket event, such as a CVE refetch, a rerun of
     Ticket convergence, the clearing of the ignore reason by a reopen, and the
     deletion of the access grants by a declassification;
@@ -1052,9 +1058,9 @@ required event sequence or explicit no-event outcome. For audited mutations:
     `cve_rejected` (`comment = "CVE rejected"`) and with `cna_policy`
     (`comment = "CNA auto-ignore policy"`), and `detail = NULL` on every
     other `status_change`, including the `New → Analysis` of an auto-assignment
-    before an ignore and the final event of a reopen; `log_event()` rejects a
-    missing, extra-key, or unknown-valued `detail` on a transition into
-    `Ignored` and any non-NULL `detail` on another transition
+    before an ignore and each `status_change` of a reopen; `log_event()`
+    rejects a missing, extra-key, or unknown-valued `detail` on a transition
+    into `Ignored` and any non-NULL `detail` on another transition
 31. List Ticket Actors tests assert one entry for an actor of several events of
     different types, no entry for system events or for a username carried only
     as event content, an empty list for a Ticket whose events are all system
@@ -1082,6 +1088,19 @@ required event sequence or explicit no-event outcome. For audited mutations:
     values; the search filter with literal `%`, `_`, and backslash;
     the inclusive date bounds and `DATE_RANGE_INVERTED`; an ignored `actor`
     parameter; and `created_at DESC, id DESC` pagination when timestamps tie
+33. Reopen tests assert the exact event sequence of a user's reopen by the
+    current assignee, by an eligible user who is not the assignee, and by
+    users who are not eligible to be the assignee (a `restricted_analyst` with
+    a grant on a confidential Ticket, and a bot account), with the final
+    results `Analysis`, `Analyzed`, and `Resolved`: the acting-user
+    `assignment` only when the assignee changes, the acting-user
+    `status_change` `Ignored → Analysis`, the system Product events, the
+    optional sanitation `assignment`, and, for `Analyzed` and `Resolved`, the
+    system `status_change` from `Analysis`, last. For the automatic reopen,
+    with the same three results, they assert that every event is a system
+    event and that one `status_change` from `Ignored` to the evaluated status
+    is last. Every `status_change` of a reopen has `comment` and `detail`
+    `NULL`
 
 `AGENTS.md` enforces these requirements through Quality and findings
 (mandatory tests) and its audit routing rule, and its Reviewer Trigger Matrix

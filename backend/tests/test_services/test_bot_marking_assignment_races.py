@@ -57,7 +57,6 @@ from app.services.user_service import UserUpdateResult
 from tests.support.assignment_lifecycle_races import (
     GATE,
     PROMOTION,
-    REOPENED,
     WAIT,
     Actors,
     CommittedRace,
@@ -79,6 +78,7 @@ from tests.support.assignment_lifecycle_races import (
     race_world,
     read_committed,
     reopen_path,
+    reopened,
     severity_path,
     severity_set_event,
     track_changed_event,
@@ -409,7 +409,7 @@ class TestReopenEmbeddedAssignment:
         assert committed.ticket == (TicketStatus.ANALYSIS, None, None, None, None)
         assert committed.events == [
             assignment_event(actors.target, previous, actors.target),
-            REOPENED,
+            reopened(actors.target),
             _cleared(actors),
         ]
         assert committed.unassignments == [ticket.id]
@@ -435,7 +435,7 @@ class TestReopenEmbeddedAssignment:
             None,
             None,
         )
-        assert committed.events == [REOPENED]
+        assert committed.events == [reopened(actors.target)]
         assert committed.unassignments == []
         await _assert_marked(world, committed, actors)
 

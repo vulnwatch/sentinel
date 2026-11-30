@@ -3327,7 +3327,8 @@ visibility predicate.
 
 ### Ticket Convergence Publication Handoff
 
-When `reconcile_ticket_status()` convergence registration, the automatic API
+When the convergence registration of `reconcile_ticket_status()` or of
+`ticket_service._complete_manual_zone_exit()`, the automatic API
 drain, the automatic task-owner drains (the lifecycle evaluator, Product and
 threshold re-evaluation, IBS track/Product release-detection units, and the
 convergence workflow's per-package units),

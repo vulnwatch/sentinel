@@ -600,8 +600,10 @@ class TestMutationAssembly:
     @pytest.mark.parametrize(
         ("exit_", "events"),
         [
-            # assignment, product_eligibility_changed, status_change
-            pytest.param(REOPEN, 3, id="reopen"),
+            # assignment, the user's status_change Ignored -> Analysis,
+            # product_eligibility_changed, system status_change
+            # Analysis -> Analyzed
+            pytest.param(REOPEN, 4, id="reopen"),
             # assignment, duplicate_removed, product_eligibility_changed,
             # status_change
             pytest.param(REVERT, 4, id="revert"),
