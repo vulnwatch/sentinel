@@ -1142,6 +1142,20 @@ starts, the limit every runtime process uses (`docs/deployment.md`, Python
 Interpreter Limits), so no environment override changes the outcome of a test
 that converts a long external decimal string, in JSON or elsewhere.
 
+The planner statistics of a test database are shared state that the per-test
+rollback does not restore. `ANALYZE` and autovacuum update a table's row and
+page estimates in `pg_class` in place, so they survive the rollback, and an
+autoanalyze between tests can record an empty table whose heap pages remain
+from rolled-back rows. A test whose outcome depends on the plan that
+PostgreSQL chooses, such as one that asserts through `EXPLAIN` that a
+statement can use an index, therefore does not rely on the statistics it
+finds: in its own transaction it creates a population on which the asserted
+access path is clearly the cheapest, and it runs `ANALYZE` on every table
+whose row estimate can change that choice before it plans the statement.
+`ANALYZE` in the test transaction samples the test's uncommitted rows, its
+column statistics roll back with the test, and its lock keeps autoanalyze
+from replacing them while the test runs.
+
 ### Sync Entry-Point Tests
 
 Test functions that exercise code containing `asyncio.run()` — such as
