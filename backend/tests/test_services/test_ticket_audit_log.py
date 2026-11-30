@@ -1223,7 +1223,9 @@ async def _add_index_population(
     Tickets with `_INDEX_POPULATION_EVENTS` events of `user_id` each) and
     analyze `ticket_audit_event`, inside the test transaction: the rows and
     their column statistics roll back with the test (testing-strategy.md,
-    Test Independence)."""
+    Test Independence). `ticket` needs no fresh statistics: both plans
+    select the parent Ticket by its unique `sequence_id`, whose estimate is
+    one row whatever the statistics of `ticket`."""
     for _ in range(_INDEX_POPULATION_TICKETS):
         other: Ticket = await ticket_factory()
         db.add_all(
@@ -1448,9 +1450,7 @@ class TestListTicketEventsProjection:
     ) -> None:
         """With a population of other Tickets' events and fresh statistics
         (`_add_index_population`), so the plan does not depend on what
-        earlier tests left in the worker database's statistics. The parent
-        Ticket is selected by its unique `sequence_id`, whose estimate is
-        one row whatever the statistics of `ticket`."""
+        earlier tests left in the worker database's statistics."""
         ticket: Ticket = await ticket_factory()
         await ticket_audit_event_factory(ticket_id=ticket.id)
         await _add_index_population(
