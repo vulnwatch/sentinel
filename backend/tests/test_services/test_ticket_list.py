@@ -275,11 +275,9 @@ class TestSummaryProjection:
                     avatar_url=None,
                 ),
                 title=None,
-                description=None,
                 cve=CVESummaryProjection(
                     cve_id="CVE-2099-40001",
                     title="Fictional title",
-                    description="Fictional description",
                     cna=None,
                 ),
                 duplicate_of_ticket_id=_sntl(target),

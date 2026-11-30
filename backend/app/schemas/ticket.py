@@ -366,6 +366,9 @@ class TicketSummary(BaseModel):
 
     Provides enough information for table views without the package
     tree: `package_names` replaces it with the included package names.
+    It carries the Ticket's own `title` but neither the Ticket's
+    description nor, in `cve`, the CVE's (`docs/features/tickets/tickets.md`,
+    Title and Description, No description in a list).
     """
 
     ticket_id: str = Field(description=_TICKET_ID_DESCRIPTION, examples=["SNTL-42"])
@@ -392,7 +395,6 @@ class TicketSummary(BaseModel):
     )
     assignee: UserReference | None = Field(description=_ASSIGNEE_DESCRIPTION)
     title: str | None = Field(description=_TITLE_DESCRIPTION)
-    description: str | None = Field(description=_DESCRIPTION_DESCRIPTION)
     cve: CVESummary | None = Field(
         description="Summary of the associated CVE, or `null` if no CVE."
     )

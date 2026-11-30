@@ -304,11 +304,12 @@ class TicketDetailProjection:
 @dataclass(frozen=True, slots=True)
 class CVESummaryProjection:
     """The compact current CVE of a Ticket (`CVESummary`), with the CNA
-    that owns its record, `None` while none is recorded."""
+    that owns its record, `None` while none is recorded. A list carries no
+    CVE description (tickets.md, Title and Description, No description in
+    a list)."""
 
     cve_id: str
     title: str | None
-    description: str | None
     cna: CNASummaryProjection | None
 
 
@@ -325,8 +326,8 @@ class TicketSummaryProjection:
     `priority_automatic` is based on. `due_dates` is `None` when no SLA
     applies.
     `current_phase` is the Ticket current phase and its milestone status,
-    the values the list filtered by. `title` and `description` are the
-    Ticket's own text as stored. `package_names` are the directly
+    the values the list filtered by. `title` is the Ticket's own title as
+    stored; a list carries no description. `package_names` are the directly
     included package names in ascending Unicode code-point order.
     """
 
@@ -342,7 +343,6 @@ class TicketSummaryProjection:
     priority_basis: PriorityBasisProjection
     assignee: TicketUserProjection | None
     title: str | None
-    description: str | None
     cve: CVESummaryProjection | None
     duplicate_of_ticket_id: str | None
     is_confidential: bool
@@ -1121,12 +1121,10 @@ def _summary(row: Row[*tuple[Any, ...]]) -> TicketSummaryProjection:
             else None
         ),
         title=row.title,
-        description=row.description,
         cve=(
             CVESummaryProjection(
                 cve_id=row.cve_id,
                 title=row.cve_title,
-                description=row.cve_description,
                 cna=cna_summary_from_row(row),
             )
             if row.cve_id is not None
@@ -1268,8 +1266,8 @@ async def list_tickets(
        existence check or a correlated aggregate;
     6. projects `package_names` from directly included packages in
        ascending Unicode code-point order (unique per Ticket by
-       `(ticket_id, package_name)`), and the Ticket's own `title` and
-       `description` as stored;
+       `(ticket_id, package_name)`), the Ticket's own `title` as stored, and
+       the CVE summary without its description;
     7. orders by the requested keys with `NULL` last in both directions
        (semantic ranks for status, severity, and priority; numeric
        `sequence_id` for `ticket_id`; for `priority_then_current_due`
@@ -1435,7 +1433,6 @@ async def list_tickets(
             Ticket.status,
             Ticket.ignore_reason,
             Ticket.title,
-            Ticket.description,
             resolved_severity.label("severity"),
             effective_priority.label("priority"),
             Ticket.priority_auto.label("priority_automatic"),
@@ -1462,7 +1459,6 @@ async def list_tickets(
             _LIST_DUPLICATE_TARGET.sequence_id.label("duplicate_sequence_id"),
             CVE.cve_id.label("cve_id"),
             CVE.title.label("cve_title"),
-            CVE.description.label("cve_description"),
             *cna_summary_columns(),
             package_names.label("package_names"),
         )

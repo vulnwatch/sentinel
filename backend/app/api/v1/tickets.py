@@ -525,12 +525,10 @@ def serialize_ticket_summary(summary: TicketSummaryProjection) -> TicketSummary:
             ),
             "assignee": _user_reference(summary.assignee),
             "title": summary.title,
-            "description": summary.description,
             "cve": (
                 CVESummary(
                     cve_id=cve.cve_id,
                     title=cve.title,
-                    description=cve.description,
                     cna=serialize_cna_summary(cve.cna),
                 )
                 if cve is not None
