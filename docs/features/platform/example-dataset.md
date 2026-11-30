@@ -255,7 +255,7 @@ post-commit effect:
   and `sync_nvd_cves` after its last run and before the first manual Ticket
   creation (Fetchers), so a manual creation with a CVE finds no eligible
   source for its freshness refresh (`docs/features/tickets/ticket-service.md`,
-  create_ticket, step 11); an ingestion prepares no freshness refresh. No
+  create_ticket, step 13); an ingestion prepares no freshness refresh. No
   operation regresses a `Resolved` Ticket or exits the manual zone. Package
   records are created through `add_package_records()`, which registers no IBS
   request catch-up.
@@ -730,7 +730,21 @@ are visible to every authenticated user.
 
 The manual Ticket creations are `create_ticket()` calls with the `manual`
 source by the creator of the table, with the CVE and the manual severity of
-the table. `SNTL-18`, `SNTL-27`, and `SNTL-29` are created confidential,
+the table. Three of them also give the Ticket a text of its own
+(`docs/features/tickets/tickets.md`, Title and Description), and every other
+Ticket has none:
+
+| Ticket | Title | Description |
+|---|---|---|
+| `SNTL-18` | `Fictional authentication bypass in fictional-openssh` | `Reported privately by a fictional researcher; coordinated on a fictional distribution list.` |
+| `SNTL-21` | `Fictional memory corruption reported upstream` | `Reported on a fictional upstream issue tracker before any CVE was requested.` |
+| `SNTL-31` | `Fictional race condition in fictional-sudo` | — |
+
+`SNTL-18` is confidential, and its CVE has no title, since only NVD ingests
+it; the CVE of `SNTL-31` receives the MITRE title `Fictional flaw
+CVE-2099-0027` after the creation, beside which the Ticket keeps its own.
+
+`SNTL-18`, `SNTL-27`, and `SNTL-29` are created confidential,
 `SNTL-18` and `SNTL-29` with their coordinated release dates and `SNTL-27`
 without one: a creation rejects a coordinated release date before the creation
 instant (`docs/features/tickets/tickets.md`, Coordinated Release Date), so the
@@ -762,7 +776,8 @@ named user is a system operation (Attribution).
 | `SNTL-17` | `bwilson` ignores the Ticket with the reason `not_shipped` |
 | `SNTL-18` | `asmith` adds `fictional-openssh` and sets its track to `AFFECTED`. The IBS observations of `SNTL-18` are applied in order. `asmith` grants access to `cwhite`, then grants access to `security-scanner` and revokes it |
 | `SNTL-19` | `bwilson` makes the Ticket confidential |
-| `SNTL-22` | `bwilson` adds `fictional-lz4`. `bwilson` marks `SNTL-32` as a duplicate of `SNTL-22`, then marks `SNTL-22` as a duplicate of `SNTL-21`, which repoints `SNTL-32` to `SNTL-21` with a system `duplicate_target_changed` event (`docs/features/tickets/ticket-service.md`, mark_as_duplicate) |
+| `SNTL-21` | `bwilson` changes the title of the Ticket to `Fictional heap overflow in fictional-lz4` |
+| `SNTL-22` | `bwilson` adds `fictional-lz4`. `bwilson` marks `SNTL-32` as a duplicate of `SNTL-22`, then marks `SNTL-22` as a duplicate of `SNTL-21`, which repoints `SNTL-32` to `SNTL-21` with a system `duplicate_target_changed` event (`docs/features/tickets/ticket-service.md`, mark_as_duplicate). `bwilson` then sets the description of the `Duplicated` Ticket to `Reported a second time by a fictional partner; tracked in SNTL-21.` |
 | `SNTL-25` | `asmith` ignores the Ticket with the reason `other` |
 | `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn`, and `jdoe` sets its track to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations of `SNTL-26` are applied in order |
 | `SNTL-27` | `asmith` adds `fictional-bind`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-27` are applied in order |
@@ -773,7 +788,8 @@ The operations use `assign_ticket()`, `deactivate_user()`,
 `add_package_records()`, `set_track_status()`, `upsert_cvss_assessment()`,
 `set_priority_override()`, `create_reference()`, `update_reference()`,
 `delete_reference()`, `ignore_ticket()`, `grant_access()`, `revoke_access()`,
-`set_confidentiality()`, `mark_as_duplicate()`, `set_product_released_at()`,
+`set_confidentiality()`, `mark_as_duplicate()`, `update_ticket()`,
+`set_product_released_at()`,
 `soft_delete_ticket_package()`, `soft_delete_ticket_package_track()`,
 `soft_delete_ticket_package_product()`, `restore_ticket_package()`,
 `restore_ticket_package_track()`, `restore_ticket_package_product()`,

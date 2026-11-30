@@ -165,11 +165,12 @@ Gate-relevant mutations are blocked at the service layer by
 `ensure_ticket_operable()` (raises `TicketNotMutableError` → 409
 `TICKET_NOT_MUTABLE`).
 
-Confidentiality, explicit access-grant, and manual reference mutations are not
-gate-relevant. Their owning `ticket_service` or `reference_service` contracts
-explicitly permit them in the manual zone without assignment, reconciliation,
-status change, or manual-zone exit. Manual references are supplementary
-editorial metadata rather than Ticket workflow or package-gate state.
+Confidentiality, explicit access-grant, manual reference, and Ticket title and
+description mutations are not gate-relevant. Their owning `ticket_service` or
+`reference_service` contracts explicitly permit them in the manual zone without
+assignment, reconciliation, status change, or manual-zone exit. Manual
+references and the Ticket's title and description are supplementary editorial
+metadata rather than Ticket workflow or package-gate state.
 
 ### Manual-zone exit composition
 
@@ -578,6 +579,8 @@ function.
 - `reference_service.create_reference`, `reference_service.update_reference`,
   and `reference_service.delete_reference` — supplementary editorial metadata
   mutations valid in every Ticket status
+- `ticket_service.update_ticket` — supplementary editorial metadata mutation of
+  the Ticket's title and description, valid in every Ticket status
 - `ticket_service.dispatch_ticket_convergence` — validates its own eligible
   status set and never produces `TICKET_NOT_MUTABLE`
 - `cve_service` on-demand refetch preparation — dispatch-only operation valid
@@ -1315,9 +1318,10 @@ a `FOR UPDATE` lock (`ticket_mutations`, `package_service`,
 
 This rule does not apply to system operations (`acting_user is None`) or to
 users who are not eligible to be the assignee of the ticket.
-Manual reference create, update, and delete also do not call this helper: they
-change supplementary editorial metadata without assignment, gate
-reconciliation, status change, or manual-zone exit.
+Manual reference create, update, and delete, and
+`ticket_service.update_ticket()`, also do not call this helper: they change
+supplementary editorial metadata without assignment, gate reconciliation,
+status change, or manual-zone exit.
 It also does not apply when a `package_service` invocation creates only
 system-derived `TicketPackageMaintainer` associations. The package service does
 not call this helper for that association-only mutation; it calls the helper

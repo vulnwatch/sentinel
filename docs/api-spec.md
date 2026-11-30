@@ -1232,9 +1232,10 @@ gate state.
 - `set_coordinated_release_date`, which changes only the embargo metadata of a
   Ticket, and with it the informational remediation deadlines, and neither
   assigns nor reconciles or exits the manual zone;
-- `create_reference`, `update_reference`, and `delete_reference`, which change
-  only supplementary editorial metadata and do not assign, reconcile, change
-  status, or exit the manual zone; and
+- `create_reference`, `update_reference`, and `delete_reference`, and
+  `update_ticket`, which change only supplementary editorial metadata (manual
+  references, and the Ticket's own title and description) and do not assign,
+  reconcile, change status, or exit the manual zone;
 - `dispatch_ticket_convergence`, which validates its own eligible status set;
 - CVE on-demand refetch preparation, which performs dispatch only and is valid
   in every associated Ticket status.
@@ -1286,11 +1287,12 @@ under the same routers receive only the `NOT_FOUND` scoped response.
 The mechanism behind `TICKET_NOT_MUTABLE` is `ensure_ticket_operable()`
 — see Manual-Zone Mutability Guard above. Endpoints excluded from
 `ensure_ticket_operable()` (manual-zone exit, visibility-only, embargo-metadata,
-supplementary manual-reference, CVE refetch, and async dispatch endpoints) are
-annotated per-endpoint and
+supplementary manual-reference and Ticket-text, CVE refetch, and async dispatch
+endpoints) are annotated per-endpoint and
 do not produce `TICKET_NOT_MUTABLE`. In particular, manual reference POST,
-PATCH, and DELETE remain valid for `Ignored` and `Duplicated` Tickets and never
-derive this response.
+PATCH, and DELETE and the Ticket-text PATCH of
+`/api/v1/tickets/{ticket_id}` remain valid for `Ignored` and `Duplicated`
+Tickets and never derive this response.
 
 #### Method Response Derivation
 

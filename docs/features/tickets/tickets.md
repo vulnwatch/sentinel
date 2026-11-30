@@ -68,6 +68,17 @@ the following fields. A ticket matches if any field matches.
 - **External identifiers** (if the ticket has an associated CVE with
   external identifiers): prefix-match on the identifier string (e.g.,
   `GHSA-xxxx` matches `GHSA-xxxx-yyyy-zzzz`). Case-insensitive.
+- **Title** (if the ticket has a title of its own): case-insensitive
+  substring match on the Ticket's `title`
+  ([Title and Description](#title-and-description)).
+- **CVE title** (if the ticket has an associated CVE with a title):
+  case-insensitive substring match on the CVE's `title`.
+
+Both titles are searched, whichever of them represents the Ticket, so that a
+Ticket is found by the title that a client shows for it. Neither the
+Ticket's description nor the CVE's is searched: a description often names
+other products and packages, which would make a search for a package name
+less precise.
 
 The service trims leading and trailing whitespace from `search` once. If the
 result is empty, no text search is applied. Percent, underscore, and backslash
@@ -183,6 +194,8 @@ via `POST /api/v1/tickets`.
   created without a CVE (can be associated later)
 - When a CVE-ID is provided:
   - [CVE Resolution Behavior](#cve-resolution-behavior) applies
+- `title` and `description`: optionally, the Ticket's own text, with or
+  without a CVE (see [Title and Description](#title-and-description))
 - If the locked-current creating user is eligible to be the assignee of the
   new Ticket (`docs/features/identity/rbac.md`, Business Rule 10, evaluated
   with the requested confidentiality), for example a vulnerability analyst,
@@ -206,6 +219,84 @@ CVE ingestion is the only automatic creation source; a Ticket without a CVE
 is created only manually. A further automatic source requires its own
 feature specification and `TicketCreationSource` value (see
 [ticket-service.md](ticket-service.md#create_ticket)).
+
+## Title and Description
+
+A Ticket may carry a title and a description of its own, written by users, so
+that every user recognizes it and knows what it is about. The CVE stores only
+external data ([cve-tracking.md](cve-tracking.md#business-rules), Business
+Rule 5), so a Ticket without a CVE has no other text, and neither has a Ticket
+whose CVE is a placeholder, such as a reserved CVE under embargo, until its CNA
+publishes it ([cve-service.md](cve-service.md#placeholder-records)). These
+are typically the Tickets that users create manually.
+
+- `Ticket.title`: `VARCHAR(256)`, nullable. A short name of the Ticket.
+- `Ticket.description`: `VARCHAR(4096)`, nullable. What the issue is, who
+  reported it, where it is discussed, or other context.
+
+**Values**: a non-null title is a string of 1 through 256 characters, and a
+non-null description one of 1 through 4096 characters, the limits of the CVE
+JSON 5 `title` and `descriptions[].value`. Neither may be whitespace-only. The
+text is stored and returned exactly as received, without trimming,
+normalization, or interpretation of markup; a client presents it as plain
+text. `NULL` means that the Ticket has no text of its own for that field.
+
+**Every Ticket, beside the CVE's text**: the fields exist for every Ticket,
+with or without a CVE and whatever the state of its CVE. They stand beside
+`CVE.title` and `CVE.description`; they are Ticket data, never CVE data.
+
+**Precedence**: when a Ticket has its own title, that title represents the
+Ticket instead of the title of its CVE; when the Ticket's `title` is `NULL`,
+the CVE's title, if any, represents it. The same holds for the description.
+Ticket responses return the Ticket's text and the CVE's text in separate
+fields (`title` and `description` of [TicketSummary](#ticketsummary) and
+[TicketDetail](#ticketdetail), and `title` and `description` of their `cve`),
+without a field that combines them, so that a client applies the precedence
+and can still show the CVE's text.
+
+**No automatic change**: Sentinel never copies, clears, or overwrites either
+text by itself. CVE association, CVE ingestion, the population of a
+placeholder CVE, status transitions, duplicate marking, confidentiality
+changes, and every other workflow leave the Ticket's text unchanged, and the
+Ticket's text is never written to the CVE. A user returns a Ticket to the
+CVE's text by clearing its own field with [Update Ticket](#update-ticket).
+
+**Writers**: a user writes the text at creation through
+[Create Ticket](#create-ticket) (`create_ticket` capability), and sets,
+changes, or clears it afterwards through [Update Ticket](#update-ticket)
+(`triage_ticket` capability). CVE ingestion never writes it: an automatically
+created Ticket starts without text of its own.
+
+**Editorial metadata**: the title and the description are supplementary
+editorial metadata, like manual references. They are not a gate input and
+have no effect on status, Product eligibility, assignment, priority,
+deadlines, or visibility. Writing them is valid in every Ticket status,
+`Ignored` and `Duplicated` included, and never assigns a user, reconciles
+gates, changes status, refreshes the automatic priority, or exits the manual
+zone (see [Mutability Guard](#mutability-guard) and
+[Auto-Assignment on Unassigned Tickets](#auto-assignment-on-unassigned-tickets)).
+
+**Search**: the `search` of [List Tickets](#list-tickets) matches the title,
+not the description (see [Search](#search)).
+
+**Confidentiality**: the title and the description of a confidential Ticket
+are protected Ticket-derived content (see
+[Identifier Disclosure Boundary](#identifier-disclosure-boundary)).
+
+**Audit**: every effective change of either field, at creation included,
+creates one `title_changed` or `description_changed` event (see
+[ticket-audit-log.md](ticket-audit-log.md#event-type-contract)).
+
+> **Design note — beside the CVE, not instead of it**: the Ticket's text never
+> replaces the CVE's in the data. A provisional title written under embargo
+> stays when the CNA later publishes the official one, and the Ticket does not
+> change its name under its users; the CVE's title stays readable in its own
+> field, so the difference remains visible, and clearing the Ticket's title
+> returns to it. A rule that allowed the text only while the CVE has none
+> would depend on the state of the CVE, which changes when a placeholder is
+> published. A title is not required for a Ticket without a CVE: the
+> requirement would not cover a placeholder CVE, which also has no title,
+> and would reject manual creations that are valid without one.
 
 ## Severity Resolution
 
@@ -806,9 +897,11 @@ This rule does not apply to system operations (background tasks,
 automated ingestion) or to users who are not eligible to be the assignee of
 the ticket.
 
-Manual reference create, update, and delete are also excluded. They modify only
-supplementary editorial metadata and never call `auto_assign_actor()`, reconcile
-gates, change Ticket status, or exit the manual zone.
+Manual reference create, update, and delete, and the update of the Ticket's
+[title and description](#title-and-description), are also excluded. They
+modify only supplementary editorial metadata and never call
+`auto_assign_actor()`, reconcile gates, change Ticket status, or exit the
+manual zone.
 
 A package-resolution invocation whose only mutation is creation of
 system-derived `TicketPackageMaintainer` associations is also excluded. It does
@@ -976,13 +1069,14 @@ their owning contract declares an explicit opt-out. The visibility-only
 operations `set_confidentiality()`, `grant_access()`, and `revoke_access()`,
 the embargo-metadata operation `set_coordinated_release_date()`, and
 the supplementary editorial metadata operations `create_reference()`,
-`update_reference()`, and `delete_reference()` are explicit exceptions
-alongside the dedicated manual-zone exit operations. They may run while the
-Ticket remains Ignored or Duplicated, but never assign, reconcile gates, change
-status, or exit the manual zone. Blocking gate-relevant data prevents
-unexpected status jumps on reopen without preventing an authorized user from
-correcting access to embargoed content, maintaining its embargo date, or
-curating reference links.
+`update_reference()`, `delete_reference()`, and `update_ticket()` are explicit
+exceptions alongside the dedicated manual-zone exit operations. They may run
+while the Ticket remains Ignored or Duplicated, but never assign, reconcile
+gates, change status, or exit the manual zone. Blocking gate-relevant data
+prevents unexpected status jumps on reopen without preventing an authorized
+user from correcting access to embargoed content, maintaining its embargo
+date, curating reference links, or correcting the Ticket's title and
+description.
 Trusted external CVSS ingestion remains the narrow source-owned exception
 defined under Modifications in Inactive Statuses; it does not apply Ticket-
   scoped propagation before Ticket convergence.
@@ -1068,9 +1162,10 @@ they do not poll an inactive Ticket's external package scope.
   the visibility-only confidentiality/grant mutations, and the Coordinated
   Release Date mutation bypass this guard for their separately documented
   purposes. Manual reference create, update, and
-  delete likewise bypass it because they change only supplementary editorial
-  metadata. These reference operations do not assign, reconcile, change status,
-  or exit the manual zone. Trusted source ingestion is not a consumer mutation
+  delete, and the update of the Ticket's title and description, likewise
+  bypass it because they change only supplementary editorial metadata. These
+  editorial operations do not assign, reconcile, change status, or exit the
+  manual zone. Trusted source ingestion is not a consumer mutation
   endpoint: it may
   persist non-SUSE external CVSS assessments and exploitation evidence and
   refresh `CVE.severity` and the Ticket's automatic priority, while
@@ -1099,8 +1194,9 @@ def ensure_ticket_operable(ticket: Ticket) -> None:
   (`reopen_from_ignored`, `revert_duplicate`); visibility-only
   `set_confidentiality`, `grant_access`, and `revoke_access`; embargo-metadata
   `set_coordinated_release_date`; supplementary
-  editorial metadata functions `create_reference`, `update_reference`, and
-  `delete_reference`; asynchronous convergence dispatch; CVE on-demand refetch
+  editorial metadata functions `create_reference`, `update_reference`,
+  `delete_reference`, and `update_ticket`; asynchronous convergence dispatch;
+  CVE on-demand refetch
   preparation; trusted source ingestion that modifies only source-owned
   external CVSS assessment and exploitation evidence, CVE-derived severity, and
   the derived automatic priority; or any other system refresh of the automatic
@@ -1130,6 +1226,7 @@ features behave differently:
 
 | Feature | Behavior |
 |---------|----------|
+| Title and description | Only the Ticket's own `title` and `description`: there is no CVE text to fall back to (see [Title and Description](#title-and-description)) |
 | CVSS scoring | Not applicable — no CVE means no CVSS assessments |
 | Product eligibility | Automatic calculation still applies using the conservative 10.0 eligibility fallback; this does not make CVSS itself applicable |
 | CVSS sync (NVD, Red Hat) | Not applicable — ticket is skipped |
@@ -1349,6 +1446,15 @@ identify a RESERVED, unpublished CVE under embargo. It reaches only callers who
 can see the Ticket: Ticket reads apply Ticket visibility, and every CVE read,
 lists included, selects only accessible CVEs (Confidentiality Filtering;
 `docs/api-spec.md`, Anti-Enumeration Boundary).
+
+The [title and description](#title-and-description) of a confidential Ticket
+are protected Ticket-derived content in the same way: they can name an
+embargoed issue and its reporter. They reach only callers who can see the
+Ticket, through Ticket reads and the Ticket audit log, which apply Ticket
+visibility. The `search` of [List Tickets](#list-tickets) matches them only
+among the Tickets that the caller can see, so a search term never lists,
+counts, or otherwise reveals a Ticket that the caller cannot see.
+Declassification leaves them unchanged.
 
 **Accepted risk — `duplicate_of_ticket_id` and confidential targets**: A
 Duplicated ticket that is non-confidential may have a
@@ -1709,6 +1815,8 @@ views without the full package tree.
 | `priority_override_at` | datetime \| null | When the current override was set (UTC): the time of the change that set its current value, equal to the `created_at` of that change's `priority_changed` event; `null` when no override is set |
 | `priority_automatic_basis` | PriorityBasis | What `priority_automatic` is based on |
 | `assignee` | UserSummary \| null | Current assignee, or `null` if unassigned |
+| `title` | string \| null | The Ticket's own title, or `null` when it has none. When set, it represents the Ticket instead of `cve.title`; when `null`, `cve.title` does, if any. See [Title and Description](#title-and-description) |
+| `description` | string \| null | The Ticket's own description, or `null` when it has none. When set, it represents the Ticket instead of `cve.description`; when `null`, `cve.description` does, if any |
 | `cve` | CVESummary \| null | Associated CVE summary, or `null` if no CVE |
 | `duplicate_of_ticket_id` | string \| null | Duplicate target Ticket identity (`SNTL-{n}`), or `null` |
 | `is_confidential` | boolean | Whether the ticket is confidential |
@@ -1743,6 +1851,8 @@ projection with the full package tree, and uses expanded CVE data.
 | `priority_override_at` | datetime \| null | When the current override was set (UTC), as in `TicketSummary` |
 | `priority_automatic_basis` | PriorityBasis | What `priority_automatic` is based on |
 | `assignee` | UserSummary \| null | Current assignee, or `null` if unassigned |
+| `title` | string \| null | The Ticket's own title, as in `TicketSummary` |
+| `description` | string \| null | The Ticket's own description, as in `TicketSummary` |
 | `cve` | CVEDetail \| null | Expanded CVE data with dates, or `null` if no CVE |
 | `duplicate_of_ticket_id` | string \| null | Duplicate target Ticket identity (`SNTL-{n}`), or `null` |
 | `is_confidential` | boolean | Whether the ticket is confidential |
@@ -1782,6 +1892,7 @@ no status or progress endpoint, and is not a `FetcherRun` identifier.
 | `GET /api/v1/tickets` | `TicketSummary[]` (paginated) |
 | `GET /api/v1/tickets/{ticket_id}` | `TicketDetail` |
 | `POST /api/v1/tickets` | `TicketDetail` (201 Created) |
+| `PATCH /api/v1/tickets/{ticket_id}` | `TicketDetail` |
 | `POST .../associate-cve` | `TicketDetail` |
 | `PATCH .../severity` | `TicketDetail` |
 | `PATCH .../priority` | `TicketDetail` |
@@ -1813,8 +1924,9 @@ Query parameters:
 - `search` (string, optional): free-text search across `SNTL-{n}`
   identifier (prefix-match on numeric part), CVE ID (case-insensitive
   prefix-match),
-  package names (case-insensitive substring), and external identifiers
-  such as GHSA-IDs (prefix-match, case-insensitive). See
+  package names (case-insensitive substring), external identifiers
+  such as GHSA-IDs (prefix-match, case-insensitive), and the titles of the
+  Ticket and of its CVE (case-insensitive substring). See
   [Search](#search) for detailed matching behavior per field.
 - `status` (string, repeatable, optional): filter by ticket status.
   Accepts one or more values from: `new`, `analysis`, `analyzed`,
@@ -2054,12 +2166,23 @@ Request body:
 ```json
 {
   "cve_id": "CVE-2024-1234",
-  "severity": "high",
+  "title": "Fictional authentication bypass in fictional-openssh",
+  "description": "Reported privately by a fictional researcher.",
   "is_confidential": true,
   "coordinated_release_at": "2026-10-06T14:00:00Z"
 }
 ```
 
+- `title` (string | null, optional): the Ticket's own
+  [title](#title-and-description), 1 through 256 characters, not
+  whitespace-only, not trimmed. Omitted or `null` creates the Ticket without
+  a title. Accepted with and without `cve_id`. Another value, such as an
+  empty, whitespace-only, or longer string, produces the global
+  `422 VALIDATION_ERROR`
+- `description` (string | null, optional): the Ticket's own
+  [description](#title-and-description), 1 through 4096 characters, not
+  whitespace-only, not trimmed. Omitted or `null` creates the Ticket without
+  a description. Another value produces the global `422 VALIDATION_ERROR`
 - `cve_id` (string, optional): CVE identifier string to associate with
   the ticket. If provided, it must match the canonical CVE-ID format
   (`^CVE-[0-9]{4}-[0-9]{4,}$`, validated via
@@ -2111,6 +2234,69 @@ Response: `TicketDetail` object in standard `{"data": ...}` envelope
 | 422 | `TICKET_COORDINATED_RELEASE_BEFORE_CREATION` | `coordinated_release_at` is before the creation instant of the Ticket |
 | 409 | `TICKET_CVE_CONFLICT` | CVE is already associated with another Ticket. Response includes `existing_ticket_id` (`SNTL-{n}`) |
 | 409 | `TICKET_SEVERITY_DERIVED` | Both `cve_id` and `severity` provided; severity is auto-derived from CVSS |
+
+### Update Ticket
+
+```
+PATCH /api/v1/tickets/{ticket_id}
+```
+
+**`Capability: triage_ticket`**
+- **Response schema**: `TicketDetail`
+
+Sets, changes, or clears the Ticket's own
+[title and description](#title-and-description) through
+`ticket_service.update_ticket()` (see
+[ticket-service.md](ticket-service.md#update_ticket)). The request follows
+Partial Update Semantics in `docs/api-spec.md`.
+
+Request body:
+
+```json
+{
+  "title": "Fictional heap overflow in fictional-libarchive",
+  "description": "Reported by a fictional researcher."
+}
+```
+
+To clear the title and return the Ticket to the title of its CVE, if any:
+
+```json
+{
+  "title": null
+}
+```
+
+- `title` (string | null, optional): a string of 1 through 256 characters,
+  not whitespace-only and not trimmed, sets or replaces the title; JSON `null`
+  clears it; omitted keeps it
+- `description` (string | null, optional): a string of 1 through 4096
+  characters, not whitespace-only and not trimmed, sets or replaces the
+  description; JSON `null` clears it; omitted keeps it
+
+A body without either member, or with another value of either, such as an
+empty, whitespace-only, or longer string, produces the global
+`422 VALIDATION_ERROR`; a body without either member carries the message
+`At least one field must be provided.`
+
+The operation is valid in every Ticket status, `Ignored` and `Duplicated`
+included: it changes only supplementary editorial metadata, does not call
+`ensure_ticket_operable()`, and never returns `TICKET_NOT_MUTABLE`. It never
+auto-assigns, reconciles, changes status, or exits the manual zone.
+
+After the locked-current accessibility check (`404 TICKET_NOT_FOUND`), a
+request whose supplied values equal the stored ones is an idempotent success
+that writes nothing, keeps `updated_at`, and creates no audit event. An
+effective change creates one `title_changed` event when the title changes and
+one `description_changed` event when the description changes, in this order
+([ticket-audit-log.md](ticket-audit-log.md#event-type-contract)). Concurrent
+updates serialize on the Ticket: the last committed value of each field
+stands, and the audit log records every change with its true previous value.
+
+Response: `TicketDetail` object in standard `{"data": ...}` envelope
+(200 OK).
+
+The endpoint has no endpoint-specific errors.
 
 ### Associate CVE
 
@@ -2842,6 +3028,8 @@ table:
 | sequence_id       | INTEGER     | UNIQUE, NOT NULL, auto-increment | Human-readable ID, exposed as `SNTL-{n}` |
 | cve_id            | UUID        | FK(cve.id), UNIQUE, nullable | Associated CVE (optional) |
 | status            | VARCHAR(20) | NOT NULL, DEFAULT New        | Ticket status |
+| title             | VARCHAR(256) | nullable                    | The Ticket's own title. See [Title and Description](#title-and-description) |
+| description       | VARCHAR(4096) | nullable                   | The Ticket's own description. See [Title and Description](#title-and-description) |
 | ignore_reason     | VARCHAR(20) | nullable                     | Why the Ticket is ignored (`not_shipped`, `cve_rejected`, `cna_policy`, `other`); set exactly while `status = Ignored` (`chk_ticket_ignore_reason_status_coherence`). See [Ignore Reason](#ignore-reason) |
 | assignee_id       | UUID        | FK(user.id), nullable        | Current assignee. See [Reassignment](#reassignment), Target constraint |
 | severity_manual | VARCHAR(20) | nullable                     | Manual severity (Critical, High, Medium, Low, None). NULL = not set (unresolved). `None` = an authorized acting user explicitly set informational severity (CVSS score 0.0). Used when `cve_id IS NULL`. Cleared to NULL by `associate_cve` when a CVE is linked. Mutually exclusive with `cve_id` (`chk_ticket_severity_manual_cve_exclusive`) |
@@ -2865,8 +3053,14 @@ table:
   maintainer association) — see [Confidential Tickets](#confidential-tickets)
 - Creating tickets: `create_ticket` capability
 - Assigning, unassigning oneself, changing status, associating CVE, setting
-  manual severity, and setting, changing, or clearing the priority override:
+  manual severity, setting, changing, or clearing the priority override, and
+  setting, changing, or clearing the Ticket's title and description:
   `triage_ticket` capability
+- The title and the description of a confidential Ticket are protected
+  content (see [Identifier Disclosure Boundary](#identifier-disclosure-boundary)).
+  They are free text that can contain personal data, so operational logs never
+  record them (`docs/features/platform/logging.md`, Secrets and PII
+  Discipline)
 - Refetching an accessible CVE: `triage_ticket` capability
 - Rerunning complete Ticket convergence: `triage_ticket` OR
   `manage_fetchers`, plus ordinary Ticket visibility
