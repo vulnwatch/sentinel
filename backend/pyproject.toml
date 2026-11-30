@@ -40,10 +40,7 @@ dependencies = [
     # docs/deployment.md, Workflow Conventions → Python dependency updates
     # and vulnerability response).
     "celery[redis]>=5.6.3,!=5.7.0",
-    # 8.1.0 is excluded: its asyncio pool hands out a connection that the
-    # server closed, so the first command after a Redis restart fails
-    # (redis/redis-py#4252).
-    "redis>=8.0.1,!=8.1.0",
+    "redis>=8.0.1",
     "httpx>=0.28.0",
     "bcrypt>=4.2.0",
     "PyJWT>=2.14.0",
