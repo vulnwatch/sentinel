@@ -87,7 +87,7 @@ class _CreationWorld(CommittedWorld):
     async def refetchable_source(self) -> None:
         """Exactly one registered refetchable CVE fetcher with a committed
         enabled `FetcherConfig` row, so a manual create-with-CVE registers
-        its freshness effect (ticket-service.md, `create_ticket` step 11).
+        its freshness effect (ticket-service.md, `create_ticket` step 13).
         The test isolates and empties the registries."""
         name = define_cve_fetcher(source=CVESourceType.NVD).name
         self.fetcher_names.append(name)
@@ -311,7 +311,7 @@ class TestCreationRace:
         """ATR 7: one Ticket, one success, one `TicketCVEConflictError`
         carrying the winner's identifier. With an enabled refetchable source
         the winner registers exactly one freshness effect and the loser none
-        (ticket-service.md, `create_ticket` step 11). The registries start
+        (ticket-service.md, `create_ticket` step 13). The registries start
         empty, so the non-refetchable cases never depend on the production
         fetch-single roster."""
         clear_fetcher_registries()

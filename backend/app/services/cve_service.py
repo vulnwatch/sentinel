@@ -3036,7 +3036,7 @@ async def prepare_freshness_refresh(
     """Prepare and register the all-source freshness refresh of a manual
     create-with-CVE or CVE association.
 
-    Category A step of `ticket_service.create_ticket()` (step 11) and
+    Category A step of `ticket_service.create_ticket()` (step 13) and
     `associate_cve()` (step 14), called last, after every creation,
     association, CVSS, Product, reconciliation, and audit write
     (cve-service.md, Transactional Preparation, Callers and Ordering).

@@ -787,6 +787,13 @@ class TestNoAutomaticChange:
         return await create_default_cvss_version(system_setting_factory)
 
     @pytest.mark.parametrize(
+        "cve_texts",
+        [
+            pytest.param((CVE_TITLE, CVE_DESCRIPTION), id="cve-with-text"),
+            pytest.param((None, None), id="cve-without-text"),
+        ],
+    )
+    @pytest.mark.parametrize(
         "texts",
         [
             pytest.param((TITLE_A, DESC_A), id="ticket-with-text"),
@@ -800,10 +807,13 @@ class TestNoAutomaticChange:
         cve_factory: Factory,
         va_user: VAUser,
         texts: tuple[str | None, str | None],
+        cve_texts: tuple[str | None, str | None],
     ) -> None:
+        """A CVE without text of its own, the likeliest target of a copy,
+        stays without text, as one with text keeps its own."""
         actor = await va_user()
         cve: CVE = await cve_factory(
-            cve_id="CVE-2099-0401", title=CVE_TITLE, description=CVE_DESCRIPTION
+            cve_id="CVE-2099-0401", title=cve_texts[0], description=cve_texts[1]
         )
         ticket = await ticket_factory(title=texts[0], description=texts[1])
 
@@ -822,10 +832,34 @@ class TestNoAutomaticChange:
                 select(CVE.title, CVE.description).where(CVE.id == cve.id)
             )
         ).one()
-        assert tuple(stored_cve) == (CVE_TITLE, CVE_DESCRIPTION)
+        assert tuple(stored_cve) == cve_texts
         events = await ticket_events_by_id(db_session, ticket.id)
         assert "cve_associated" in {e.event_type for e in events}
         assert await _text_events(db_session, ticket.id) == []
+
+    async def test_update_never_writes_the_text_to_a_placeholder_cve(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        cve_factory: Factory,
+        va_user: VAUser,
+    ) -> None:
+        """Setting the Ticket's text on a Ticket whose CVE is a placeholder,
+        without text of its own, leaves the CVE without text."""
+        actor = await va_user()
+        cve: CVE = await cve_factory(cve_id="CVE-2099-0402")
+        ticket = await ticket_factory(cve_id=cve.id)
+
+        await _update(db_session, ticket.id, actor, title=TITLE_A, description=DESC_A)
+
+        row = await _row(db_session, ticket.id)
+        assert (row["title"], row["description"]) == (TITLE_A, DESC_A)
+        stored_cve = (
+            await db_session.execute(
+                select(CVE.title, CVE.description).where(CVE.id == cve.id)
+            )
+        ).one()
+        assert tuple(stored_cve) == (None, None)
 
     async def test_ingestion_of_the_placeholder_cve_leaves_the_ticket_text(
         self,

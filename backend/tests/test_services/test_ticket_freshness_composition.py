@@ -5,7 +5,7 @@
 
 Owning specifications:
 
-- docs/features/tickets/ticket-service.md (`create_ticket` step 11,
+- docs/features/tickets/ticket-service.md (`create_ticket` step 13,
   Post-commit freshness, Audit events; `associate_cve` step 14 and the
   no-eligible-source and best-effort paragraphs; Architectural Test
   Requirements 13, 15, and 19);
@@ -446,7 +446,7 @@ class TestPlaceholderOnlyWhenNeeded:
         placeholder and an existing populated CVE with CVSS assessments
         create no CVE row and keep their data. Each registers exactly one
         refresh publishing the canonical CVE-ID (cve-service.md, Callers and
-        Ordering; ticket-service.md, `create_ticket` step 11, `associate_cve`
+        Ordering; ticket-service.md, `create_ticket` step 13, `associate_cve`
         step 14)."""
         await _fetcher(db_session, NVD)
         actor = await va_user()
@@ -523,10 +523,10 @@ class TestIngestionCreation:
         monkeypatch: pytest.MonkeyPatch,
         roster: str,
     ) -> None:
-        """`source = cve_ingestion` skips step 11: with an enabled
+        """`source = cve_ingestion` skips step 13: with an enabled
         refetchable roster nothing is registered, and with an empty registry
         no `cve_fetch_no_eligible_source` is logged; zero Redis and Celery
-        I/O (ticket-service.md, `create_ticket` step 11)."""
+        I/O (ticket-service.md, `create_ticket` step 13)."""
         if roster == "enabled":
             await _enabled_roster(db_session)
         cve: CVE = await cve_factory(cve_id=fictional_cve_id())
