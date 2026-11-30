@@ -14,6 +14,6 @@ from __future__ import annotations
 from typing import Final
 
 # renovate: depName=postgres
-POSTGRES_IMAGE: Final = "postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"  # noqa: E501
+POSTGRES_IMAGE: Final = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"  # noqa: E501
 # renovate: depName=redis
 REDIS_IMAGE: Final = "redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed"  # noqa: E501

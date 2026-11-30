@@ -76,7 +76,7 @@ For architectural decisions and design constraints, see
 |-----------|----------------|---------|
 | Docker Engine or Docker Desktop | No independent floor | Repository-managed local development and test container runtime; must support the required Compose plugin. Also runs the pinned shell lint tools of the pre-commit hook (`shellcheck`, `shfmt`, `actionlint`), so none of them is installed locally. See `docs/conventions.md` (Shell Scripting) |
 | Docker Compose CLI plugin | 2.32.2+ | Repository-managed development and test orchestration |
-| PostgreSQL | 18+ | Primary database |
+| PostgreSQL | 19+ | Primary database |
 | Redis | 8+ | Session cache, login lockout, Celery broker |
 | Git | 2.32+ | Git-based CVE fetcher operations (Git worker only; installed in the image, and on the developer host for the local Git worker) |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | 0.13.6+ | Manages the Python interpreter of `backend/.python-version` and all backend dependencies for local development (see "Quick Start" below) and for the image-smoke harness, which runs host pytest and its timeout supervisor on that interpreter (see `docs/features/platform/testing-strategy.md`, Image / Container Smoke Testing). Development only |
@@ -3551,3 +3551,37 @@ profile, which forbids root, and from both `restricted` and `baseline`, which
 permit no added `SYS_PTRACE`; it exists only for the session. The profiler's
 output shows code locations (functions, files, line numbers, and source
 lines), not the values of variables.
+
+#### Development PostgreSQL Does Not Start After a Major Version Change
+
+After a change of the PostgreSQL major version that the development stack
+pins (see Workflow Conventions, PostgreSQL and Redis images), the `postgres`
+service of `./scripts/dev-env.sh up` exits at once, and its container log
+(`./scripts/dev-env.sh logs`) reports
+`there appears to be PostgreSQL data in: /var/lib/postgresql/<earlier major>/docker`.
+The official image keeps the data of each major version in its own directory
+of the `postgres_data` volume, a new major version cannot read the data of an
+earlier one, and the image refuses to start an empty cluster beside them.
+The volume holds development data only, so the usual remedy is to remove it
+and migrate a new database:
+
+```bash
+./scripts/dev-env.sh down
+docker volume rm sentinel_postgres_data
+./scripts/dev-env.sh up
+cd backend && uv run alembic upgrade head
+```
+
+Then create the first local user or load the example dataset again (see
+[Local Development](#local-development)). To keep the data instead, dump it
+with the earlier major version before removing the volume, which still holds
+it: switch to a commit before the change of the pin
+(`git switch --detach <commit>`), run `./scripts/dev-env.sh up`, dump each
+database with
+`docker exec <postgres-container> pg_dump -U sentinel <database> > /tmp/<database>.sql`
+(outside the checkout, so that no dump is committed),
+run `./scripts/dev-env.sh down`, and switch back (`git switch -`). After
+removing the volume and starting the stack, restore each dump instead of
+migrating, into a database of the same name (the stack creates `sentinel`;
+create any other with `createdb` as in Loading the Example Dataset):
+`docker exec -i <postgres-container> psql -v ON_ERROR_STOP=1 -U sentinel -d <database> < /tmp/<database>.sql`.
