@@ -3578,9 +3578,10 @@ with the earlier major version before removing the volume, which still holds
 it: switch to a commit before the change of the pin
 (`git switch --detach <commit>`), run `./scripts/dev-env.sh up`, dump each
 database with
-`docker exec <postgres-container> pg_dump -U sentinel <database> > <database>.sql`,
+`docker exec <postgres-container> pg_dump -U sentinel <database> > /tmp/<database>.sql`
+(outside the checkout, so that no dump is committed),
 run `./scripts/dev-env.sh down`, and switch back (`git switch -`). After
 removing the volume and starting the stack, restore each dump instead of
 migrating, into a database of the same name (the stack creates `sentinel`;
 create any other with `createdb` as in Loading the Example Dataset):
-`docker exec -i <postgres-container> psql -v ON_ERROR_STOP=1 -U sentinel -d <database> < <database>.sql`.
+`docker exec -i <postgres-container> psql -v ON_ERROR_STOP=1 -U sentinel -d <database> < /tmp/<database>.sql`.
