@@ -86,7 +86,7 @@ graph TB
     end
 
     subgraph Infrastructure
-        PG[(PostgreSQL 18)]
+        PG[(PostgreSQL 19)]
         Redis[(Redis 8)]
     end
 
@@ -141,7 +141,7 @@ commands.
 | Package Manager | uv |
 | API Framework | FastAPI on uvicorn |
 | ORM | SQLAlchemy (async, asyncpg) |
-| Database | PostgreSQL 18 |
+| Database | PostgreSQL 19 |
 | Task Queue | Celery with Redis broker |
 | Cache / Coordination | Redis 8 |
 | Migrations | Alembic |

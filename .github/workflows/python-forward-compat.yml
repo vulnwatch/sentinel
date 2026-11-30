@@ -42,15 +42,17 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
         env:
           POSTGRES_USER: sentinel
           POSTGRES_PASSWORD: sentinel
           POSTGRES_DB: sentinel_test
         ports:
           - 5432:5432
+        # As in ci.yml: the role and database of the service, so that the
+        # check does not log a failed connection of the role root.
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U sentinel -d sentinel_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5

@@ -230,7 +230,7 @@ Two provisioning modes, selected automatically:
 
 2. **Local development**: when `TEST_DATABASE_URL` is not set, the
    `conftest.py` fixture uses `testcontainers` to start an ephemeral
-   PostgreSQL 18 container automatically. The container is created once
+   PostgreSQL 19 container automatically. The container is created once
    per test session and destroyed at the end. Zero manual setup required
    — the developer just runs `pytest`. Because the server is discarded
    with the container, it runs with durability disabled (`fsync`,
@@ -1249,7 +1249,7 @@ cd backend && uv run pytest -m integration
 ```
 
 When `TEST_DATABASE_URL` or `TEST_REDIS_URL` is not set, the corresponding
-shared fixture automatically starts a PostgreSQL 18 or Redis 8 container
+shared fixture automatically starts a PostgreSQL 19 or Redis 8 container
 via testcontainers through the Docker daemon. Containers are reused for the
 test session. Redis
 tests require no application `REDIS_URL` or `CELERY_BROKER_URL`; leaving
@@ -1495,7 +1495,7 @@ they never pass or fail on coverage values. Their contract, including why
 the `codecov/project` status is disabled, is owned by `docs/deployment.md`
 (Workflow Conventions, Coverage reporting).
 
-The test execution environment MUST provide PostgreSQL 18 and Redis 8
+The test execution environment MUST provide PostgreSQL 19 and Redis 8
 instances, exposed to the test harness via `TEST_DATABASE_URL` and
 `TEST_REDIS_URL` respectively. When the suite runs with parallel
 workers, the Redis instance MUST offer enough logical databases for one
