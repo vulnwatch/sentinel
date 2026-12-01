@@ -38,7 +38,7 @@ jobs:
       # keep-n-untagged already implies deleting all untagged versions
       # beyond the N most recent — delete-untagged must NOT be set
       # alongside it, the action rejects the combination as conflicting.
-      - uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
+      - uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           keep-n-untagged: 10
           token: ${{ secrets.GITHUB_TOKEN }}
