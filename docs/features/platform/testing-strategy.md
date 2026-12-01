@@ -1103,6 +1103,13 @@ transaction rollback enforces database isolation; tests must also avoid
 module-level mutable state (global caches, singletons) that could leak
 between tests.
 
+A test must not depend on the date on which it runs. A value that the code
+under test compares with the real clock — an expiry that must lie in the
+future, a deadline, a recency or staleness bound — is derived from the
+current time when the test runs, or the test controls the clock the code
+reads. A fixed calendar literal is used only where no comparison with the
+real clock follows, for example in parsing and formatting tests.
+
 When testing code that uses module-level mutable registries (e.g.,
 `FETCHER_REGISTRY`, `_CVE_SOURCE_TYPE_MAP`), the test must snapshot and restore
 each affected registry in a fixture or teardown. See

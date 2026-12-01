@@ -472,9 +472,15 @@ class TestCreateApiKey:
     async def test_happy_path_returns_201_with_secret_once(
         self, authenticated_client: AsyncClient
     ) -> None:
+        # The expiry must lie in the future on every run date, so it is
+        # derived from the current time (testing-strategy.md, Test
+        # Independence).
+        expiry = (datetime.now(UTC) + timedelta(days=30)).replace(microsecond=0)
+        expires_at = expiry.strftime("%Y-%m-%dT%H:%M:%SZ")
+
         response = await authenticated_client.post(
             "/api/v1/api-keys",
-            json={"name": "  CI.Production  ", "expires_at": "2026-12-01T10:00:00Z"},
+            json={"name": "  CI.Production  ", "expires_at": expires_at},
         )
 
         assert response.status_code == 201
@@ -482,7 +488,7 @@ class TestCreateApiKey:
         assert data["name"] == "ci.production"
         assert data["key"].startswith("stl_ak_")
         assert data["status"] == "active"
-        assert data["expires_at"] == "2026-12-01T10:00:00Z"
+        assert data["expires_at"] == expires_at
 
     async def test_expires_at_omitted_creates_a_key_that_never_expires(
         self, authenticated_client: AsyncClient
