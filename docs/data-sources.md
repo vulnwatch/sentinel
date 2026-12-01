@@ -469,8 +469,14 @@ normalizes all forms to the canonical `bsc#` prefix.
   - A REST response carries `Access-Control-Allow-Origin: *`; a CORS
     preflight request to `/jsonrpc.cgi` answers HTTP 403
   - With the key of an account that sees the security team's restricted
-    bugs, the same JSON-RPC search returned both bugs of the test pair; the
-    search with the key of Sentinel's own account is not yet verified
+    bugs, the same JSON-RPC search returned both bugs of the test pair
+- **Observations** (2026-12-01):
+  - With the key of Sentinel's own account, a JSON-RPC `Bug.search` for the
+    IDs of the test pair returned both bugs, and the same search without a
+    key only the public one
+  - The search of the needinfo count answered with `error` `null` and no
+    bug, with and without that key: both bugs of the test pair were resolved
+    on 2026-11-30
 - **Access note — Anubis bot protection**: the HTML and XML pages
   (`show_bug.cgi`, including `ctype=xml`) answer a client that has not solved
   the Anubis proof-of-work challenge with the challenge page, whatever the

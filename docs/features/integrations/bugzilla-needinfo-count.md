@@ -384,11 +384,10 @@ when Redis is unavailable (`get_needinfo_count()`).
   Loggers).
 - **What a leaked key exposes.** A Bugzilla API key carries every permission
   of its account. The account to which `BUGZILLA_API_KEY` belongs can read the
-  restricted bugs of the security team, embargoed ones included, and holds no
-  permission to edit bugs or administer Bugzilla. A leaked key therefore
-  discloses every bug that the account can read, and allows what Bugzilla
-  permits every signed-in user who can see a bug, such as commenting on it or
-  filing a bug. An exposed key is revoked in Bugzilla and replaced. Sentinel
+  restricted bugs of the security team, embargoed ones included. A leaked key
+  therefore discloses every bug that the account can read, and allows every
+  action that Bugzilla permits the account, such as commenting on a bug that
+  it can see. An exposed key is revoked in Bugzilla and replaced. Sentinel
   uses it only for this search, which changes nothing in Bugzilla.
 - **What the response discloses.** The response carries only a number, a
   boolean, and a constant URL; no bug ID, summary, product, flag setter, or

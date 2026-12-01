@@ -462,10 +462,9 @@ Before the first production deployment:
       empty, which disables user pictures
       (`docs/features/identity/user-avatars.md`, Slack App and Bot Token)
 - [ ] `BUGZILLA_API_KEY` supplied to the API server, or deliberately left
-      empty, which limits the needinfo count to public bugs. The key belongs
-      to a Bugzilla account that can read the security team's restricted
-      bugs and holds no permission to edit bugs or administer Bugzilla; an
-      exposed key is revoked in Bugzilla
+      empty, which limits the needinfo count to public bugs. The key carries
+      every permission of its Bugzilla account, which can read the security
+      team's restricted bugs; an exposed key is revoked in Bugzilla
       (`docs/features/integrations/bugzilla-needinfo-count.md`,
       Authentication; Security and Privacy)
 - [ ] `NVD_API_KEY` supplied (free NVD API key, recommended) and the
