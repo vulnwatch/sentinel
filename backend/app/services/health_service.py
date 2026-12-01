@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 
 import redis.asyncio as redis_asyncio
 import structlog
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -152,10 +154,14 @@ async def _check_redis(url: str) -> HealthCheckStatus:
     exceptions (beyond timeout and `RedisError`) are logged at ERROR
     level with the traceback before being reported as `UNREACHABLE` —
     see health-endpoints.md (Error responses).
+
+    The client never retries, whatever the URL query string says: retries
+    with backoff on a refused connection would exhaust the 2-second budget
+    and report `TIMEOUT` instead of `UNREACHABLE`.
     """
     client: redis_asyncio.Redis | None = None
     try:
-        client = redis_asyncio.Redis.from_url(url)
+        client = redis_asyncio.Redis.from_url(url, retry=Retry(NoBackoff(), 0))
         async with asyncio.timeout(_CHECK_TIMEOUT_SECONDS):
             await client.ping()
         return HealthCheckStatus.OK

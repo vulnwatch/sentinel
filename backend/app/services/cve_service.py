@@ -92,6 +92,8 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import MISSING, ValidationError
 from pydantic_core import PydanticCustomError
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from sqlalchemy import (
     ColumnElement,
@@ -1397,12 +1399,18 @@ def _new_redis_client() -> redis_asyncio.Redis:
 
     Kept as its own function so tests can substitute a client that raises
     `RedisError` deterministically.
+
+    The client never retries a command, whatever the URL query string
+    says: a marker `SET NX` resent after a lost reply would find its own
+    write and report the source as already pending, publishing nothing,
+    instead of taking the specified `RedisError` fail-open path.
     """
     client: redis_asyncio.Redis = redis_asyncio.Redis.from_url(
         get_fetch_pending_redis_url(),
         decode_responses=True,
         socket_connect_timeout=_PENDING_REDIS_TIMEOUT_SECONDS,
         socket_timeout=_PENDING_REDIS_TIMEOUT_SECONDS,
+        retry=Retry(NoBackoff(), 0),
     )
     return client
 

@@ -36,7 +36,11 @@ from app.services.health_service import (
     check_readiness,
     discover_redis_targets,
 )
-from tests.support.redis import redis_url_from_client
+from tests.support.redis import (
+    RETRYING_QUERY_STRING_URL,
+    assert_client_never_retries,
+    redis_url_from_client,
+)
 
 # ---------------------------------------------------------------------------
 # discover_redis_targets()
@@ -299,6 +303,41 @@ class TestCheckRedisFailureModes:
     async def test_unexpected_exception_does_not_leak_detail_in_result(self) -> None:
         result = await _check_redis("not-a-valid-url-at-all")
         assert result == HealthCheckStatus.UNREACHABLE
+
+
+async def _ok() -> bool:
+    return True
+
+
+@pytest.mark.unit
+class TestCheckRedisClientPolicy:
+    async def test_client_never_retries_even_when_the_url_asks_for_retries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Retries with backoff on a refused connection would exhaust the
+        2-second budget and report `timeout` instead of `unreachable`
+        (health-endpoints.md, Readiness), so the zero-retry policy is
+        explicit and wins over the URL query string. The real client is
+        built and inspected; the `PING` goes to a fake."""
+        real_from_url = redis_asyncio.Redis.from_url
+        built: list[redis_asyncio.Redis] = []
+        fake = _FakeRedisClient(_ok)
+
+        def _recording_from_url(url: str, **kwargs: Any) -> _FakeRedisClient:
+            built.append(real_from_url(url, **kwargs))
+            return fake
+
+        monkeypatch.setattr(redis_asyncio.Redis, "from_url", _recording_from_url)
+
+        result = await _check_redis(RETRYING_QUERY_STRING_URL)
+
+        assert result == HealthCheckStatus.OK
+        assert fake.closed
+        [client] = built
+        try:
+            assert_client_never_retries(client)
+        finally:
+            await client.aclose()
 
 
 # ---------------------------------------------------------------------------

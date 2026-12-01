@@ -36,6 +36,8 @@ from uuid import UUID
 
 import redis.asyncio as redis_asyncio
 import structlog
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -133,12 +135,17 @@ def _new_redis_client() -> redis_asyncio.Redis:
     lifecycle. Kept as its own function so tests can monkeypatch it to
     simulate deterministic `RedisError` failures without touching the
     shared Redis test infrastructure.
+
+    The client never retries a command, whatever the URL query string
+    says: a guard-and-increment resent after a lost reply would count one
+    login attempt twice, breaking the exact `LOGIN_MAX_ATTEMPTS` bound.
     """
     client: redis_asyncio.Redis = redis_asyncio.Redis.from_url(
         get_lockout_redis_url(),
         decode_responses=True,
         socket_connect_timeout=_REDIS_OPERATION_TIMEOUT_SECONDS,
         socket_timeout=_REDIS_OPERATION_TIMEOUT_SECONDS,
+        retry=Retry(NoBackoff(), 0),
     )
     return client
 

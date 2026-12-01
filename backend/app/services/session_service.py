@@ -34,6 +34,8 @@ from typing import Any, cast
 
 import redis.asyncio as redis_asyncio
 import structlog
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.engine import CursorResult
@@ -91,12 +93,18 @@ def _new_redis_client() -> redis_asyncio.Redis:
     its own function so tests can monkeypatch it to simulate
     deterministic `RedisError` failures without touching the shared
     Redis test infrastructure.
+
+    The client never retries a command, whatever the URL query string
+    says: a resend would multiply the latency of every authenticated
+    request during a Redis outage before the specified PostgreSQL
+    fallback applies.
     """
     client: redis_asyncio.Redis = redis_asyncio.Redis.from_url(
         get_session_redis_url(),
         decode_responses=True,
         socket_connect_timeout=_REDIS_OPERATION_TIMEOUT_SECONDS,
         socket_timeout=_REDIS_OPERATION_TIMEOUT_SECONDS,
+        retry=Retry(NoBackoff(), 0),
     )
     return client
 

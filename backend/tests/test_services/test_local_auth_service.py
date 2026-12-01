@@ -42,6 +42,10 @@ from app.services.local_auth_service import (
     clear_login_attempts,
     guard_and_increment,
 )
+from tests.support.redis import (
+    RETRYING_QUERY_STRING_URL,
+    assert_client_never_retries,
+)
 
 
 class _FailingRedisClient:
@@ -389,6 +393,24 @@ class TestGuardAndIncrement:
 
         assert captured["socket_connect_timeout"] == 2
         assert captured["socket_timeout"] == 2
+
+    async def test_client_never_retries_even_when_the_url_asks_for_retries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A guard-and-increment resent after a lost reply would count one
+        attempt twice (local-authentication.md, Concurrency contract), so
+        the zero-retry policy is explicit and wins over the URL query
+        string."""
+        monkeypatch.setattr(
+            local_auth_service,
+            "get_lockout_redis_url",
+            lambda: RETRYING_QUERY_STRING_URL,
+        )
+        client = local_auth_service._new_redis_client()
+        try:
+            assert_client_never_retries(client)
+        finally:
+            await client.aclose()
 
 
 # ---------------------------------------------------------------------------
