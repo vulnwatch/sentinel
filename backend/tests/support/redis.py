@@ -68,6 +68,33 @@ def redis_url_from_client(client: redis_asyncio.Redis) -> str:
     return f"redis://{kwargs['host']}:{kwargs['port']}/{kwargs.get('db', 0)}"
 
 
+RETRYING_QUERY_STRING_URL = (
+    "redis://redis.example.test:6390/0"
+    "?retry_on_timeout=true&retry_on_error=ConnectionError"
+)
+"""A URL whose query string asks `Redis.from_url()` for command retries.
+
+Query-string arguments win over keyword arguments in `from_url()`, so
+only an explicit `retry` policy keeps a client built from this URL at
+zero retries."""
+
+
+def assert_client_never_retries(client: redis_asyncio.Redis) -> None:
+    """Assert that `client` has an explicit zero-retry policy and that its
+    connections never resend a command.
+
+    Opens no connection: `make_connection()` only builds the connection
+    object that `execute_command()` would use, whose `retry` drives every
+    resend.
+    """
+    policy = client.get_retry()
+    assert policy is not None, "the client relies on the library retry default"
+    assert policy.get_retries() == 0
+    # redis-py leaves `make_connection()` unannotated.
+    connection = client.connection_pool.make_connection()  # type: ignore[no-untyped-call]
+    assert connection.retry.get_retries() == 0
+
+
 def unused_tcp_port() -> int:
     """A TCP port that was free when this function returned.
 

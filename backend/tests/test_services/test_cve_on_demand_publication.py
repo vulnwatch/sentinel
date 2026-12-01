@@ -77,6 +77,10 @@ from tests.support.fetch_single_cve import (
     pending_key,
     wait_until_expired,
 )
+from tests.support.redis import (
+    RETRYING_QUERY_STRING_URL,
+    assert_client_never_retries,
+)
 from tests.support.suse_cvss_races import CommittedWorld
 
 SessionFactory = Callable[[], Awaitable[AsyncSession]]
@@ -432,6 +436,27 @@ class TestRedisFailOpen:
 
         assert result.sources_enqueued == ["nvd"]
         assert client.closed == 1
+
+
+@pytest.mark.unit
+class TestPendingMarkerClient:
+    async def test_client_never_retries_even_when_the_url_asks_for_retries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A marker `SET NX` resent after a lost reply would find its own
+        write and suppress publication instead of failing open
+        (cve-service.md, Database-Free Publication), so the zero-retry
+        policy is explicit and wins over the URL query string."""
+        monkeypatch.setattr(
+            cve_service,
+            "get_fetch_pending_redis_url",
+            lambda: RETRYING_QUERY_STRING_URL,
+        )
+        client = cve_service._new_redis_client()
+        try:
+            assert_client_never_retries(client)
+        finally:
+            await client.aclose()
 
 
 # ---------------------------------------------------------------------------

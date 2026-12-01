@@ -232,9 +232,11 @@ def new_cvss_recalculation_redis_client() -> redis_asyncio.Redis:
     renewal checkpoint of one delivery). Socket timeouts bound every
     command; a timeout raises `RedisError` whether or not Redis applied it.
 
-    The client never retries a command. The library default would resend a
-    command whose reply timed out, and a resent acquire would then report
-    `NOT_ACQUIRED` against its own write instead of propagating the
+    The client never retries a command. Without an explicit policy, the
+    `Redis()` constructor would resend a command whose reply timed out, and
+    `from_url()` takes its policy from `retry_on_timeout` or
+    `retry_on_error` in the URL query string. A resent acquire would then
+    report `NOT_ACQUIRED` against its own write instead of propagating the
     uncertain completion as `RedisError`.
     """
     client: redis_asyncio.Redis = redis_asyncio.Redis.from_url(

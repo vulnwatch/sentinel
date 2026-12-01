@@ -39,6 +39,10 @@ from app.services.session_service import (
     purge_session_cache,
 )
 from tests.support.database import assert_lock_wait
+from tests.support.redis import (
+    RETRYING_QUERY_STRING_URL,
+    assert_client_never_retries,
+)
 
 # Fictional bcrypt-shaped value — never a real hash (see AGENTS.md Guardrail 23)
 _FICTIONAL_PASSWORD_HASH = "$2b$12$" + "a" * 53
@@ -993,6 +997,22 @@ class TestIsSessionActive:
 
         assert captured["socket_connect_timeout"] == 2
         assert captured["socket_timeout"] == 2
+
+    async def test_client_never_retries_even_when_the_url_asks_for_retries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A resend would multiply the request latency during a Redis
+        outage before the PostgreSQL fallback (authentication.md, Session
+        liveness check), so the zero-retry policy is explicit and wins
+        over the URL query string."""
+        monkeypatch.setattr(
+            session_service, "get_session_redis_url", lambda: RETRYING_QUERY_STRING_URL
+        )
+        client = session_service._new_redis_client()
+        try:
+            assert_client_never_retries(client)
+        finally:
+            await client.aclose()
 
     async def test_cache_hit_avoids_database_query(
         self,
