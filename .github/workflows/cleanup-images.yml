@@ -1,8 +1,8 @@
 name: Cleanup Container Images
 
 on:
-  # Weekly cadence keeps the ghcr-cleanup-action's manifest cache warm —
-  # GitHub evicts cache entries unused for 7+ days.
+  # A weekly run bounds the pool of untagged image versions (see
+  # docs/deployment.md, Container Image Retention).
   schedule:
     - cron: "0 3 * * 0"
   workflow_dispatch:
@@ -38,7 +38,14 @@ jobs:
       # keep-n-untagged already implies deleting all untagged versions
       # beyond the N most recent — delete-untagged must NOT be set
       # alongside it, the action rejects the combination as conflicting.
+      #
+      # manifest-cache is off: the action's cross-run cache lives in the
+      # Actions cache, whose entries GitHub evicts after 7 days unused or
+      # earlier under the repository's size limit, so a weekly run almost
+      # never finds it. Fetching every manifest of this package from the
+      # registry takes about a second.
       - uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           keep-n-untagged: 10
+          manifest-cache: false
           token: ${{ secrets.GITHUB_TOKEN }}
