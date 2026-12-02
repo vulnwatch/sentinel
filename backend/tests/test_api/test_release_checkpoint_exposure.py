@@ -31,7 +31,12 @@ from tests.support.ticket_api import locator
 
 Factory = Callable[..., Awaitable[Any]]
 
-_PREFIXES: Final = ("/api/v1/tickets", "/api/v1/packages", "/api/v1/my/packages")
+_PREFIXES: Final = (
+    "/api/v1/tickets",
+    "/api/v1/packages",
+    "/api/v1/my/packages",
+    "/api/v1/users/{user}/packages",
+)
 _CHECKPOINT_NAME: Final = re.compile(r"(?i)checkpoint|srcmd5")
 _HTTP_METHODS: Final = frozenset(
     {"get", "put", "post", "delete", "options", "head", "patch", "trace"}

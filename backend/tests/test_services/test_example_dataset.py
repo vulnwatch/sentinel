@@ -3578,7 +3578,11 @@ class TestPackages:
             day, instant = loaded.today, loaded.now
             pages = [
                 await operation(
-                    db, caller=caller, evaluation_date=day, evaluation_instant=instant
+                    db,
+                    caller=caller,
+                    owner_user_id=caller.user_id,
+                    evaluation_date=day,
+                    evaluation_instant=instant,
                 )
                 for operation in (
                     package_service.list_maintainer_pending_work,
@@ -3599,6 +3603,37 @@ class TestPackages:
             )
             == expected
         )
+
+    @pytest.mark.parametrize(
+        ("reader", "expected"),
+        [
+            # Effective scope `all` and the access grant of SNTL-18.
+            pytest.param("asmith", ["SNTL-13", "SNTL-18"], id="asmith"),
+            pytest.param("cwhite", ["SNTL-13", "SNTL-18"], id="cwhite"),
+            # No visibility branch of SNTL-18 of their own.
+            pytest.param("ghill", ["SNTL-13"], id="ghill"),
+            pytest.param("hgray", ["SNTL-13"], id="hgray"),
+        ],
+    )
+    def test_another_user_reads_the_in_progress_of_dbrown(
+        self, loaded: Loaded, reader: str, expected: list[str]
+    ) -> None:
+        """maintainer.md (Another User's Workbench); example-dataset.md
+        (Packages, Tracks, and Maintainers)."""
+
+        async def read_work(db: AsyncSession) -> list[str]:
+            owner = await _caller(db, "dbrown")
+            page = await package_service.list_maintainer_in_progress_work(
+                db,
+                caller=await _caller(db, reader),
+                owner_user_id=owner.user_id,
+                evaluation_date=loaded.today,
+                evaluation_instant=loaded.now,
+            )
+            assert page.total == len(page.items)
+            return sorted(item.ticket_id for item in page.items)
+
+        assert read(loaded.url, read_work) == expected
 
     def test_dbrown_sees_the_confidential_sntl_18_through_maintainership(
         self, loaded: Loaded

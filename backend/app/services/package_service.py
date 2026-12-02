@@ -1070,17 +1070,10 @@ async def search_packages(
 # ---------------------------------------------------------------------------
 
 
-def _workbench_caller_user_id(
-    caller: TicketCaller, evaluation_instant: datetime
-) -> uuid.UUID:
-    """Validate the workbench caller contract and return the owner ID.
-
-    The workbench owner is the authenticated caller; a naive evaluation
-    instant is a caller-contract violation.
-    """
+def _require_aware_instant(evaluation_instant: datetime) -> None:
+    """Reject a naive evaluation instant, a caller-contract violation."""
     if evaluation_instant.utcoffset() is None:
         raise ValueError("evaluation_instant must be a timezone-aware datetime.")
-    return caller.user_id
 
 
 async def _list_maintainer_work(
@@ -1088,6 +1081,7 @@ async def _list_maintainer_work(
     classification: WorkbenchClassification,
     *,
     caller: TicketCaller,
+    owner_user_id: uuid.UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
     package: str | None,
@@ -1096,7 +1090,7 @@ async def _list_maintainer_work(
     page: int,
     per_page: int,
 ) -> MaintainerWorkPage:
-    caller_user_id = _workbench_caller_user_id(caller, evaluation_instant)
+    _require_aware_instant(evaluation_instant)
     if page < 1:
         raise ValueError("page must be at least 1")
     if not 1 <= per_page <= MAX_PER_PAGE:
@@ -1104,7 +1098,7 @@ async def _list_maintainer_work(
     statement = global_list_statement(
         classification,
         caller=caller,
-        caller_user_id=caller_user_id,
+        owner_user_id=owner_user_id,
         evaluation_date=evaluation_date,
         evaluation_instant=evaluation_instant,
         package=package,
@@ -1126,6 +1120,7 @@ async def list_maintainer_pending_work(
     db: AsyncSession,
     *,
     caller: TicketCaller,
+    owner_user_id: uuid.UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
     package: str | None = None,
@@ -1134,14 +1129,20 @@ async def list_maintainer_pending_work(
     page: int = 1,
     per_page: int = 20,
 ) -> MaintainerWorkPage:
-    """List the caller's pending workbench tracks.
+    """List the pending workbench tracks of a workbench owner.
 
     Category B read (package-service.md, Maintainer workbench queries;
     maintainer.md, Pending, Shared Global-List Query Contract).
 
-    Q1: `caller` is the request-resolved authenticated caller: its
-    `user_id` is the workbench owner and its effective scope feeds the
-    canonical visibility predicate. `evaluation_date` is the one UTC date
+    Q1: `caller` is the request-resolved authenticated caller: its user
+    ID and effective scope feed only the canonical visibility predicate.
+    `owner_user_id` is the workbench owner (maintainer.md, User
+    Identification and Ownership) and feeds only the ownership predicate:
+    the caller's own list passes the caller's ID, another user's
+    workbench the `User.id` that its handler resolved. No User lookup is
+    performed and the owner's active state is not inspected; an owner ID
+    without a qualifying association, including one that identifies no
+    user, yields an empty page. `evaluation_date` is the one UTC date
     of the response, for classification; `evaluation_instant` the one
     timezone-aware instant from which it was derived, for the submission
     milestone. `package` is an optional case-sensitive exact package
@@ -1150,14 +1151,14 @@ async def list_maintainer_pending_work(
     Q3: in one SQL statement, and therefore one PostgreSQL observation,
     selects one row per exact `TicketPackageTrack` whose Ticket is
     visible to the caller, whose included parent package has a
-    maintainer association for the caller, and which is pending: Ticket
+    maintainer association for the owner, and which is pending: Ticket
     `Analysis` or `Analyzed`, actionable track, affectedness `AFFECTED`,
     delivery `PENDING`, and at least one actionable Product with
     persisted `eligible = true` (existence semantics, no fan-out). Applies
     `package` with AND, orders by semantic severity, code-point package
     name, or submission due date (`NULL` last in both directions) and
     then the track UUID in the same direction, counts the candidates,
-    slices the page, and projects the ten item fields. Acquires no lock,
+    slices the page, and projects the eleven item fields. Acquires no lock,
     writes nothing, creates no event, performs no external or Redis I/O,
     enqueues no task, and never commits or rolls back.
 
@@ -1173,6 +1174,7 @@ async def list_maintainer_pending_work(
         db,
         WorkbenchClassification.PENDING,
         caller=caller,
+        owner_user_id=owner_user_id,
         evaluation_date=evaluation_date,
         evaluation_instant=evaluation_instant,
         package=package,
@@ -1187,6 +1189,7 @@ async def list_maintainer_in_progress_work(
     db: AsyncSession,
     *,
     caller: TicketCaller,
+    owner_user_id: uuid.UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
     package: str | None = None,
@@ -1195,7 +1198,7 @@ async def list_maintainer_in_progress_work(
     page: int = 1,
     per_page: int = 20,
 ) -> MaintainerWorkPage:
-    """List the caller's in-progress workbench tracks.
+    """List the in-progress workbench tracks of a workbench owner.
 
     Identical to `list_maintainer_pending_work()` except for the
     classification (maintainer.md, In Progress): Ticket `Analysis` or
@@ -1207,6 +1210,7 @@ async def list_maintainer_in_progress_work(
         db,
         WorkbenchClassification.IN_PROGRESS,
         caller=caller,
+        owner_user_id=owner_user_id,
         evaluation_date=evaluation_date,
         evaluation_instant=evaluation_instant,
         package=package,
@@ -1221,6 +1225,7 @@ async def list_maintainer_completed_work(
     db: AsyncSession,
     *,
     caller: TicketCaller,
+    owner_user_id: uuid.UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
     package: str | None = None,
@@ -1229,7 +1234,7 @@ async def list_maintainer_completed_work(
     page: int = 1,
     per_page: int = 20,
 ) -> MaintainerWorkPage:
-    """List the caller's completed workbench tracks.
+    """List the completed workbench tracks of a workbench owner.
 
     Identical to `list_maintainer_pending_work()` except for the
     classification (maintainer.md, Completed): Ticket `Analysis`,
@@ -1240,6 +1245,7 @@ async def list_maintainer_completed_work(
         db,
         WorkbenchClassification.COMPLETED,
         caller=caller,
+        owner_user_id=owner_user_id,
         evaluation_date=evaluation_date,
         evaluation_instant=evaluation_instant,
         package=package,
@@ -1265,7 +1271,8 @@ async def get_maintainer_ticket_work(
 
     Q1: `ticket_id` is the public `SNTL-{n}` locator; `caller`,
     `evaluation_date`, and `evaluation_instant` are as in
-    `list_maintainer_pending_work()`.
+    `list_maintainer_pending_work()`. The caller is also the workbench
+    owner: another user's work on one Ticket has no operation.
 
     Q3: parses the locator with the canonical SNTL parser, then in one
     SQL statement, and therefore one PostgreSQL observation, selects the
@@ -1288,14 +1295,13 @@ async def get_maintainer_ticket_work(
     `ValueError` before any query for a naive `evaluation_instant`.
     Database exceptions propagate unchanged.
     """
-    caller_user_id = _workbench_caller_user_id(caller, evaluation_instant)
+    _require_aware_instant(evaluation_instant)
     sequence_id = parse_ticket_id(ticket_id)
     if sequence_id is None:
         raise TicketNotFoundError()
     statement = ticket_work_statement(
         sequence_id=sequence_id,
         caller=caller,
-        caller_user_id=caller_user_id,
         evaluation_date=evaluation_date,
         evaluation_instant=evaluation_instant,
     )

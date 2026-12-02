@@ -28,7 +28,8 @@ from app.schemas.package import (
 
 
 class MaintainerWorkItem(BaseModel):
-    """One workbench item: one exact package track maintained by the caller.
+    """One workbench item: one exact package track maintained by the
+    workbench owner, the caller or the user whose workbench the caller reads.
 
     The submission phase is the maintainer's share of the remediation SLA:
     the maintainer prepares the fix and submits it to IBS (submission

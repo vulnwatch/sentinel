@@ -11,10 +11,16 @@ One candidate row is one exact `TicketPackageTrack`. Every candidate
 independently satisfies:
 
 1. the canonical Ticket visibility predicate
-   (`ticket_visibility_condition()`) on the row's Ticket; and
-2. caller ownership: a `TicketPackageMaintainer` association of the
-   caller on the row's own parent `TicketPackage`, whose
+   (`ticket_visibility_condition()`) of the authenticated caller on the
+   row's Ticket; and
+2. ownership: a `TicketPackageMaintainer` association of the workbench
+   owner on the row's own parent `TicketPackage`, whose
    `deleted_at IS NULL`.
+
+The workbench owner is the caller for the caller's own workbench and the
+user that the path identifies for another user's workbench
+(maintainer.md, User Identification and Ownership). Visibility is always
+the caller's, never the owner's.
 
 Classification uses the canonical actionability expressions of
 `app.services.package_actionability` with one UTC `evaluation_date`.
@@ -182,19 +188,20 @@ class MaintainerTicketWork:
 # ---------------------------------------------------------------------------
 
 
-def caller_owns_package_condition(caller_user_id: uuid.UUID) -> ColumnElement[bool]:
-    """Build the caller-ownership predicate on the enclosing `TicketPackage`.
+def owner_owns_package_condition(owner_user_id: uuid.UUID) -> ColumnElement[bool]:
+    """Build the ownership predicate on the enclosing `TicketPackage`.
 
     True exactly when the package is included (`deleted_at IS NULL`) and
-    has a persisted `TicketPackageMaintainer` association for
-    `caller_user_id` (maintainer.md, User Identification and Ownership).
-    The association check uses existence semantics, so several
-    associations never multiply the enclosing row. Raises no exception.
+    has a persisted `TicketPackageMaintainer` association for the
+    workbench owner `owner_user_id` (maintainer.md, User Identification
+    and Ownership). The association check uses existence semantics, so
+    several associations never multiply the enclosing row. Raises no
+    exception.
     """
     has_association = exists(
         select(TicketPackageMaintainer.id).where(
             TicketPackageMaintainer.ticket_package_id == TicketPackage.id,
-            TicketPackageMaintainer.user_id == caller_user_id,
+            TicketPackageMaintainer.user_id == owner_user_id,
         )
     ).correlate(TicketPackage)
     return and_(TicketPackage.deleted_at.is_(None), has_association)
@@ -388,7 +395,7 @@ def global_list_statement(
     classification: WorkbenchClassification,
     *,
     caller: TicketCaller,
-    caller_user_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
     package: str | None,
@@ -399,7 +406,7 @@ def global_list_statement(
 ) -> Select[Any]:
     """Build the one statement of a workbench global list.
 
-    A CTE chain over one candidate set: the visible, caller-owned,
+    A CTE chain over one candidate set: the caller-visible, owner-owned,
     classification-qualified tracks with their sort key (`filtered`),
     their count (`total`), and the requested slice (`page`). The final
     select starts from `total` and outer-joins the slice, so it always
@@ -409,7 +416,7 @@ def global_list_statement(
     """
     conditions: list[ColumnElement[bool]] = [
         ticket_visibility_condition(caller),
-        caller_owns_package_condition(caller_user_id),
+        owner_owns_package_condition(owner_user_id),
         classification_condition(classification, evaluation_date),
     ]
     if package is not None:
@@ -471,7 +478,6 @@ def ticket_work_statement(
     *,
     sequence_id: int,
     caller: TicketCaller,
-    caller_user_id: uuid.UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
 ) -> Select[Any]:
@@ -480,8 +486,9 @@ def ticket_work_statement(
     Selects the Ticket by `sequence_id` under the canonical visibility
     predicate and, through a lateral outer join correlated to that
     selected Ticket only, its caller-owned classified tracks with their
-    classification. No row means a missing or inaccessible Ticket; one
-    row with a NULL `track_pk` means an accessible Ticket without
+    classification: the caller is the workbench owner of this aggregate.
+    No row means a missing or inaccessible Ticket; one row with a NULL
+    `track_pk` means an accessible Ticket without
     qualifying caller work. Rows are in ascending code-point order of
     `package_name`, then `reference`, then track UUID. Raises no
     exception.
@@ -499,7 +506,7 @@ def ticket_work_statement(
         .join(TicketPackage, TicketPackage.id == TicketPackageTrack.ticket_package_id)
         .where(
             TicketPackage.ticket_id == Ticket.id,
-            caller_owns_package_condition(caller_user_id),
+            owner_owns_package_condition(caller.user_id),
             classification.is_not(None),
         )
         .correlate(Ticket)

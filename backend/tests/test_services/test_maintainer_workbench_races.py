@@ -3,8 +3,8 @@
 Owning specifications:
 
 - docs/features/packages/maintainer.md (Consistency, Side Effects, and
-  Performance): each list or per-Ticket result is assembled from one
-  coherent PostgreSQL observation.
+  Performance; Another User's Workbench): each list or per-Ticket result
+  is assembled from one coherent PostgreSQL observation.
 - docs/features/packages/package-service.md (Maintainer workbench
   queries; Consumer caller context and Ticket accessibility).
 - docs/features/platform/testing-strategy.md (Maintainer Workbench >
@@ -21,6 +21,7 @@ combine the pre-change access decision with post-change content.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -74,9 +75,16 @@ async def _commit(session: AsyncSession, *statements: Any) -> None:
     await session.commit()
 
 
-async def _pending(session: AsyncSession, caller: TicketCaller) -> MaintainerWorkPage:
+async def _pending(
+    session: AsyncSession, caller: TicketCaller, owner: uuid.UUID | None = None
+) -> MaintainerWorkPage:
+    """The pending list of `owner`, by default the caller's own."""
     return await list_maintainer_pending_work(
-        session, caller=caller, evaluation_date=EVAL, evaluation_instant=INSTANT
+        session,
+        caller=caller,
+        owner_user_id=owner if owner is not None else caller.user_id,
+        evaluation_date=EVAL,
+        evaluation_instant=INSTANT,
     )
 
 
@@ -84,7 +92,11 @@ async def _in_progress(
     session: AsyncSession, caller: TicketCaller
 ) -> MaintainerWorkPage:
     return await list_maintainer_in_progress_work(
-        session, caller=caller, evaluation_date=EVAL, evaluation_instant=INSTANT
+        session,
+        caller=caller,
+        owner_user_id=caller.user_id,
+        evaluation_date=EVAL,
+        evaluation_instant=INSTANT,
     )
 
 
@@ -312,3 +324,55 @@ class TestWorkbenchRaces:
 
         assert _summary(await _pending(reader, caller)) == (0, [])
         assert await _ticket_work(reader, ticket, caller) == EMPTY
+
+    @pytest.mark.parametrize("change", ["confidentiality", "grant-revoked"])
+    async def test_another_owners_list_loses_a_ticket_the_caller_stops_seeing(
+        self,
+        world: WorkbenchSeed,
+        db_session_factory: SessionFactory,
+        change: str,
+    ) -> None:
+        """Another user's workbench applies the caller's visibility only: W
+        removes the caller's final visibility path of Ticket A and changes
+        Ticket B in one commit. R then reads exactly B's post-change row with
+        total 1, while the owner's own list, visible through maintainership,
+        keeps both."""
+        target = await world.user()
+        caller_user = await world.user()
+        lost_ticket = await world.ticket(confidential=change == "grant-revoked")
+        kept_ticket = await world.ticket(confidential=True, cve=False)
+        lost = await world.work(target, ticket=lost_ticket, name="fictional-a")
+        kept = await world.work(target, ticket=kept_ticket, name="fictional-b")
+        if change == "grant-revoked":
+            await world.grant(lost_ticket, caller_user, target)
+        await world.grant(kept_ticket, caller_user, target)
+        await world.session.commit()
+        reader = await db_session_factory()
+        writer = await db_session_factory()
+        caller = owner_caller(caller_user)
+
+        before = _summary(await _pending(reader, caller, target.id))
+        loss = (
+            update(Ticket)
+            .where(Ticket.id == lost_ticket.id)
+            .values(is_confidential=True)
+            if change == "confidentiality"
+            else delete(TicketAccessGrant).where(
+                TicketAccessGrant.ticket_id == lost_ticket.id
+            )
+        )
+        await _commit(
+            writer,
+            loss,
+            update(Ticket)
+            .where(Ticket.id == kept_ticket.id)
+            .values(severity_manual=Severity.LOW.value),
+        )
+        page = await _pending(reader, caller, target.id)
+        own = await _pending(reader, owner_caller(target))
+
+        assert before[0] == 2
+        assert sorted(before[1]) == sorted([lost.reference, kept.reference])
+        assert _summary(page) == (1, [kept.reference])
+        assert page.items[0].severity is Severity.LOW
+        assert own.total == 2

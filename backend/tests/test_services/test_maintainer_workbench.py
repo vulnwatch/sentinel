@@ -46,6 +46,7 @@ from app.core.enums import (
     MaintainerWorkSortField,
     MilestoneStatus,
     PackageStatus,
+    Role,
     Scope,
     Severity,
     SortOrder,
@@ -126,6 +127,8 @@ async def _list(
     arguments.setdefault("evaluation_date", EVAL)
     arguments.setdefault("evaluation_instant", INSTANT)
     arguments.setdefault("per_page", MAX_PER_PAGE)
+    # The caller's own list unless a test reads another owner's workbench.
+    arguments.setdefault("owner_user_id", caller.user_id)
     return await LISTS[classification](db, caller=caller, **arguments)
 
 
@@ -481,6 +484,197 @@ class TestVisibilityAndOwnership:
 
 
 # ---------------------------------------------------------------------------
+# Another user's workbench (maintainer.md, User Identification and
+# Ownership, Another User's Workbench; package-service.md, Maintainer
+# workbench queries; testing-strategy.md, Maintainer Workbench > Another
+# user's workbench)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestAnotherUsersWorkbench:
+    """The caller's visibility and the owner's ownership are independent:
+    another owner's list is that owner's own list restricted to the Tickets
+    that the caller can see."""
+
+    async def _world(
+        self, seed: WorkbenchSeed, target: User
+    ) -> tuple[dict[str, TicketPackageTrack], Ticket]:
+        """Target work in each classification; the in-progress row lies on a
+        confidential Ticket that only the target sees, through
+        maintainership, and whose other package the target does not
+        maintain."""
+        confidential = await seed.ticket(confidential=True)
+        tracks = {
+            "pending": await seed.work(target, name="fictional-pending"),
+            "in_progress": await seed.work(
+                target,
+                ticket=confidential,
+                name="fictional-secret",
+                delivery=DeliveryStatus.IN_PROGRESS,
+            ),
+            "completed": await seed.work(
+                target, name="fictional-done", delivery=DeliveryStatus.RELEASED
+            ),
+        }
+        return tracks, confidential
+
+    @staticmethod
+    def _expected(
+        tracks: dict[str, TicketPackageTrack], *, sees_confidential: bool
+    ) -> dict[str, list[str]]:
+        return {
+            "pending": [tracks["pending"].reference],
+            "in_progress": (
+                [tracks["in_progress"].reference] if sees_confidential else []
+            ),
+            "completed": [tracks["completed"].reference],
+        }
+
+    async def test_the_target_sees_its_complete_workbench(
+        self, db_session: AsyncSession, seed: WorkbenchSeed
+    ) -> None:
+        """The reference: the target's own lists, which the caller's reads
+        restrict."""
+        target = await seed.user()
+        tracks, _ = await self._world(seed, target)
+
+        assert await _listed(db_session, owner_caller(target)) == self._expected(
+            tracks, sees_confidential=True
+        )
+
+    @pytest.mark.parametrize(
+        ("branch", "sees_confidential"),
+        [
+            pytest.param("scope-all", True, id="scope-all"),
+            pytest.param("non-confidential", False, id="non-confidential"),
+            pytest.param("explicit-grant", True, id="explicit-grant"),
+            pytest.param("other-package-maintainer", True, id="maintainer"),
+            pytest.param("no-role", False, id="no-role"),
+        ],
+    )
+    async def test_rows_are_the_targets_work_on_the_tickets_the_caller_sees(
+        self,
+        db_session: AsyncSession,
+        seed: WorkbenchSeed,
+        branch: str,
+        sees_confidential: bool,
+    ) -> None:
+        target = await seed.user()
+        tracks, confidential = await self._world(seed, target)
+        reader = await seed.user(
+            role={
+                "scope-all": Role.VULNERABILITY_ANALYST,
+                "non-confidential": Role.RESTRICTED_ANALYST,
+            }.get(branch)
+        )
+        scope = Scope.ALL if branch == "scope-all" else Scope.NON_CONFIDENTIAL
+        if branch == "explicit-grant":
+            await seed.grant(confidential, reader, target)
+        if branch == "other-package-maintainer":
+            # The reader's own in-progress work on the same Ticket supplies
+            # visibility but never becomes the target's work.
+            await seed.work(
+                reader,
+                ticket=confidential,
+                name="fictional-readers",
+                delivery=DeliveryStatus.IN_PROGRESS,
+            )
+
+        listed = await _listed(
+            db_session, owner_caller(reader, scope), owner_user_id=target.id
+        )
+
+        assert listed == self._expected(tracks, sees_confidential=sees_confidential)
+
+    async def test_a_ticket_only_the_target_sees_appears_once_the_caller_does(
+        self, db_session: AsyncSession, seed: WorkbenchSeed
+    ) -> None:
+        target = await seed.user()
+        tracks, confidential = await self._world(seed, target)
+        reader = await seed.user()
+        caller = owner_caller(reader)
+
+        hidden = await _list(db_session, "in_progress", caller, owner_user_id=target.id)
+        await seed.grant(confidential, reader, target)
+        shown = await _list(db_session, "in_progress", caller, owner_user_id=target.id)
+
+        assert (hidden.total, hidden.items) == (0, ())
+        assert (shown.total, _references(shown.items)) == (
+            1,
+            [tracks["in_progress"].reference],
+        )
+
+    async def test_the_callers_visibility_adds_no_package_the_target_lacks(
+        self, db_session: AsyncSession, seed: WorkbenchSeed
+    ) -> None:
+        """Scope `all` sees every Ticket, yet packages on them that the target
+        does not maintain, including the caller's own, stay out."""
+        target = await seed.user()
+        reader = await seed.user()
+        ticket = await seed.ticket(confidential=True)
+        mine = await seed.work(target, ticket=ticket, name="fictional-a")
+        await seed.work(reader, ticket=ticket, name="fictional-b")
+        await seed.work(await seed.user(), name="fictional-c")
+
+        listed = await _listed(
+            db_session, owner_caller(reader, Scope.ALL), owner_user_id=target.id
+        )
+
+        assert listed == {
+            "pending": [mine.reference],
+            "in_progress": [],
+            "completed": [],
+        }
+
+    async def test_an_inactive_targets_retained_work_is_returned(
+        self, db_session: AsyncSession, seed: WorkbenchSeed
+    ) -> None:
+        target = await seed.user()
+        tracks, _ = await self._world(seed, target)
+        await db_session.execute(
+            update(User).where(User.id == target.id).values(active=False)
+        )
+        caller = owner_caller(await seed.user(), Scope.ALL)
+
+        listed = await _listed(db_session, caller, owner_user_id=target.id)
+
+        assert listed == self._expected(tracks, sees_confidential=True)
+
+    @pytest.mark.parametrize("owner", ["without-associations", "no-such-user"])
+    async def test_an_owner_without_associations_yields_empty_pages(
+        self, db_session: AsyncSession, seed: WorkbenchSeed, owner: str
+    ) -> None:
+        """Including an ID that identifies no user: the operations perform no
+        User lookup."""
+        await self._world(seed, await seed.user())
+        owner_id = (
+            (await seed.user()).id if owner == "without-associations" else uuid.uuid4()
+        )
+        caller = owner_caller(await seed.user(), Scope.ALL)
+
+        assert await _listed(db_session, caller, owner_user_id=owner_id) == {
+            c: [] for c in CLASSIFICATIONS
+        }
+
+    @ALL_LISTS
+    async def test_another_owners_list_is_one_statement(
+        self, db_session: AsyncSession, seed: WorkbenchSeed, classification: str
+    ) -> None:
+        target = await seed.user()
+        await self._world(seed, target)
+        caller = owner_caller(await seed.user())
+
+        with StatementRecorder(db_session) as recorder:
+            page = await _list(
+                db_session, classification, caller, owner_user_id=target.id
+            )
+
+        assert page.total == (0 if classification == "in_progress" else 1)
+        assert len(recorder.statements) == 1
+
+
+# ---------------------------------------------------------------------------
 # Classification (maintainer.md, Classification)
 # ---------------------------------------------------------------------------
 
@@ -767,6 +961,7 @@ class TestOrdering:
         page = await list_maintainer_pending_work(
             db_session,
             caller=owner_caller(owner),
+            owner_user_id=owner.id,
             evaluation_date=EVAL,
             evaluation_instant=INSTANT,
         )
