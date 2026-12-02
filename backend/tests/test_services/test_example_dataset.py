@@ -636,7 +636,7 @@ TICKETS: Final[
     14: ("CVE-2099-0014", RESOLVED, "asmith", False, HIGH),
     15: ("CVE-2099-0015", RESOLVED, "bwilson", False, MEDIUM),
     16: ("CVE-2099-0016", RESOLVED, "asmith", False, MEDIUM),
-    17: ("CVE-2099-0017", IGNORED, "bwilson", False, MEDIUM),
+    17: ("CVE-2099-0017", IGNORED, "eblack", False, MEDIUM),
     18: ("CVE-2099-0018", ANALYSIS, "asmith", True, CRITICAL),
     19: ("CVE-2099-0019", ANALYSIS, "bwilson", True, HIGH),
     # `cwhite`, a non-bot restricted analyst, is eligible to be the assignee
@@ -666,7 +666,7 @@ severity; `None` is unresolved)."""
 
 IGNORE_REASONS: Final[dict[int, tuple[TicketIgnoreReason, str | None]]] = {
     8: (TicketIgnoreReason.CVE_REJECTED, None),
-    17: (TicketIgnoreReason.NOT_SHIPPED, "bwilson"),
+    17: (TicketIgnoreReason.NOT_SHIPPED, "eblack"),
     25: (TicketIgnoreReason.OTHER, "asmith"),
     28: (TicketIgnoreReason.CNA_POLICY, None),
 }
@@ -1244,7 +1244,7 @@ ATTRIBUTED_TICKET_EVENTS: Final = frozenset(
         (16, "cvss_assessment_changed", "asmith"),
         (16, "product_eligibility_changed", None),  # the CVSS chain
         (16, "product_eligibility_changed", "asmith"),  # the override
-        (17, "status_change", "bwilson"),
+        (17, "status_change", "eblack"),
         (25, "assignment", "asmith"),  # auto-assignment of the ignore
         (25, "status_change", "asmith"),
         (18, "package_added", "asmith"),
@@ -2267,6 +2267,32 @@ class TestTickets:
             29,
         )
 
+    def test_the_reader_lists_the_assignees_of_its_tickets(
+        self, loaded: Loaded
+    ) -> None:
+        """Ticket work: List Ticket Assignees lists for `hgray` the assignees
+        of the Tickets that are not confidential, the inactive `eblack`,
+        who remains the assignee of the Ignored `SNTL-17`, among them."""
+
+        async def reader(db: AsyncSession) -> tuple[list[tuple[str, bool]], int]:
+            page = await ticket_service.list_ticket_assignees(
+                db, caller=await _caller(db, "hgray"), per_page=100
+            )
+            return [(user.username, user.active) for user in page.items], page.total
+
+        visible = sorted(
+            {
+                assignee
+                for _, _, assignee, confidential, _ in TICKETS.values()
+                if assignee is not None and not confidential
+            }
+        )
+        assert visible == ["asmith", "bwilson", "cwhite", "eblack"]
+        assert read(loaded.url, reader) == (
+            [(name, name != "eblack") for name in visible],
+            4,
+        )
+
     def test_ignore_reasons_and_their_events(self, loaded: Loaded) -> None:
         """example-dataset.md, Tickets and Ticket work: each `Ignored`
         Ticket carries one ignore reason, every other Ticket none, and the
@@ -2904,6 +2930,48 @@ class TestAgedTickets:
                 "Unassigned from eblack: user deactivated",
             ),
         ]
+
+    def test_sntl_17_keeps_its_inactive_assignee(self, loaded: Loaded) -> None:
+        """Tickets (SNTL-17): ignored by `eblack`, whom the auto-assignment
+        of the ignore makes its assignee; the deactivation of `eblack` that
+        follows clears no assignment of an Ignored Ticket, so the inactive
+        `eblack` remains its assignee."""
+
+        async def reader(
+            db: AsyncSession,
+        ) -> tuple[list[tuple[Any, ...]], tuple[Any, ...]]:
+            actor = aliased(User)
+            rows = await db.execute(
+                select(
+                    TicketAuditEvent.event_type,
+                    actor.username,
+                    TicketAuditEvent.old_value,
+                    TicketAuditEvent.new_value,
+                )
+                .join(Ticket, Ticket.id == TicketAuditEvent.ticket_id)
+                .outerjoin(actor, actor.id == TicketAuditEvent.user_id)
+                .where(
+                    Ticket.sequence_id == 17,
+                    TicketAuditEvent.event_type.in_(["assignment", "status_change"]),
+                )
+                .order_by(TicketAuditEvent.created_at, TicketAuditEvent.id)
+            )
+            assignee = (
+                await db.execute(
+                    select(User.username, User.active)
+                    .join(Ticket, Ticket.assignee_id == User.id)
+                    .where(Ticket.sequence_id == 17)
+                )
+            ).one()
+            return [tuple(row) for row in rows], tuple(assignee)
+
+        events, assignee = read(loaded.url, reader)
+        assert events == [
+            ("assignment", "eblack", None, "eblack"),
+            ("status_change", None, "New", "Analysis"),
+            ("status_change", "eblack", "Analysis", "Ignored"),
+        ]
+        assert assignee == ("eblack", False)
 
 
 class TestEmbargoes:

@@ -275,7 +275,8 @@ _EMAILS: Final[frozendict[str, str]] = frozendict(
     {user.username: user.email for user in _USERS}
 )
 _INACTIVE: Final = "eblack"
-"""Takes `SNTL-9`, then is deactivated by the Ticket work (Tickets)."""
+"""Takes `SNTL-9` and ignores `SNTL-17`, then is deactivated by the Ticket
+work (Tickets)."""
 _BOT: Final = "security-scanner"
 """The bot account (Users), which adds the manual reference of `SNTL-10`."""
 _DEACTIVATION_REASON: Final = "example dataset"
@@ -2187,16 +2188,7 @@ class _Load:
                 caller=await self.caller(db, _INACTIVE),
             )
 
-        async def deactivate(db: AsyncSession) -> None:
-            await user_service.deactivate_user(
-                db,
-                self.user_ids[_INACTIVE],
-                acting_user_id=self.user_ids[_ADMIN],
-                reason=_DEACTIVATION_REASON,
-            )
-
         await self.run(take)
-        await self.run(deactivate)
         # SNTL-10
         await self.manual_reference(10, _SCANNER_REFERENCE, _BOT)
         # SNTL-11
@@ -2275,8 +2267,20 @@ class _Load:
         await self.eligibility_override(
             "fictional-kernel", _SP5_UPDATE, _LTSS_15_SP5, eligible=False
         )
-        # SNTL-17
-        await self.ignore(17, TicketIgnoreReason.NOT_SHIPPED, "bwilson")
+        # SNTL-17: `eblack` ignores the Ticket and is then deactivated, which
+        # unassigns `SNTL-9` and keeps `eblack` the assignee of the Ignored
+        # `SNTL-17`.
+        await self.ignore(17, TicketIgnoreReason.NOT_SHIPPED, _INACTIVE)
+
+        async def deactivate(db: AsyncSession) -> None:
+            await user_service.deactivate_user(
+                db,
+                self.user_ids[_INACTIVE],
+                acting_user_id=self.user_ids[_ADMIN],
+                reason=_DEACTIVATION_REASON,
+            )
+
+        await self.run(deactivate)
         # SNTL-18
         await self.add_package("fictional-openssh")
         await self.track_status("fictional-openssh", _SP7_UPDATE, affected, "asmith")
