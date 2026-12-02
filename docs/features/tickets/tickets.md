@@ -1388,9 +1388,12 @@ confidential tickets are excluded for unauthorized callers. See
 `docs/features/packages/package-model.md` (Search Packages Across
 Tickets).
 
-**Maintainer Workbench (`GET /api/v1/my/packages/*`)**:
-The maintainer workbench service applies canonical Ticket visibility to the
-same query results used for rows and totals. Ticket status determines workbench
+**Maintainer Workbench (`GET /api/v1/my/packages/*`,
+`GET /api/v1/users/{user}/packages/*`)**:
+The maintainer workbench service applies the caller's canonical Ticket
+visibility to the same query results used for rows and totals, whoever the
+workbench owner is (`docs/features/packages/maintainer.md`, User
+Identification and Ownership). Ticket status determines workbench
 participation only through the classification contract in
 `docs/features/packages/maintainer.md`; this specification does not define a
 second workbench predicate. For

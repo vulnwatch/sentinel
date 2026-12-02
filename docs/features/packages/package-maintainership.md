@@ -419,14 +419,15 @@ historical package association.
 
 ## Workbench Dependency
 
-The maintainer workbench identifies the authenticated caller by
+The maintainer workbench identifies its owner, the authenticated caller or the
+user whose workbench another user reads, by
 `TicketPackageMaintainer.user_id`, not by email or group membership. One
 association supplies ownership for all tracks under the included package
 occurrence. A workbench row additionally requires that exact track to satisfy
 the owning classification and actionability contract; an association through a
 different same-named package occurrence, an excluded package, or only a
-different Ticket never qualifies. The canonical Ticket visibility predicate is
-also applied independently to the same candidate set.
+different Ticket never qualifies. The canonical Ticket visibility predicate of
+the caller is also applied independently to the same candidate set.
 The workbench's endpoint, query, response, Ticket-status, and actionability
 contracts remain owned by `docs/features/packages/maintainer.md`.
 

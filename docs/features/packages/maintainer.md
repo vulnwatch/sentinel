@@ -8,18 +8,26 @@ classifications for one Ticket. The workbench is package-centric: a
 Vulnerability Analyst can direct several maintainers to the same Ticket, and
 its per-Ticket view shows each of them only the work that they own.
 
+Every authenticated user can also read the pending, in-progress, and completed
+lists of another user's workbench (Another User's Workbench), so that an
+analyst who follows a fix, or a colleague who covers for a maintainer, sees
+what that user still has to deliver on the Tickets that the reader can see.
+
 The workbench is a current-state PostgreSQL projection. It does not reconstruct
 historical workflow chronology or make audit or external request history the
 authority for current classification.
 
 ## User Identification and Ownership
 
-The authenticated caller is identified by `User.id`. Workbench ownership for
-one row requires that same ID to have a persisted
-`TicketPackageMaintainer.user_id` association through the row's parent
-`TicketPackage`, with `TicketPackage.deleted_at IS NULL`. Runtime email or
-group matching, newly fetched SMELT data, and audit history are not ownership
-inputs.
+The **workbench owner** is the user whose work a workbench read returns: the
+authenticated caller for the operations under `/api/v1/my/packages/`, and the
+user that the path identifies for the operations under
+`/api/v1/users/{user}/packages/` (Another User's Workbench). The owner is
+identified by `User.id`. Workbench ownership for one row requires that ID to
+have a persisted `TicketPackageMaintainer.user_id` association through the
+row's parent `TicketPackage`, with `TicketPackage.deleted_at IS NULL`. Runtime
+email or group matching, newly fetched SMELT data, and audit history are not
+ownership inputs.
 
 One association is package-wide and applies to every track under its included
 `TicketPackage`, regardless of `workflow_type`, reference, or which person
@@ -31,13 +39,23 @@ visibility until restored.
 Every workbench candidate independently satisfies both:
 
 1. the canonical Ticket visibility predicate in
-   `docs/features/identity/rbac.md`; and
-2. the caller-owned included-package predicate above.
+   `docs/features/identity/rbac.md`, evaluated for the authenticated caller;
+   and
+2. the owner's included-package predicate above.
 
 Neither predicate substitutes for the other. Maintainership grants no
 capability, and another visibility branch does not make an unmaintained package
-the caller's work. A caller with no qualifying package association receives
+the owner's work. An owner with no qualifying package association yields
 empty results after any required Ticket accessibility check succeeds.
+
+Visibility is always the caller's, never the owner's. A row that a user owns is
+always visible to that user, because its included-package association is that
+user's maintainership branch of the canonical predicate. A read of another
+user's workbench therefore returns exactly the rows of that user's own
+workbench whose Ticket the caller can see; a Ticket that only the owner can
+see, such as a confidential Ticket that the owner sees through maintainership,
+contributes no row and no count. When the caller is the owner, the visibility
+predicate removes no owned row.
 
 ## Workbench Row and Privacy Contract
 
@@ -170,7 +188,8 @@ workflows.
 
 ## Shared Global-List Query Contract
 
-The pending, in-progress, and completed endpoints share these query parameters:
+The pending, in-progress, and completed endpoints of the caller's own
+workbench and of another user's workbench share these query parameters:
 
 | Parameter | Type | Default | Contract |
 |---|---|---|---|
@@ -207,17 +226,19 @@ Each global list returns the standard paginated envelope:
 ```
 
 Rows, `meta.total`, ordering, and page slicing derive from the same
-caller-visible, caller-owned candidate set and the same `evaluation_date`.
+caller-visible, owner-owned candidate set and the same `evaluation_date`.
 Visibility and Product-eligibility checks occur in PostgreSQL before counting
 and pagination; no Python post-filter may remove rows from a broad page.
 
 ## API Endpoints
 
-All four endpoints use mandatory authentication, receive the authenticated User
-ID and request-resolved effective scope, capture one UTC evaluation instant and
-its `evaluation_date`, and
-delegate model-aware query construction to `package_service`. Handlers do not
-construct ORM predicates or perform response fan-out queries.
+Every endpoint below uses mandatory authentication, receives the authenticated
+User ID and request-resolved effective scope, captures one UTC evaluation
+instant and its `evaluation_date`, and delegates model-aware query
+construction to `package_service`. Handlers do not construct ORM predicates or
+perform response fan-out queries. The endpoints under `/api/v1/my/packages/`
+read the caller's own work; those under `/api/v1/users/{user}/packages/` read
+the work of the user that the path identifies (Another User's Workbench).
 
 ### Pending Packages
 
@@ -303,13 +324,96 @@ including `New`, `Ignored`, `Duplicated`, or a Ticket with no caller-maintained
 included package — returns 200 with all three arrays empty. The endpoint has no
 status-specific response union, `error_state`, or `no_packages` outcome.
 
+### Another User's Workbench
+
+The three endpoints below return the pending, in-progress, and completed work
+of the user that `{user}` identifies, the workbench owner (User Identification
+and Ownership), restricted to the Tickets that the caller can see. Each one
+returns the same classification, workbench items, shared global-list query
+parameters, sorting, pagination, and paginated envelope as the caller's own
+list of the same classification, and delegates to the same `package_service`
+operation with the resolved user as owner. When `{user}` identifies the
+caller, each endpoint returns exactly what the caller's own list returns.
+
+`{user}` accepts a User UUID or an exact username (`docs/api-spec.md`, User
+Identifier Resolution). The handler resolves it through
+`user_service.resolve_user_identifier()` before the workbench read; a value
+that matches no user returns `404 USER_NOT_FOUND`. `me` is a reserved
+username, so `/api/v1/users/me/packages/...` matches no user and returns that
+`404`: the caller's own work is under `/api/v1/my/packages/`.
+
+The owner's current state does not change the result. An inactive user's work
+is returned as an active user's is, because deactivation deletes no
+association (`docs/features/packages/package-maintainership.md`, Add-only
+acquisition). A user without a qualifying association, or whose work lies only
+on Tickets that the caller cannot see, yields an empty page with `meta.total`
+`0`.
+
+Another user's work on one Ticket has no operation: the package tree of a
+Ticket names the maintainers of each of its packages (`PackageDetail.maintainers`
+in `docs/features/tickets/tickets.md`).
+
+#### Another User's Pending Packages
+
+```http
+GET /api/v1/users/{user}/packages/pending
+```
+
+**`Access: Authenticated`**
+
+Returns the owner's tracks satisfying [Pending](#pending). Delegates to
+`package_service.list_maintainer_pending_work()`.
+
+**Error responses**:
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
+
+#### Another User's In-Progress Packages
+
+```http
+GET /api/v1/users/{user}/packages/in-progress
+```
+
+**`Access: Authenticated`**
+
+Returns the owner's tracks satisfying [In Progress](#in-progress). Delegates to
+`package_service.list_maintainer_in_progress_work()`.
+
+**Error responses**:
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
+
+#### Another User's Completed Packages
+
+```http
+GET /api/v1/users/{user}/packages/completed
+```
+
+**`Access: Authenticated`**
+
+Returns the owner's tracks satisfying [Completed](#completed). Delegates to
+`package_service.list_maintainer_completed_work()`.
+
+**Error responses**:
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
+
 ## Consistency, Side Effects, and Performance
 
 Each list or per-Ticket result is assembled from one coherent PostgreSQL
 observation. A concurrent confidentiality change, grant revocation, package
 exclusion, or removal of another qualifying visibility path may be observed
 entirely before or after that observation, but cannot produce rows, totals, or
-arrays assembled across incompatible visibility states.
+arrays assembled across incompatible visibility states. The resolution of
+`{user}` of Another User's Workbench precedes that observation and only
+selects the owner's immutable `User.id`; the rows and total of the list still
+derive from one observation.
 
 These are read-only operations. They acquire no mutation lock, write no row,
 create no audit event, enqueue no task, perform no external or Redis I/O, and do
@@ -320,15 +424,30 @@ queries.
 
 ## Security and Privacy
 
-- Mandatory authentication identifies the workbench owner; no capability is
-  required.
-- Canonical Ticket visibility and persisted maintainership ownership are
-  independent mandatory predicates for every returned row.
+- Mandatory authentication identifies the caller, who is the workbench owner
+  under `/api/v1/my/packages/`; no capability is required for any endpoint.
+- Canonical Ticket visibility of the caller and persisted maintainership
+  ownership of the owner are independent mandatory predicates for every
+  returned row.
 - Missing and inaccessible per-Ticket locators are indistinguishable before
   status, ownership, or package data is projected.
 - Responses expose no maintainer identity, personal identifier, group, source
   payload, SMELT provenance, or internal Ticket UUID.
 - `SNTL-{n}` is the only Ticket identity in paths and response items.
+
+> **Design note — another user's work is readable by every user**: a row of
+> another user's workbench projects only what the caller can already read on
+> each Ticket that the caller can see. The package tree names the maintainers
+> of every package and carries each track's affectedness, delivery,
+> actionability, Product eligibility, and milestones
+> (`docs/features/tickets/tickets.md`, Shared Sub-Schemas), and the
+> `maintainer` filter of List Tickets lists each user's Tickets
+> (`docs/features/packages/package-maintainership.md`, Design note —
+> maintainers are named). A capability would therefore restrict only the
+> convenience of the view, not the information, and would exclude the users
+> without a role who maintain packages and cover for one another. The
+> classification adds no chronology: no completion time or waiting duration
+> (Workbench Row and Privacy Contract).
 
 ## Dependencies
 
@@ -340,6 +459,8 @@ queries.
 - `docs/features/tickets/tickets.md` — Ticket lifecycle and severity resolution
 - `docs/features/identity/rbac.md` — canonical Ticket visibility predicate and
   authenticated endpoint map
+- `docs/features/identity/user-service.md` — `resolve_user_identifier()` for
+  the `{user}` of Another User's Workbench
 - `docs/features/packages/ibs-submission-tracking.md` — separate correlated IBS
   request-action read surfaces
 - `docs/features/tickets/ticket-deadlines.md` — submission deadline and

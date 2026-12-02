@@ -1090,7 +1090,12 @@ two maintainers. The maintainer workbenches
 | `dbrown` | `SNTL-11` (`fles-16.0`), `SNTL-12` (`fictional-openssl`) | `SNTL-13`, `SNTL-18` | `SNTL-14` |
 | `ghill` | `SNTL-12` (`fictional-openssl` and `fictional-zlib`) | `SNTL-26` | — |
 
-`dbrown` sees the confidential `SNTL-18` through maintainership.
+`dbrown` sees the confidential `SNTL-18` through maintainership. Another
+user who reads the workbench of `dbrown` (`docs/features/packages/maintainer.md`,
+Another User's Workbench) sees only the rows of the Tickets that they can see
+themselves: the In progress of `dbrown` holds `SNTL-13` and `SNTL-18` for
+`asmith`, through the effective scope `all`, and for `cwhite`, through the
+access grant, but only `SNTL-13` for `ghill` and `hgray`.
 
 ### IBS Requests
 
