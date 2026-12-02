@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.31.0](https://github.com/vulnwatch/sentinel/compare/v0.30.0...v0.31.0) (2026-12-02)
+
+
+### Features
+
+* list the users who are the assignee of a visible Ticket ([#1426](https://github.com/vulnwatch/sentinel/issues/1426)) ([35e0ca5](https://github.com/vulnwatch/sentinel/commit/35e0ca5dab710d7d8ce9aa05f27070036ec04cd5))
+* read the maintainer workbench of another user ([#1429](https://github.com/vulnwatch/sentinel/issues/1429)) ([43fc9c4](https://github.com/vulnwatch/sentinel/commit/43fc9c404ea1271650a3fc63b6eb51f598a82de0)), closes [#1424](https://github.com/vulnwatch/sentinel/issues/1424)
+
+
+### Bug Fixes
+
+* make the no-retry policy of the application Redis clients explicit ([#1417](https://github.com/vulnwatch/sentinel/issues/1417)) ([29849d0](https://github.com/vulnwatch/sentinel/commit/29849d03eb47ccd084cd7d8e310784bb83b4e309))
+
+
+### Dependencies
+
+* **deps:** refresh the lock and drop the redis 8.1.0 exclusion ([#1410](https://github.com/vulnwatch/sentinel/issues/1410)) ([ca58166](https://github.com/vulnwatch/sentinel/commit/ca5816660a8d4ebb874201405b39124970f9ea33)), closes [#1409](https://github.com/vulnwatch/sentinel/issues/1409)
+* **deps:** Update dependency swagger-ui-dist to v5.36.0 ([#1412](https://github.com/vulnwatch/sentinel/issues/1412)) ([eab2612](https://github.com/vulnwatch/sentinel/commit/eab26126a274ada95c42b5a4fde46b6f119d0f34))
+
 ## [0.30.0](https://github.com/vulnwatch/sentinel/compare/v0.29.0...v0.30.0) (2026-11-30)
 
 
