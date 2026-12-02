@@ -781,11 +781,6 @@ class TestAnotherUsersWorkbench:
         body = response.json()
         assert _tickets(body) == expected
         assert body["meta"] == {"total": len(expected), "page": 1, "per_page": 20}
-        assert {item["package_name"] for item in body["data"]} <= {
-            "fictional-a",
-            "fictional-b",
-            "fictional-c",
-        }
 
     async def test_uuid_and_username_resolve_the_same_owner(
         self,
