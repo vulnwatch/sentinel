@@ -2,32 +2,36 @@
 
 See `docs/features/packages/maintainer.md` (API Endpoints > Pending
 Packages, In-Progress Packages, Completed Packages, Package Details for
-Ticket) for the authoritative endpoint contracts.
+Ticket, Another User's Workbench) for the authoritative endpoint
+contracts.
 Handlers stay thin: they authenticate the caller (no capability is
-required), capture the request's single evaluation instant and its UTC
-date (`docs/features/tickets/ticket-deadlines.md`, Evaluation Instant),
-delegate the protected read to `package_service`, and map results and
-`TicketNotFoundError` to HTTP. No business logic or database query lives
-here.
+required), resolve the `{user}` of another user's workbench through
+`user_service`, capture the request's single evaluation instant and its
+UTC date (`docs/features/tickets/ticket-deadlines.md`, Evaluation
+Instant), delegate the protected read to `package_service`, and map
+results, `TicketNotFoundError`, and `UserNotFoundError` to HTTP. No
+business logic or database query lives here.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     AuthenticatedTicketCaller,
     TicketIdPath,
     ticket_not_found_error,
+    user_not_found_error,
 )
 from app.core.enums import MaintainerWorkSortField, SortOrder
-from app.core.exceptions import TicketNotFoundError
+from app.core.exceptions import TicketNotFoundError, UserNotFoundError
 from app.database import DatabaseSession
 from app.schemas.common import PaginationMeta
 from app.schemas.errors import ErrorResponse
@@ -37,7 +41,7 @@ from app.schemas.maintainer import (
     MaintainerWorkItem,
     MaintainerWorkListResponse,
 )
-from app.services import package_service
+from app.services import package_service, user_service
 from app.services.packages.maintainer_workbench import (
     MaintainerWorkItem as WorkItemProjection,
 )
@@ -148,11 +152,14 @@ async def _list_work(
     db: AsyncSession,
     caller: TicketCaller,
     query: _WorkbenchListQuery,
+    *,
+    owner_user_id: uuid.UUID,
 ) -> MaintainerWorkListResponse:
     evaluation_instant, evaluation_date = _evaluation()
     result = await operation(
         db,
         caller=caller,
+        owner_user_id=owner_user_id,
         evaluation_date=evaluation_date,
         evaluation_instant=evaluation_instant,
         package=query.package,
@@ -195,7 +202,11 @@ async def list_pending_packages(
     """Pending Packages — see `docs/features/packages/maintainer.md`
     (Pending Packages)."""
     return await _list_work(
-        package_service.list_maintainer_pending_work, db, caller, query
+        package_service.list_maintainer_pending_work,
+        db,
+        caller,
+        query,
+        owner_user_id=caller.user_id,
     )
 
 
@@ -218,7 +229,11 @@ async def list_in_progress_packages(
     """In-Progress Packages — see `docs/features/packages/maintainer.md`
     (In-Progress Packages)."""
     return await _list_work(
-        package_service.list_maintainer_in_progress_work, db, caller, query
+        package_service.list_maintainer_in_progress_work,
+        db,
+        caller,
+        query,
+        owner_user_id=caller.user_id,
     )
 
 
@@ -240,7 +255,11 @@ async def list_completed_packages(
     """Completed Packages — see `docs/features/packages/maintainer.md`
     (Completed Packages)."""
     return await _list_work(
-        package_service.list_maintainer_completed_work, db, caller, query
+        package_service.list_maintainer_completed_work,
+        db,
+        caller,
+        query,
+        owner_user_id=caller.user_id,
     )
 
 
@@ -297,4 +316,150 @@ async def get_ticket_package_work(
             in_progress=[_serialize_item(item) for item in work.in_progress],
             completed=[_serialize_item(item) for item in work.completed],
         )
+    )
+
+
+# ---------------------------------------------------------------------------
+# Another User's Workbench (maintainer.md, API Endpoints > Another User's
+# Workbench)
+#
+# `/users/{user}/packages/...` declares no literal sibling at the `{user}`
+# position; `me` is a reserved username and matches no user, so
+# `/users/me/packages/...` returns `404 USER_NOT_FOUND` like any unknown
+# user (`docs/api-spec.md`, User Identifier Resolution).
+# ---------------------------------------------------------------------------
+
+WorkbenchOwnerPath = Annotated[
+    str,
+    Path(
+        description=(
+            "The workbench owner: a User UUID or an exact, case-sensitive "
+            "username. A value that matches no user, including `me`, returns "
+            "`404 USER_NOT_FOUND`."
+        ),
+        examples=["jdoe"],
+    ),
+]
+"""The `{user}` path parameter of Another User's Workbench.
+
+Deliberately an unconstrained string: every value reaches
+`user_service.resolve_user_identifier()`, so an unknown value returns
+`404 USER_NOT_FOUND`, never `422`. The only exception is a value
+containing U+0000, which the app-wide `reject_inadmissible_request_input`
+dependency rejects with `422` first (`docs/api-spec.md`, Inadmissible
+Characters in Request Input).
+"""
+
+_USER_NOT_FOUND_RESPONSES: dict[int | str, dict[str, Any]] = {
+    404: {
+        "model": ErrorResponse,
+        "description": "`USER_NOT_FOUND`: no user matches the given UUID or username.",
+    },
+}
+
+_OWNER_LIST_DESCRIPTION_SUFFIX = (
+    " Each item is one exact package track whose Ticket is visible to the "
+    "caller and whose included package the user identified by `{user}` "
+    "maintains: that user's own list of the same classification, restricted "
+    "to the Tickets that the caller can see. The user is resolved by UUID or "
+    "exact, case-sensitive username; an inactive user's work is returned. "
+    "Supports an exact `package` filter, sorting, and pagination. "
+    "Authenticated; no capability is required."
+)
+
+
+async def _list_owner_work(
+    operation: _ListOperation,
+    user: str,
+    db: AsyncSession,
+    caller: TicketCaller,
+    query: _WorkbenchListQuery,
+) -> MaintainerWorkListResponse:
+    """Resolve `{user}` before the workbench read, then list its work.
+
+    The resolution only selects the owner's immutable `User.id`; the rows
+    and total still derive from the one statement of the list
+    (maintainer.md, Consistency, Side Effects, and Performance).
+    """
+    try:
+        owner = await user_service.resolve_user_identifier(db, user)
+    except UserNotFoundError:
+        raise user_not_found_error() from None
+    return await _list_work(operation, db, caller, query, owner_user_id=owner.id)
+
+
+@router.get(
+    "/users/{user}/packages/pending",
+    response_model=MaintainerWorkListResponse,
+    summary="List another user's pending packages",
+    description=(
+        "Returns the pending tracks of the user that `{user}` identifies: "
+        "Ticket in `analysis` or `analyzed`, track actionable and `affected` "
+        "with delivery `pending`, and at least one actionable eligible "
+        "Product." + _OWNER_LIST_DESCRIPTION_SUFFIX
+    ),
+    responses=_USER_NOT_FOUND_RESPONSES,
+)
+async def list_user_pending_packages(
+    user: WorkbenchOwnerPath,
+    db: DatabaseSession,
+    caller: AuthenticatedTicketCaller,
+    query: WorkbenchListQuery,
+) -> MaintainerWorkListResponse:
+    """Another User's Pending Packages — see
+    `docs/features/packages/maintainer.md` (Another User's Pending
+    Packages)."""
+    return await _list_owner_work(
+        package_service.list_maintainer_pending_work, user, db, caller, query
+    )
+
+
+@router.get(
+    "/users/{user}/packages/in-progress",
+    response_model=MaintainerWorkListResponse,
+    summary="List another user's in-progress packages",
+    description=(
+        "Returns the in-progress tracks of the user that `{user}` identifies: "
+        "Ticket in `analysis` or `analyzed`, track actionable and `affected` "
+        "or `fixed` with delivery `in_progress`, and at least one actionable "
+        "eligible Product." + _OWNER_LIST_DESCRIPTION_SUFFIX
+    ),
+    responses=_USER_NOT_FOUND_RESPONSES,
+)
+async def list_user_in_progress_packages(
+    user: WorkbenchOwnerPath,
+    db: DatabaseSession,
+    caller: AuthenticatedTicketCaller,
+    query: WorkbenchListQuery,
+) -> MaintainerWorkListResponse:
+    """Another User's In-Progress Packages — see
+    `docs/features/packages/maintainer.md` (Another User's In-Progress
+    Packages)."""
+    return await _list_owner_work(
+        package_service.list_maintainer_in_progress_work, user, db, caller, query
+    )
+
+
+@router.get(
+    "/users/{user}/packages/completed",
+    response_model=MaintainerWorkListResponse,
+    summary="List another user's completed packages",
+    description=(
+        "Returns the completed tracks of the user that `{user}` identifies: "
+        "Ticket in `analysis`, `analyzed`, or `resolved`, track actionable "
+        "with delivery `released`." + _OWNER_LIST_DESCRIPTION_SUFFIX
+    ),
+    responses=_USER_NOT_FOUND_RESPONSES,
+)
+async def list_user_completed_packages(
+    user: WorkbenchOwnerPath,
+    db: DatabaseSession,
+    caller: AuthenticatedTicketCaller,
+    query: WorkbenchListQuery,
+) -> MaintainerWorkListResponse:
+    """Another User's Completed Packages — see
+    `docs/features/packages/maintainer.md` (Another User's Completed
+    Packages)."""
+    return await _list_owner_work(
+        package_service.list_maintainer_completed_work, user, db, caller, query
     )

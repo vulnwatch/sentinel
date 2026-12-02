@@ -68,6 +68,7 @@ DICT_MAPPINGS: Final[frozendict[tuple[str, str], str]] = frozendict(
     {
         ("app/api/openapi.py", "API_V1_RESPONSES"): _RESPONSES,
         ("app/api/v1/fetchers.py", "_NOT_FOUND_RESPONSE"): _RESPONSES,
+        ("app/api/v1/maintainer.py", "_USER_NOT_FOUND_RESPONSES"): _RESPONSES,
         ("app/api/v1/ticket_audit.py", "_TICKET_NOT_FOUND_RESPONSE"): _RESPONSES,
         ("app/api/v1/ticket_packages.py", "_NOT_MUTABLE_RESPONSE"): _RESPONSES,
         ("app/celery_app.py", "_BEAT_SCHEDULE"): "Celery `beat_schedule`",

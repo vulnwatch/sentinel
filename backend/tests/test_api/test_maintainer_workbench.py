@@ -3,13 +3,14 @@
 
 See docs/features/packages/maintainer.md (API Endpoints > Pending
 Packages, In-Progress Packages, Completed Packages, Package Details for
-Ticket; Workbench Row and Privacy Contract; Shared Global-List Query
-Contract), docs/features/identity/rbac.md (Endpoint Permission Map >
-Maintainer Operations: Authenticated), docs/api-spec.md (Global Responses,
-Maintainer Ticket Accessibility Check, Query Parameter Length Limit,
-Undeclared Query Parameters, Pagination, Sorting, Ticket Identifier
-Resolution), and docs/features/tickets/ticket-deadlines.md (Evaluation
-Instant, Actors and Phases). Classification, ordering, fan-out, deadline
+Ticket, Another User's Workbench; Workbench Row and Privacy Contract;
+Shared Global-List Query Contract), docs/features/identity/rbac.md
+(Endpoint Permission Map > Maintainer Operations: Authenticated),
+docs/api-spec.md (Global Responses, Maintainer Ticket Accessibility Check,
+Query Parameter Length Limit, Undeclared Query Parameters, Pagination,
+Sorting, Ticket Identifier Resolution, User Identifier Resolution), and
+docs/features/tickets/ticket-deadlines.md (Evaluation Instant, Actors and
+Phases). Classification, ordering, fan-out, deadline
 parity, bounded-query, read-only, and race coverage lives in
 tests/test_services/test_maintainer_workbench.py and
 test_maintainer_workbench_races.py; these tests cover the HTTP contract.
@@ -17,6 +18,8 @@ test_maintainer_workbench_races.py; these tests cover the HTTP contract.
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 from unittest.mock import AsyncMock
@@ -25,7 +28,7 @@ import pytest
 from fastapi import routing as fastapi_routing
 from fastapi.routing import APIRoute
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import maintainer as route
@@ -33,6 +36,7 @@ from app.core.enums import (
     DeliveryStatus,
     MaintainerWorkSortField,
     PackageStatus,
+    Role,
     Severity,
     SortOrder,
     TicketStatus,
@@ -43,7 +47,8 @@ from app.main import app
 from app.models.cve import CVE
 from app.models.ticket import Ticket
 from app.models.user import User
-from app.services import package_service
+from app.models.user_role import UserRole
+from app.services import package_service, user_service
 from tests.support.maintainer_workbench import (
     INELIGIBLE,
     INSTANT,
@@ -69,6 +74,13 @@ _SERVICES: Final = {
     "in_progress": "list_maintainer_in_progress_work",
     "completed": "list_maintainer_completed_work",
 }
+_OWNER_LISTS: Final = {
+    "pending": "/api/v1/users/{user}/packages/pending",
+    "in_progress": "/api/v1/users/{user}/packages/in-progress",
+    "completed": "/api/v1/users/{user}/packages/completed",
+}
+"""maintainer.md, Another User's Workbench."""
+_USER_NOT_FOUND: Final = {"code": "USER_NOT_FOUND", "detail": "User not found."}
 _TICKET_PATH: Final = "/api/v1/my/packages/tickets/{ticket_id}"
 _ALL_LISTS = pytest.mark.parametrize("classification", list(_LISTS))
 _ITEM_FIELDS: Final = {
@@ -649,6 +661,339 @@ class TestTicketAccessibility:
 
 
 # ---------------------------------------------------------------------------
+# Another user's workbench (maintainer.md, Another User's Workbench;
+# testing-strategy.md, Maintainer Workbench > Another user's workbench)
+# ---------------------------------------------------------------------------
+
+_ALL_OWNER_LISTS = pytest.mark.parametrize("classification", list(_OWNER_LISTS))
+RoleFactory = Callable[..., Awaitable[UserRole]]
+
+
+def _owner_url(classification: str, user: User | str) -> str:
+    identifier = user if isinstance(user, str) else user.username
+    return _OWNER_LISTS[classification].format(user=identifier)
+
+
+def _tickets(response_json: dict[str, Any]) -> list[str]:
+    return sorted(item["ticket_id"] for item in response_json["data"])
+
+
+@pytest.mark.e2e
+class TestAnotherUsersWorkbench:
+    async def _world(self, seed: WorkbenchSeed, target: User) -> dict[str, Ticket]:
+        """Target work in each classification; the in-progress row lies on a
+        confidential Ticket that only the target sees, through
+        maintainership."""
+        tickets = {
+            "pending": await seed.ticket(),
+            "in_progress": await seed.ticket(confidential=True),
+            "completed": await seed.ticket(),
+        }
+        await seed.work(target, ticket=tickets["pending"], name="fictional-a")
+        await seed.work(
+            target,
+            ticket=tickets["in_progress"],
+            name="fictional-b",
+            delivery=DeliveryStatus.IN_PROGRESS,
+        )
+        await seed.work(
+            target,
+            ticket=tickets["completed"],
+            name="fictional-c",
+            delivery=DeliveryStatus.RELEASED,
+        )
+        return tickets
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            _owner_url(classification, "jdoe")
+            for classification in ("pending", "in_progress", "completed")
+        ],
+    )
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            pytest.param({}, id="missing"),
+            pytest.param({"Authorization": "Bearer invalid-token"}, id="invalid"),
+        ],
+    )
+    async def test_missing_or_invalid_credentials_return_401_before_any_query(
+        self,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+        headers: dict[str, str],
+    ) -> None:
+        spies = {name: AsyncMock() for name in _SERVICES.values()}
+        for name, spy in spies.items():
+            monkeypatch.setattr(package_service, name, spy)
+        resolve = AsyncMock()
+        monkeypatch.setattr(user_service, "resolve_user_identifier", resolve)
+
+        response = await client.get(path, headers=headers)
+
+        assert response.status_code == 401
+        assert response.json() == UNAUTHENTICATED
+        resolve.assert_not_awaited()
+        for spy in spies.values():
+            spy.assert_not_awaited()
+
+    @_ALL_OWNER_LISTS
+    @pytest.mark.parametrize(
+        ("access", "sees_confidential"),
+        [
+            pytest.param(None, False, id="no-role"),
+            pytest.param(Role.RESTRICTED_ANALYST, False, id="non-confidential"),
+            pytest.param(Role.VULNERABILITY_ANALYST, True, id="scope-all"),
+            pytest.param("grant", True, id="explicit-grant"),
+            pytest.param("maintainer", True, id="other-package-maintainer"),
+        ],
+    )
+    async def test_rows_are_the_targets_work_on_the_tickets_the_caller_sees(
+        self,
+        authenticated_client: AsyncClient,
+        authenticated_user: User,
+        seed: WorkbenchSeed,
+        user_role_factory: RoleFactory,
+        clock: Clock,
+        classification: str,
+        access: Role | str | None,
+        sees_confidential: bool,
+    ) -> None:
+        """The target's own list restricted to the Tickets that the caller
+        can see; the confidential Ticket that only the target sees yields no
+        row and no count."""
+        target = await seed.user()
+        tickets = await self._world(seed, target)
+        confidential = tickets["in_progress"]
+        if isinstance(access, Role):
+            await user_role_factory(user_id=authenticated_user.id, role=access.value)
+        elif access == "grant":
+            await seed.grant(confidential, authenticated_user, target)
+        elif access == "maintainer":
+            await seed.work(
+                authenticated_user,
+                ticket=confidential,
+                name="fictional-readers",
+                delivery=DeliveryStatus.IN_PROGRESS,
+            )
+
+        response = await authenticated_client.get(_owner_url(classification, target))
+
+        hidden = classification == "in_progress" and not sees_confidential
+        expected = (
+            [] if hidden else [format_ticket_id(tickets[classification].sequence_id)]
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert _tickets(body) == expected
+        assert body["meta"] == {"total": len(expected), "page": 1, "per_page": 20}
+        assert {item["package_name"] for item in body["data"]} <= {
+            "fictional-a",
+            "fictional-b",
+            "fictional-c",
+        }
+
+    async def test_uuid_and_username_resolve_the_same_owner(
+        self,
+        authenticated_client: AsyncClient,
+        seed: WorkbenchSeed,
+        clock: Clock,
+    ) -> None:
+        target = await seed.user()
+        await self._world(seed, target)
+
+        by_uuid = await authenticated_client.get(_owner_url("pending", str(target.id)))
+        by_username = await authenticated_client.get(_owner_url("pending", target))
+
+        assert by_uuid.status_code == by_username.status_code == 200
+        assert by_uuid.json() == by_username.json()
+        assert by_uuid.json()["meta"]["total"] == 1
+
+    @_ALL_OWNER_LISTS
+    @pytest.mark.parametrize(
+        "identifier",
+        [
+            pytest.param(str(uuid.uuid4()), id="unknown-uuid"),
+            pytest.param("no-such-user", id="unknown-username"),
+            pytest.param("me", id="me"),
+        ],
+    )
+    async def test_an_unknown_user_returns_404_before_the_workbench_read(
+        self,
+        authenticated_client: AsyncClient,
+        authenticated_user: User,
+        seed: WorkbenchSeed,
+        monkeypatch: pytest.MonkeyPatch,
+        clock: Clock,
+        classification: str,
+        identifier: str,
+    ) -> None:
+        """`me` is a reserved username, not an alias of `/my/packages/*`:
+        the caller's own work exists yet is not returned."""
+        await self._world(seed, authenticated_user)
+        spy = AsyncMock()
+        monkeypatch.setattr(package_service, _SERVICES[classification], spy)
+
+        response = await authenticated_client.get(
+            _owner_url(classification, identifier)
+        )
+
+        assert response.status_code == 404
+        assert response.json() == _USER_NOT_FOUND
+        spy.assert_not_awaited()
+
+    @_ALL_OWNER_LISTS
+    async def test_the_resolved_owner_and_the_caller_reach_the_service(
+        self,
+        authenticated_client: AsyncClient,
+        authenticated_user: User,
+        seed: WorkbenchSeed,
+        monkeypatch: pytest.MonkeyPatch,
+        clock: Clock,
+        classification: str,
+    ) -> None:
+        """Ownership uses the resolved user; visibility uses the caller only.
+        The caller's own list passes the caller as owner."""
+        target = await seed.user()
+        received = _spy(monkeypatch, _SERVICES[classification])
+
+        await authenticated_client.get(_owner_url(classification, target))
+        await authenticated_client.get(_LISTS[classification])
+
+        assert [(c["owner_user_id"], c["caller"].user_id) for c in received] == [
+            (target.id, authenticated_user.id),
+            (authenticated_user.id, authenticated_user.id),
+        ]
+
+    @_ALL_OWNER_LISTS
+    @pytest.mark.parametrize(
+        "params",
+        [
+            pytest.param({}, id="defaults"),
+            pytest.param({"package": "fictional-b"}, id="package"),
+            pytest.param(
+                {"sort_by": "package", "sort_order": "asc", "page": 2, "per_page": 1},
+                id="package-asc-page-2",
+            ),
+            pytest.param(
+                {"sort_by": "submission_due_at", "sort_order": "desc", "per_page": 2},
+                id="due-desc",
+            ),
+            pytest.param({"page": 9, "per_page": 3}, id="beyond-last"),
+        ],
+    )
+    async def test_the_caller_as_owner_equals_the_callers_own_list(
+        self,
+        authenticated_client: AsyncClient,
+        authenticated_user: User,
+        seed: WorkbenchSeed,
+        clock: Clock,
+        classification: str,
+        params: dict[str, Any],
+    ) -> None:
+        """Same rows, total, and order for the same query parameters, which
+        proves that the handler forwards them."""
+        delivery = {
+            "pending": DeliveryStatus.PENDING,
+            "in_progress": DeliveryStatus.IN_PROGRESS,
+            "completed": DeliveryStatus.RELEASED,
+        }[classification]
+        for name, severity, created_at in (
+            ("fictional-a", Severity.LOW, RECENT),
+            ("fictional-b", Severity.CRITICAL, RECENT),
+            ("fictional-c", Severity.HIGH, INSTANT - timedelta(days=3)),
+        ):
+            await seed.work(
+                authenticated_user,
+                name=name,
+                severity=severity,
+                created_at=created_at,
+                confidential=name == "fictional-b",
+                delivery=delivery,
+            )
+
+        own = await authenticated_client.get(_LISTS[classification], params=params)
+        by_username = await authenticated_client.get(
+            _owner_url(classification, authenticated_user), params=params
+        )
+        by_uuid = await authenticated_client.get(
+            _owner_url(classification, str(authenticated_user.id)), params=params
+        )
+
+        assert own.status_code == by_username.status_code == by_uuid.status_code
+        assert own.status_code == 200
+        assert by_username.json() == own.json() == by_uuid.json()
+
+    @_ALL_OWNER_LISTS
+    @pytest.mark.parametrize(
+        ("params", "loc", "error_type"),
+        [
+            pytest.param({"page": 0}, "page", "greater_than_equal", id="page-zero"),
+            pytest.param(
+                {"per_page": 101}, "per_page", "less_than_equal", id="per-page-101"
+            ),
+            pytest.param({"sort_by": "days"}, "sort_by", "enum", id="sort-by-days"),
+            pytest.param({"sort_order": "up"}, "sort_order", "enum", id="sort-order"),
+        ],
+    )
+    async def test_invalid_pagination_and_sort_values_return_422(
+        self,
+        authenticated_client: AsyncClient,
+        authenticated_user: User,
+        monkeypatch: pytest.MonkeyPatch,
+        classification: str,
+        params: dict[str, Any],
+        loc: str,
+        error_type: str,
+    ) -> None:
+        spy = AsyncMock()
+        monkeypatch.setattr(package_service, _SERVICES[classification], spy)
+
+        response = await authenticated_client.get(
+            _owner_url(classification, authenticated_user), params=params
+        )
+
+        assert response.status_code == 422
+        body = response.json()
+        assert body["code"] == "VALIDATION_ERROR"
+        (error,) = body["errors"]
+        assert (error["loc"], error["type"]) == (["query", loc], error_type)
+        spy.assert_not_awaited()
+
+    @_ALL_OWNER_LISTS
+    @pytest.mark.parametrize("target_state", ["inactive", "without-associations"])
+    async def test_inactive_and_unassociated_targets(
+        self,
+        admin_client: AsyncClient,
+        seed: WorkbenchSeed,
+        db_session: AsyncSession,
+        clock: Clock,
+        classification: str,
+        target_state: str,
+    ) -> None:
+        """Deactivation deletes no association, so an inactive user's work is
+        returned; a user without an association has an empty page."""
+        target = await seed.user()
+        if target_state == "inactive":
+            tickets = await self._world(seed, target)
+            await db_session.execute(
+                update(User).where(User.id == target.id).values(active=False)
+            )
+            expected = [format_ticket_id(tickets[classification].sequence_id)]
+        else:
+            await self._world(seed, await seed.user())
+            expected = []
+
+        response = await admin_client.get(_owner_url(classification, target))
+
+        assert response.status_code == 200
+        assert _tickets(response.json()) == expected
+        assert response.json()["meta"]["total"] == len(expected)
+
+
+# ---------------------------------------------------------------------------
 # OpenAPI contract and privacy (maintainer.md, Workbench Row and Privacy
 # Contract; ticket-deadlines.md, Actors and Phases)
 # ---------------------------------------------------------------------------
@@ -694,6 +1039,45 @@ class TestOpenApiContract:
         }
         for path in (*_LISTS.values(), _TICKET_PATH):
             assert self._operation(path)["tags"] == ["Maintainer Operations"]
+
+    def test_another_users_workbench_is_exactly_the_three_lists(self) -> None:
+        routes = {
+            (context.path, method)
+            for context in fastapi_routing.iter_route_contexts(app.routes)
+            if isinstance(context.original_route, APIRoute)
+            and context.path is not None
+            and context.path.startswith("/api/v1/users/{user}/packages")
+            for method in (context.methods or set()) - {"HEAD", "OPTIONS"}
+        }
+
+        assert routes == {(path, "GET") for path in _OWNER_LISTS.values()}
+        for path in _OWNER_LISTS.values():
+            assert self._operation(path)["tags"] == ["Maintainer Operations"]
+
+    @pytest.mark.parametrize("classification", list(_OWNER_LISTS))
+    def test_another_users_lists_share_the_query_parameters_and_declare_404(
+        self, classification: str
+    ) -> None:
+        """The same query parameters and response as the caller's own list,
+        plus the `{user}` path parameter and its `404 USER_NOT_FOUND`."""
+        own = self._operation(_LISTS[classification])
+        operation = self._operation(_OWNER_LISTS[classification])
+        query = [p for p in operation["parameters"] if p["in"] == "query"]
+        path = [p for p in operation["parameters"] if p["in"] == "path"]
+        not_found = operation["responses"]["404"]
+
+        assert query == own["parameters"]
+        assert [(p["name"], p["required"]) for p in path] == [("user", True)]
+        # Unconstrained: every value reaches the resolution and its 404.
+        assert path[0]["schema"]["type"] == "string"
+        assert "pattern" not in path[0]["schema"]
+        assert "USER_NOT_FOUND" in not_found["description"]
+        assert self._ref(not_found["content"]["application/json"]["schema"]) == (
+            "ErrorResponse"
+        )
+        assert self._response_schema(_OWNER_LISTS[classification]) == (
+            "MaintainerWorkListResponse"
+        )
 
     @pytest.mark.parametrize("path", list(_LISTS.values()))
     def test_lists_declare_exactly_the_shared_query_parameters(self, path: str) -> None:
@@ -775,7 +1159,7 @@ class TestOpenApiContract:
             "ticket_uuid",
         ):
             assert forbidden not in item, forbidden
-        for path in (*_LISTS.values(), _TICKET_PATH):
+        for path in (*_LISTS.values(), *_OWNER_LISTS.values(), _TICKET_PATH):
             names = {p["name"] for p in self._operation(path)["parameters"]}
             assert not {"days", "waiting", "since", "released"} & names
         assert "/api/v1/my/packages" in texts
