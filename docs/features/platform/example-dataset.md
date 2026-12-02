@@ -406,7 +406,8 @@ Operations of the `Users` step, in this order:
    role has the `_manual` origin, and `security-scanner` is created with
    `bot = true`.
 
-The Ticket work deactivates `eblack` after `eblack` takes `SNTL-9` (Tickets).
+The Ticket work deactivates `eblack` after `eblack` takes `SNTL-9` and ignores
+`SNTL-17` (Tickets).
 `dbrown` and `ghill` hold no role: users without roles who maintain packages
 (Packages, Tracks, and Maintainers). `hgray` is the reader of the dataset, the
 read-only profile of `docs/features/identity/rbac.md` (Authenticated): a user
@@ -712,7 +713,7 @@ are visible to every authenticated user.
 | `SNTL-14` | `CVE-2099-0014` | Ingestion | `Resolved` | `asmith` | No | high |
 | `SNTL-15` | `CVE-2099-0015` | Ingestion | `Resolved` | `bwilson` | No | medium |
 | `SNTL-16` | `CVE-2099-0016` | Ingestion | `Resolved` | `asmith` | No | medium |
-| `SNTL-17` | `CVE-2099-0017` | Ingestion | `Ignored` with the reason `not_shipped` | `bwilson` | No | medium |
+| `SNTL-17` | `CVE-2099-0017` | Ingestion | `Ignored` with the reason `not_shipped` | `eblack`, inactive | No | medium |
 | `SNTL-18` | `CVE-2099-0018` | `asmith` | `Analysis` | `asmith` | Yes, with a coordinated release date `T + 14d` and an access grant to `cwhite` | critical |
 | `SNTL-19` | `CVE-2099-0019` | `bwilson` | `Analysis` | `bwilson` | Yes, without access grant | high |
 | `SNTL-20` | `CVE-2099-0020` | `cwhite` | `Analysis` | `cwhite` | No | medium |
@@ -769,7 +770,7 @@ named user is a system operation (Attribution).
 
 | Ticket | Operations |
 |---|---|
-| `SNTL-9` | `eblack` takes the Ticket: `assign_ticket()` with `eblack` as acting user and assignee. `jdoe` deactivates `eblack` with the reason `example dataset`, which unassigns the Ticket and keeps its status (`docs/features/identity/user-service.md`, `deactivate_user()`) |
+| `SNTL-9` | `eblack` takes the Ticket: `assign_ticket()` with `eblack` as acting user and assignee |
 | `SNTL-10` | `security-scanner` adds the manual reference of `SNTL-10` (References) |
 | `SNTL-11` | `bwilson` adds `fictional-curl` (Packages, Tracks, and Maintainers). `bwilson` sets the `fles-16.0` track to `AFFECTED`. `bwilson` adds the eleven further packages of `SNTL-11`, in the order of their table |
 | `SNTL-12` | `bwilson` assigns the Ticket to `asmith`. `bwilson` sets the priority override `P1`. `asmith` adds, edits, and deletes the manual references of `SNTL-12` (References). `asmith` adds `fictional-openssl` and `fictional-zlib`, sets the track of each to `AFFECTED`, and adds the SUSE assessment |
@@ -777,7 +778,7 @@ named user is a system operation (Attribution).
 | `SNTL-14` | `asmith` adds `fictional-libxml`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-14` are applied in order. Track release detection sets the track to `FIXED`. Product release detection confirms the release of `Server 15 SP7` at `T − 2d` with the advisory `SUSE-SU-2099:0001-1` |
 | `SNTL-15` | `bwilson` adds `fictional-sudo`, sets the `fles-16.0` track to `NOT_AFFECTED`, the `SUSE:FLES-15-SP4:Update` track to `WONT_FIX`, and the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, and adds the SUSE assessment |
 | `SNTL-16` | `asmith` adds `fictional-kernel`, sets the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, excludes the `SUSE:FLES-15-SP4:Update` track, and excludes `Server 15 SP7` from the `SUSE:FLES-15-SP5:Update` track. `asmith` adds `fictional-kernel-firmware` and excludes it, then adds `fictional-kernel-compat`. `asmith` excludes and restores `fictional-kernel-compat`, then excludes and restores the `SUSE:FLES-15-SP3:Update` track of `fictional-kernel`, then excludes and restores `Server 15 SP3` on that track. `asmith` adds the SUSE assessment, then sets the eligibility override `eligible = false` on `Server LTSS 15 SP5` of the `SUSE:FLES-15-SP5:Update` track |
-| `SNTL-17` | `bwilson` ignores the Ticket with the reason `not_shipped` |
+| `SNTL-17` | `eblack` ignores the Ticket with the reason `not_shipped`. `jdoe` then deactivates `eblack` with the reason `example dataset`, which unassigns `SNTL-9` and keeps its status, and keeps `eblack` the assignee of the `Ignored` `SNTL-17` (`docs/features/identity/user-service.md`, `deactivate_user()`) |
 | `SNTL-18` | `asmith` adds `fictional-openssh` and sets its track to `AFFECTED`. The IBS observations of `SNTL-18` are applied in order. `asmith` grants access to `cwhite`, then grants access to `security-scanner` and revokes it |
 | `SNTL-19` | `bwilson` makes the Ticket confidential |
 | `SNTL-21` | `bwilson` changes the title of the Ticket to `Fictional heap overflow in fictional-lz4` |
@@ -852,12 +853,17 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
 `SNTL-8`, `SNTL-17`, `SNTL-25`, and `SNTL-28` are the `Ignored` Tickets, one
 for each ignore reason (`docs/features/tickets/tickets.md`, Ignore Reason): the
 ingestion of the rejected `CVE-2099-0008` ignores `SNTL-8` with
-`cve_rejected`, the ignores of `bwilson` and `asmith` record `not_shipped` and
+`cve_rejected`, the ignores of `eblack` and `asmith` record `not_shipped` and
 `other`, and the ingestion of `CVE-2099-0026` ignores `SNTL-28` with
 `cna_policy`. Each of the two ignores by a user first assigns its unassigned
 `New` Ticket to the user who ignores it
 (`docs/features/tickets/tickets.md`, Auto-Assignment on Unassigned Tickets);
-the two automatic ignores leave their Tickets unassigned.
+the two automatic ignores leave their Tickets unassigned. The deactivation of
+`eblack` that follows clears only the assignments of Tickets in `New`,
+`Analysis`, or `Analyzed`, so the inactive `eblack` remains the assignee of
+`SNTL-17`, and List Ticket Assignees (`docs/features/tickets/tickets.md`)
+lists an inactive user: `asmith`, `bwilson`, `cwhite`, and `eblack` for the
+reader `hgray`.
 
 ### Aged Tickets
 

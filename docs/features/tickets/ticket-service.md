@@ -3,7 +3,8 @@
 ## Purpose
 
 Centralize Ticket reads, lifecycle operations, and cross-domain Ticket
-compositions — listing, detail assembly, creation, the Ticket's own title and
+compositions — listing, the assignees of the visible Tickets, detail
+assembly, creation, the Ticket's own title and
 description, CVE association, assignment and self-unassignment, priority
 override, manual-zone entry and exit, and confidentiality management,
 including the Coordinated Release Date — in a single service module
@@ -160,6 +161,7 @@ committed post-state.
 | `services/cve_service.py` | `ticket_service` calls the lock-aware form of `ensure_cve_exists()` to resolve, create, and lock the CVE root for creation and association. `cve_service` in turn calls `create_ticket()` and other lifecycle compositions from `upsert_cve()` (see `cve-service.md`, Relationship with other modules); the Python import mechanism that keeps this mutual dependency cycle-safe is an implementation choice |
 | `services/cvss.py` | No direct dependency. CVSS resolution is delegated through `ticket_mutations.recalculate_cvss_chain()` where this service requires it |
 | `services/ticket_priority.py` | `list_tickets()` and `get_ticket_detail()` derive the automatic priority basis through `classify_exploitation()`; `ticket_service` never reimplements the classification |
+| `services/user_service.py` | `ticket_service` reuses the composable User matching form of `resolve_user_identifier()` for the `assignee` and `maintainer` filters of `list_tickets()` and the composable search condition of `list_users()` for `list_ticket_assignees()`, so neither matching policy is reimplemented (`docs/features/identity/user-service.md`) |
 
 ## Scope Boundary
 
@@ -445,6 +447,44 @@ Rows, total, resolved users and severity, sorting, and pagination derive from
 one coherent PostgreSQL observation. A concurrent commit may be observed
 entirely before or entirely after that view, never as a count/page mismatch
 assembled from incompatible views.
+
+### `list_ticket_assignees()`
+
+The consumer operation behind List Ticket Assignees
+([tickets.md](tickets.md#list-ticket-assignees)). It accepts
+`db: AsyncSession`, caller information, an optional `search: str`, a
+positive `page`, and `per_page` from 1 through 100. The result contains the
+User reference projections of the page plus `total`, `page`, and `per_page`.
+Its behavior is:
+
+1. Select the candidate users: each User whose `id` is the `assignee_id` of
+   at least one Ticket that satisfies the canonical visibility predicate for
+   the caller, whatever the status and confidentiality of that Ticket. Each
+   candidate is selected once, however many visible Tickets it is the
+   assignee of, and an unassigned Ticket contributes nothing.
+2. When `search` is supplied, keep the candidates that the search condition
+   of the user directory matches (`docs/features/identity/user-service.md`,
+   `list_users()`), applied unchanged, so that both reads find the same users
+   for the same term.
+3. Order by `username` in ascending Unicode code-point order, independent of
+   database collation, with `User.id` as the final tie-breaker; compute
+   `total` after the search and before page slicing; and return the requested
+   page. A page beyond the last is an empty collection with the correct
+   total, and a caller who sees no assigned Ticket receives an empty
+   collection with `total = 0`.
+4. Project each user as the complete current User reference (`id`,
+   `username`, nullable `full_name`, current `active`, current `bot`, and
+   current `avatar_url`).
+
+The candidate set, the search, the projections, the count, the order, and the
+page derive from one coherent PostgreSQL observation, with the guarantee of
+`list_tickets()`: a result never lists or counts a user selected through a
+Ticket after the caller lost visibility of it, and never combines a count and
+a page from incompatible views.
+
+The operation raises `ValueError` before any query for `page < 1` or
+`per_page` outside 1–100, which the API rejects earlier with
+`422 VALIDATION_ERROR`. Database exceptions propagate unchanged.
 
 ### `get_ticket_detail()`
 

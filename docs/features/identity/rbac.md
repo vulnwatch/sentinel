@@ -213,6 +213,7 @@ Confidential Ticket Visibility). Authenticated access covers:
 - View the user directory (list and detail; the complete user profile requires
   `manage_users`)
 - View tickets, CVEs, CNAs, products, packages, and ticket package trees
+- View the users who are the assignee of a ticket that the user can see
 - Search the names of the source packages that SMELT maintains
 - View ticket references, CVSS assessments, and submission/release requests
 - Calculate the Base score of a CVSS vector without storing it
@@ -330,6 +331,7 @@ no response to a caller that the operation does not already admit.
 | View the access grants of a confidential ticket | Authenticated |
 | View the user directory (list and detail) | Authenticated |
 | View tickets / CVEs | Authenticated |
+| View the users who are the assignee of a visible ticket | Authenticated |
 | View CNAs | Authenticated |
 | View packages and ticket package trees | Authenticated |
 | View products | Authenticated |
@@ -588,6 +590,7 @@ here with the required authorization level and a link to the owning spec.
 | Method | Endpoint | Authorization | Owning Spec |
 |--------|----------|---------------|-------------|
 | GET | `/api/v1/tickets` | Authenticated | [tickets](../tickets/tickets.md#list-tickets) |
+| GET | `/api/v1/tickets/assignees` | Authenticated | [tickets](../tickets/tickets.md#list-ticket-assignees) |
 | GET | `/api/v1/tickets/{ticket_id}` | Authenticated | [tickets](../tickets/tickets.md#get-ticket) |
 | POST | `/api/v1/tickets` | `create_ticket` †manage_confidentiality | [tickets](../tickets/tickets.md#create-ticket) |
 | PATCH | `/api/v1/tickets/{ticket_id}` | `triage_ticket` | [tickets](../tickets/tickets.md#update-ticket) |

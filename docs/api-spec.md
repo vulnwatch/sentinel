@@ -1350,6 +1350,15 @@ normalization, sign handling, or zero-padding normalization. Lowercase prefixes,
 leading or trailing whitespace, `SNTL-0`, signed values, padded values such as
 `SNTL-0042`, overflow, UUIDs, and every other shape are malformed.
 
+`GET /api/v1/tickets/assignees`
+([tickets.md](features/tickets/tickets.md#list-ticket-assignees)) takes
+precedence over `GET /api/v1/tickets/{ticket_id}`. Its literal segment lies
+outside the canonical grammar, so the static route shadows no Ticket; every
+literal path segment added at the position of `{ticket_id}` MUST likewise
+lie outside that grammar. A path that places such a segment under another
+`{ticket_id}` route, such as `/api/v1/tickets/assignees/audit-log`, keeps
+the outcome of a malformed locator.
+
 For a Ticket path, syntax parsing and database resolution deliberately share
 the scoped not-found contract: malformed, missing, and inaccessible values all
 produce `404 TICKET_NOT_FOUND`. The pure grammar/range parser may live in Core;

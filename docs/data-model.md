@@ -1096,8 +1096,10 @@ See `docs/features/tickets/tickets.md` for the full ticket specification.
   `_unassign_ineligible_tickets()`, which run while the target User is locked
   (see
   `docs/features/identity/user-service.md`), the deactivation-preview
-  `tickets_count`, and the Ticket-list `assignee` filter. It is not partial, so
-  it also serves `assignee=none`.
+  `tickets_count`, the Ticket-list `assignee` filter, and List Ticket
+  Assignees (`docs/features/tickets/tickets.md`), which tests for each
+  candidate User whether a visible Ticket has that User as its assignee. It is
+  not partial, so it also serves `assignee=none`.
 
 **Deletion policy**: Tickets MUST NOT be deleted from the database. There is no soft-delete mechanism at the ticket level. Tickets that are no longer relevant are transitioned to Ignored or Duplicated status.
 

@@ -891,7 +891,11 @@ caller capability.
 > assignment time), the record timestamps, and the last login. The
 > directory therefore omits them, and it filters, searches, and sorts only on
 > the fields that its entry returns, so a query cannot reveal a value that the
-> response withholds. The omitted fields remain part of the User record.
+> response withholds. A set of users that depends on the caller's Ticket
+> visibility, such as the users whom the `assignee` filter of the Ticket list
+> can find, is therefore not a directory filter: List Ticket Assignees
+> (`docs/features/tickets/tickets.md`) lists it. The omitted fields remain
+> part of the User record.
 > Adding a field to the directory entry later is an additive change; removing
 > one is breaking (`docs/api-spec.md`, Versioning).
 
