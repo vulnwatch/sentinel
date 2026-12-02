@@ -1779,6 +1779,7 @@ async def list_maintainer_<classification>_work(
     db: AsyncSession,
     caller_user_id: UUID,
     effective_scope: Literal["all", "non_confidential"],
+    owner_user_id: UUID,
     evaluation_date: date,
     evaluation_instant: datetime,
     package: str | None,
@@ -1796,6 +1797,15 @@ values remain explicit and request-resolved. A
 `MaintainerWorkPage` contains workbench item projections plus coherent `total`,
 `page`, and `per_page` values and is independent of Pydantic schemas.
 
+`caller_user_id` and `effective_scope` feed only the canonical Ticket
+visibility predicate; `owner_user_id` is the workbench owner
+(`maintainer.md`, User Identification and Ownership) and feeds only the
+ownership predicate. The caller's own lists pass the caller's ID as owner;
+Another User's Workbench passes the `User.id` that its handler resolved. The
+operations perform no User lookup and do not inspect the owner's active state:
+an owner ID without a qualifying association, including one that identifies
+no user, yields an empty page.
+
 The concrete operations and their classification are:
 
 | Operation | Classification contract |
@@ -1807,8 +1817,8 @@ The concrete operations and their classification are:
 Each global operation:
 
 1. constructs one candidate set whose exact track belongs to a Ticket visible
-   under the canonical predicate and whose included parent package has a
-   `TicketPackageMaintainer` association for `caller_user_id`;
+   to the caller under the canonical predicate and whose included parent
+   package has a `TicketPackageMaintainer` association for `owner_user_id`;
 2. applies the operation's exact Ticket-status, track-actionability,
    affectedness, delivery, and actionable-eligible-Product conditions from
    `maintainer.md`, all with the supplied UTC `evaluation_date`;
@@ -2215,8 +2225,10 @@ transitions. The test must cover:
   concurrent duplicate workflows; and create no progress row, `FetcherRun`,
   Redis guard, restoration, or workflow audit event
 - **Maintainer workbench queries**: verify each exact classification and Ticket
-  status boundary from `maintainer.md`; canonical visibility and included-
-  package caller ownership are both required; actionable eligible Product
+  status boundary from `maintainer.md`; the caller's canonical visibility and
+  the owner's included-package ownership are both required, also when the
+  owner is not the caller, whose visibility alone applies; actionable eligible
+  Product
   checks use existence semantics without Product or maintainer fan-out; one
   exact track yields one row; filtering is exact and case-sensitive; semantic
   severity and package ordering plus internal track-ID tie-breaking produce

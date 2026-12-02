@@ -3534,7 +3534,7 @@ requirements without defining another visibility rule.
 
 **Authentication, visibility, and ownership:**
 
-- All four endpoints reject missing or invalid credentials with the global
+- All seven endpoints reject missing or invalid credentials with the global
   `401 AUTH_NOT_AUTHENTICATED`. An authenticated user needs no role or
   capability.
 - Exercise every canonical Ticket visibility branch: non-confidential, effective
@@ -3555,6 +3555,33 @@ requirements without defining another visibility rule.
   inaccessible Ticket. Every case returns the same complete `404
   TICKET_NOT_FOUND` body before Ticket status, package ownership, or workbench
   data is projected.
+
+**Another user's workbench:**
+
+- For a target user, each of the three endpoints returns exactly the rows that
+  the target's own list of the same classification returns to the target,
+  restricted to the Tickets that the caller can see, and `meta.total` counts
+  exactly those rows. Cover callers with effective scope `all` and
+  `non_confidential`, with an explicit grant, as a maintainer of another
+  package of the same Ticket, and without a role.
+- A confidential Ticket that only the target sees, through the target's
+  included-package maintainership, contributes no row and no count for a
+  caller without a visibility branch of their own, and its rows appear once
+  the caller gains one. The caller's visibility of a Ticket never makes a
+  package that the target does not maintain part of the result.
+- Cover a target with work in each classification, an inactive target whose
+  associations are retained, and a target without associations, which
+  returns an empty page with `meta.total` `0`.
+- When `{user}` identifies the caller, each endpoint returns the same rows,
+  total, and order as the caller's own list for the same query parameters.
+- `{user}` resolves by UUID and by exact username. An unknown UUID, an unknown
+  username, a username that differs only in case, and `me` return the complete
+  `404 USER_NOT_FOUND` body; an invalid query parameter returns `422
+  VALIDATION_ERROR` also for an unknown `{user}`.
+- The shared filtering, sorting, pagination, and projection cases below apply
+  to these endpoints as well; the generated OpenAPI document publishes the
+  three operations with the shared query parameters, the list response, and
+  the `404 USER_NOT_FOUND` response.
 
 **Classification and dimension boundaries:**
 
@@ -5190,7 +5217,9 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   `non_actionable_reason` of every level of the package tree of the Ticket
   that holds the excluded records; the IBS requests, actions,
   correlations, and delivery statuses; the references; the maintainer
-  workbenches of `dbrown` and `ghill`; the reader `hgray`, who sees no
+  workbenches of `dbrown` and `ghill`, and the In progress of `dbrown` as
+  read by another user with and without visibility of `SNTL-18`; the reader
+  `hgray`, who sees no
   confidential Ticket and whose maintainer workbenches are empty, and the
   users that List Ticket Assignees lists for `hgray`, the inactive `eblack`
   among them; at least one

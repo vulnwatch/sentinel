@@ -210,6 +210,8 @@ Confidential Ticket Visibility). Authenticated access covers:
 - Manage own API keys (list, create, revoke)
 - View own identity audit log (`/api/v1/users/me/audit-log`)
 - View maintainer workbench (own pending, in-progress, and completed packages)
+- View the pending, in-progress, and completed packages of another user's
+  maintainer workbench, on the tickets that the user can see
 - View the user directory (list and detail; the complete user profile requires
   `manage_users`)
 - View tickets, CVEs, CNAs, products, packages, and ticket package trees
@@ -325,6 +327,7 @@ no response to a caller that the operation does not already admit.
 | Manage own API keys | Authenticated |
 | View own identity audit log | Authenticated |
 | View maintainer workbench | Authenticated |
+| View another user's maintainer workbench | Authenticated |
 | View ticket audit log | Authenticated |
 | View the users who acted on a ticket | Authenticated |
 | View own Ticket audit events across Tickets | Authenticated |
@@ -721,6 +724,9 @@ here with the required authorization level and a link to the owning spec.
 | GET | `/api/v1/my/packages/in-progress` | Authenticated | [maintainer](../packages/maintainer.md#in-progress-packages) |
 | GET | `/api/v1/my/packages/completed` | Authenticated | [maintainer](../packages/maintainer.md#completed-packages) |
 | GET | `/api/v1/my/packages/tickets/{ticket_id}` | Authenticated | [maintainer](../packages/maintainer.md#package-details-for-ticket) |
+| GET | `/api/v1/users/{user}/packages/pending` | Authenticated | [maintainer](../packages/maintainer.md#another-users-pending-packages) |
+| GET | `/api/v1/users/{user}/packages/in-progress` | Authenticated | [maintainer](../packages/maintainer.md#another-users-in-progress-packages) |
+| GET | `/api/v1/users/{user}/packages/completed` | Authenticated | [maintainer](../packages/maintainer.md#another-users-completed-packages) |
 
 ### Administration
 
