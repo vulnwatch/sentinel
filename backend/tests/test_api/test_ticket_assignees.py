@@ -127,7 +127,10 @@ class TestListTicketAssigneesEndpoint:
         )
         scope_all = await authenticated_client.get(_PATH)
 
+        assert granted_only.status_code == 200
         assert granted_only.json()["data"] == [_reference(granted)]
+        assert granted_only.json()["meta"]["total"] == 1
+        assert scope_all.status_code == 200
         assert scope_all.json()["data"] == [_reference(granted), _reference(hidden)]
         assert scope_all.json()["meta"]["total"] == 2
 

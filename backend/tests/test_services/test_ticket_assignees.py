@@ -429,14 +429,22 @@ class TestOrderAndPagination:
         ticket_factory: Factory,
         user_factory: Factory,
     ) -> None:
-        await self._assignees(ticket_factory, user_factory)
+        """The total counts every matching assignee before the page slice."""
+        for username, full_name in (
+            ("fictional.ana", "Ana Lindqvist"),
+            ("fictional.bo", "Bo Lindqvist"),
+            ("fictional.cy", "Cy Lindqvist"),
+            ("fictional.di", "Di Other"),
+        ):
+            user: User = await user_factory(username=username, full_name=full_name)
+            await ticket_factory(assignee_id=user.id)
 
         page = await list_ticket_assignees(
-            db_session, caller=ALL_SCOPE, search="fictional.", per_page=1
+            db_session, caller=ALL_SCOPE, search="lindqvist", page=2, per_page=1
         )
 
-        assert [u.username for u in page.items] == ["fictional.a"]
-        assert page.total == 1
+        assert [u.username for u in page.items] == ["fictional.bo"]
+        assert page.total == 3
 
 
 @pytest.mark.unit
