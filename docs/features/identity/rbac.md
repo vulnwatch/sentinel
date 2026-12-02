@@ -211,7 +211,7 @@ Confidential Ticket Visibility). Authenticated access covers:
 - View own identity audit log (`/api/v1/users/me/audit-log`)
 - View maintainer workbench (own pending, in-progress, and completed packages)
 - View the pending, in-progress, and completed packages of another user's
-  maintainer workbench, on the tickets that the user can see
+  maintainer workbench, on the tickets that the caller can see
 - View the user directory (list and detail; the complete user profile requires
   `manage_users`)
 - View tickets, CVEs, CNAs, products, packages, and ticket package trees

@@ -2226,10 +2226,10 @@ transitions. The test must cover:
   Redis guard, restoration, or workflow audit event
 - **Maintainer workbench queries**: verify each exact classification and Ticket
   status boundary from `maintainer.md`; the caller's canonical visibility and
-  the owner's included-package ownership are both required, also when the
-  owner is not the caller, whose visibility alone applies; actionable eligible
-  Product
-  checks use existence semantics without Product or maintainer fan-out; one
+  the owner's included-package ownership are both required, and only the
+  caller's visibility applies when the owner is another user; actionable
+  eligible Product checks use existence semantics without Product or
+  maintainer fan-out; one
   exact track yields one row; filtering is exact and case-sensitive; semantic
   severity and package ordering plus internal track-ID tie-breaking produce
   stable pages and coherent totals; a beyond-last page is empty; the per-Ticket

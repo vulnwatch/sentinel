@@ -232,12 +232,12 @@ and pagination; no Python post-filter may remove rows from a broad page.
 
 ## API Endpoints
 
-All seven endpoints use mandatory authentication, receive the authenticated
-User ID and request-resolved effective scope, capture one UTC evaluation
-instant and its `evaluation_date`, and delegate model-aware query construction
-to `package_service`. Handlers do not construct ORM predicates or perform
-response fan-out queries. The four endpoints under `/api/v1/my/packages/` read
-the caller's own work; the three under `/api/v1/users/{user}/packages/` read
+Every endpoint below uses mandatory authentication, receives the authenticated
+User ID and request-resolved effective scope, captures one UTC evaluation
+instant and its `evaluation_date`, and delegates model-aware query
+construction to `package_service`. Handlers do not construct ORM predicates or
+perform response fan-out queries. The endpoints under `/api/v1/my/packages/`
+read the caller's own work; those under `/api/v1/users/{user}/packages/` read
 the work of the user that the path identifies (Another User's Workbench).
 
 ### Pending Packages
@@ -340,10 +340,7 @@ Identifier Resolution). The handler resolves it through
 `user_service.resolve_user_identifier()` before the workbench read; a value
 that matches no user returns `404 USER_NOT_FOUND`. `me` is a reserved
 username, so `/api/v1/users/me/packages/...` matches no user and returns that
-`404`: the caller's own work is under `/api/v1/my/packages/`. Validation of the
-query parameters precedes the resolution, so a request with an invalid query
-parameter returns the global `422 VALIDATION_ERROR` whether or not `{user}`
-matches a user.
+`404`: the caller's own work is under `/api/v1/my/packages/`.
 
 The owner's current state does not change the result. An inactive user's work
 is returned as an active user's is, because deactivation deletes no
@@ -356,12 +353,6 @@ Another user's work on one Ticket has no operation: the package tree of a
 Ticket names the maintainers of each of its packages (`PackageDetail.maintainers`
 in `docs/features/tickets/tickets.md`).
 
-**Error responses** (each of the three endpoints):
-
-| Status | Code | Condition |
-|--------|------|-----------|
-| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
-
 #### Another User's Pending Packages
 
 ```http
@@ -372,6 +363,12 @@ GET /api/v1/users/{user}/packages/pending
 
 Returns the owner's tracks satisfying [Pending](#pending). Delegates to
 `package_service.list_maintainer_pending_work()`.
+
+**Error responses**:
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
 
 #### Another User's In-Progress Packages
 
@@ -384,6 +381,12 @@ GET /api/v1/users/{user}/packages/in-progress
 Returns the owner's tracks satisfying [In Progress](#in-progress). Delegates to
 `package_service.list_maintainer_in_progress_work()`.
 
+**Error responses**:
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
+
 #### Another User's Completed Packages
 
 ```http
@@ -394,6 +397,12 @@ GET /api/v1/users/{user}/packages/completed
 
 Returns the owner's tracks satisfying [Completed](#completed). Delegates to
 `package_service.list_maintainer_completed_work()`.
+
+**Error responses**:
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| 404 | `USER_NOT_FOUND` | No user matches the given UUID or username |
 
 ## Consistency, Side Effects, and Performance
 
@@ -419,7 +428,7 @@ queries.
   under `/api/v1/my/packages/`; no capability is required for any endpoint.
 - Canonical Ticket visibility of the caller and persisted maintainership
   ownership of the owner are independent mandatory predicates for every
-  returned row. The owner's own visibility never widens the caller's.
+  returned row.
 - Missing and inaccessible per-Ticket locators are indistinguishable before
   status, ownership, or package data is projected.
 - Responses expose no maintainer identity, personal identifier, group, source
