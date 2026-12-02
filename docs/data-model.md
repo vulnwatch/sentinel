@@ -1098,7 +1098,7 @@ See `docs/features/tickets/tickets.md` for the full ticket specification.
   `docs/features/identity/user-service.md`), the deactivation-preview
   `tickets_count`, the Ticket-list `assignee` filter, and List Ticket
   Assignees (`docs/features/tickets/tickets.md`), which tests for each
-  candidate User whether a visible Ticket has that User as its assignee. It is
+  User whether a visible Ticket has that User as its assignee. It is
   not partial, so it also serves `assignee=none`.
 
 **Deletion policy**: Tickets MUST NOT be deleted from the database. There is no soft-delete mechanism at the ticket level. Tickets that are no longer relevant are transitioned to Ignored or Duplicated status.
@@ -1660,7 +1660,7 @@ confidential tickets via `TicketAccessGrant` or an included
 | email            | VARCHAR(255) | UNIQUE, NOT NULL         | Email address (stored as lowercase) |
 | full_name        | VARCHAR(255) | nullable                 | Display name                     |
 | active           | BOOLEAN     | NOT NULL, DEFAULT true   | Whether the account is active. For external users, synced from the identity provider |
-| bot              | BOOLEAN     | NOT NULL, DEFAULT false  | Whether an automation operates the account instead of a person. Not an authorization input; it has two effects: a bot account is never a Ticket assignee (`docs/features/identity/rbac.md`, Business Rule 10), and it has no picture (`avatar_url` is NULL). Set by administrators for local users and by external provisioning for external users. See `docs/features/identity/user-management.md` (Bot Accounts) |
+| bot              | BOOLEAN     | NOT NULL, DEFAULT false  | Whether an automation operates the account instead of a person. Not an authorization input; it has two effects: a bot account never becomes a Ticket assignee (`docs/features/identity/rbac.md`, Business Rule 10), and it has no picture (`avatar_url` is NULL). Set by administrators for local users and by external provisioning for external users. See `docs/features/identity/user-management.md` (Bot Accounts) |
 | password_hash    | VARCHAR(72)  | nullable                 | bcrypt hash of password (with SHA-256 pre-hash). NULL for external users. See `docs/features/identity/local-authentication.md` |
 | external_id      | UUID        | UNIQUE, nullable         | Stable external identifier from the identity provider (immutable after creation). Used as the matching key during external sync. NULL for local users |
 | manager_id       | UUID        | FK(user.id), nullable    | Direct line manager (resolved from external provider's manager reference during sync). Self-referencing foreign key |

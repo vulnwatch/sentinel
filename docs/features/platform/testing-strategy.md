@@ -5191,7 +5191,9 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   that holds the excluded records; the IBS requests, actions,
   correlations, and delivery statuses; the references; the maintainer
   workbenches of `dbrown` and `ghill`; the reader `hgray`, who sees no
-  confidential Ticket and whose maintainer workbenches are empty; at least one
+  confidential Ticket and whose maintainer workbenches are empty, and the
+  users that List Ticket Assignees lists for `hgray`, the inactive `eblack`
+  among them; at least one
   `confidentiality_changed` event; and at least one event in every audit trail
   of the Audit Trail Index.
 - **Isolation**: during the load, no Celery task is published, no Redis

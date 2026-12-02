@@ -37,8 +37,8 @@ person: a script, a CI pipeline, an AI agent, or another integration. The
 `bot` field of the User records it (`docs/data-model.md`, User); it defaults
 to `false`.
 
-The marker has two effects on behavior. A bot account is never the assignee
-of a Ticket (`docs/features/identity/rbac.md`, Business Rule 10): an
+The marker has two effects on behavior. A bot account never becomes the
+assignee of a Ticket (`docs/features/identity/rbac.md`, Business Rule 10): an
 automation performs Ticket work but owns none, so its operations neither take
 a Ticket from the unassigned queue nor move it out of `New`. And a bot account
 has no picture: its `avatar_url` is always `null`, because a picture shows a
@@ -1765,7 +1765,7 @@ handling is required.
    This invariant is enforced at the database level by a CHECK
    constraint (see `docs/data-model.md`, `chk_user_auth_exclusive`)
 6. **The bot marker affects assignment eligibility and the picture only**: a
-   bot account is never the assignee of a Ticket and has no picture; the
+   bot account never becomes the assignee of a Ticket and has no picture; the
    marker has no effect on authorization or any other business rule (see Bot
    Accounts)
 

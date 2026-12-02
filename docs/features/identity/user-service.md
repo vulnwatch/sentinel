@@ -272,8 +272,9 @@ the role and manager data required by the response; API handlers perform
 no ORM query or filtering themselves.
 
 The search filter matches a user when the term is a case-insensitive
-substring of the user's `username`, `email`, or `full_name`
-(`user-management.md`, List Users). The same condition is also available from
+substring of the user's `username`, `email`, or `full_name`, with the
+matching of List Users (`user-management.md`, List Users: SQL
+`ILIKE '%term%'`). The same condition is also available from
 this service as a composable, read-only query form for consumers that list
 users inside their own database statement, such as
 `ticket_service.list_ticket_assignees()`

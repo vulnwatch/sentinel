@@ -1355,9 +1355,10 @@ leading or trailing whitespace, `SNTL-0`, signed values, padded values such as
 precedence over `GET /api/v1/tickets/{ticket_id}`. Its literal segment lies
 outside the canonical grammar, so the static route shadows no Ticket; every
 literal path segment added at the position of `{ticket_id}` MUST likewise
-lie outside that grammar. A path that places such a segment under another
-`{ticket_id}` route, such as `/api/v1/tickets/assignees/audit-log`, keeps
-the outcome of a malformed locator.
+lie outside that grammar. A request that places such a segment at or under
+another `{ticket_id}` route, such as `PATCH /api/v1/tickets/assignees` or
+`GET /api/v1/tickets/assignees/audit-log`, keeps the outcome of a malformed
+locator.
 
 For a Ticket path, syntax parsing and database resolution deliberately share
 the scoped not-found contract: malformed, missing, and inaccessible values all
