@@ -271,6 +271,17 @@ Field Ordering). The function applies every documented filter and loads
 the role and manager data required by the response; API handlers perform
 no ORM query or filtering themselves.
 
+The search filter matches a user when the term is a case-insensitive
+substring of the user's `username`, `email`, or `full_name`, with the
+matching of List Users (`user-management.md`, List Users: SQL
+`ILIKE '%term%'`). The same condition is also available from
+this service as a composable, read-only query form for consumers that list
+users inside their own database statement, such as
+`ticket_service.list_ticket_assignees()`
+(`docs/features/tickets/ticket-service.md`), so that a term finds the same
+users in every read that searches users and there remains one search policy.
+The form is a condition on `User`, performs no I/O, and never raises.
+
 The assignment-eligibility filter is a set of assignment-eligibility values
 (`docs/features/identity/rbac.md`, Assignment Eligibility Wire Format); a
 non-empty set restricts the page and `total` to the users whose value is one

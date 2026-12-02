@@ -3001,9 +3001,10 @@ visibility predicate.
 
 **List and count reads:**
 
-- Ticket lists, CVE lists, the global CVE source listing, cross-Ticket package
-  search, Ticket audit lists, the caller's own Ticket audit events across
-  Tickets, submission/release lists, and maintainer workbench lists are
+- Ticket lists, the assignees of the visible Tickets, CVE lists, the global
+  CVE source listing, cross-Ticket package search, Ticket audit lists, the
+  caller's own Ticket audit events across Tickets, submission/release lists,
+  and maintainer workbench lists are
   exercised with mixed visible and invisible Tickets. No
   returned item may derive from an invisible Ticket, and every paginated
   `meta.total` excludes invisible rows.
@@ -3250,6 +3251,24 @@ visibility predicate.
   parent-scope query can use the required
   `TicketAuditEvent.ticket_id` index and never derives current state from audit
   history.
+- Ticket assignee API and service tests (`docs/features/tickets/tickets.md`,
+  List Ticket Assignees) cover callers with scope `all` and
+  `non_confidential`, with an access grant, as an included-package
+  maintainer, and without a role; an assignee only of confidential Tickets
+  that the caller cannot see, neither listed nor counted, and listed for a
+  caller who sees one of them; an inactive user and a bot account who remain
+  the assignee of a closed Ticket, listed; a user without an assigned Ticket
+  and an unassigned Ticket, adding no entry; a user who is the assignee of
+  several Tickets, listed once; for one database state, a user listed exactly
+  when List Tickets filtered by that user's `assignee` returns a Ticket to the
+  same caller; the search across username, email, and full name, a term
+  matching a user who is not an assignee (no entry), and a term shorter than 2
+  characters (`422 VALIDATION_ERROR`); the fixed `username` order in Unicode
+  code-point order, pagination with a correct `meta.total`, and a page beyond
+  the last; the precedence of the route over Get Ticket; the
+  independent-session race of List and count reads above; and the OpenAPI
+  document, which publishes the operation with its minimum search length and
+  no sort parameter.
 - Ticket actor API and service tests cover the cases that
   `docs/features/tickets/ticket-audit-log.md` (Testing Requirements) lists for
   List Ticket Actors.
@@ -5172,7 +5191,9 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   that holds the excluded records; the IBS requests, actions,
   correlations, and delivery statuses; the references; the maintainer
   workbenches of `dbrown` and `ghill`; the reader `hgray`, who sees no
-  confidential Ticket and whose maintainer workbenches are empty; at least one
+  confidential Ticket and whose maintainer workbenches are empty, and the
+  users that List Ticket Assignees lists for `hgray`, the inactive `eblack`
+  among them; at least one
   `confidentiality_changed` event; and at least one event in every audit trail
   of the Audit Trail Index.
 - **Isolation**: during the load, no Celery task is published, no Redis

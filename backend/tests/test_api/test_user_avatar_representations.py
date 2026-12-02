@@ -10,9 +10,9 @@ The `null` value is asserted by the exact-response tests of each endpoint.
 These tests store a picture URL on every referenced user and prove that each
 representation returns it exactly as stored, in particular the ones that the
 services project from selected columns rather than from the ORM object: the
-Ticket detail and list (`assignee`, `priority_override_by`), the access
-grants, the package tree (`maintainers`), the Ticket audit log and actors,
-and the CNA audit log. Every URL is fictional.
+Ticket detail and list (`assignee`, `priority_override_by`), the Ticket
+assignees, the access grants, the package tree (`maintainers`), the Ticket
+audit log and actors, and the CNA audit log. Every URL is fictional.
 """
 
 from __future__ import annotations
@@ -82,6 +82,20 @@ class TestUserReferences:
             assert data["assignee"]["avatar_url"] == _picture(1)
             assert data["priority_override_by"] == user_reference(setter)
             assert data["priority_override_by"]["avatar_url"] == _picture(2)
+
+    async def test_ticket_assignees_carry_the_stored_url(
+        self,
+        admin_client: AsyncClient,
+        ticket_factory: Factory,
+        pictured: Callable[[int], Awaitable[User]],
+    ) -> None:
+        assignee = await pictured(1)
+        await ticket_factory(assignee_id=assignee.id)
+
+        listed = (await admin_client.get("/api/v1/tickets/assignees")).json()["data"]
+
+        assert listed == [user_reference(assignee)]
+        assert listed[0]["avatar_url"] == _picture(1)
 
     async def test_access_grants_carry_the_stored_url(
         self,

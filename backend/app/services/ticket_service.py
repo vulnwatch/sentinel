@@ -191,7 +191,7 @@ from app.services.ticket_severity import (
     severity_rank_expression,
 )
 from app.services.ticket_visibility import TicketCaller, ticket_visibility_condition
-from app.services.user_service import user_identifier_condition
+from app.services.user_service import user_identifier_condition, user_search_condition
 
 logger = structlog.get_logger(__name__)
 
@@ -360,6 +360,18 @@ class TicketPage:
     Tickets (computed before page slicing)."""
 
     items: tuple[TicketSummaryProjection, ...]
+    total: int
+    page: int
+    per_page: int
+
+
+@dataclass(frozen=True, slots=True)
+class TicketAssigneePage:
+    """One page of the users who are the assignee of a visible Ticket and
+    the total of such users matching the search (computed before page
+    slicing)."""
+
+    items: tuple[TicketUserProjection, ...]
     total: int
     page: int
     per_page: int
@@ -1481,6 +1493,106 @@ async def list_tickets(
     rows = (await db.execute(statement)).all()
     return TicketPage(
         items=tuple(_summary(row) for row in rows if row.ticket_pk is not None),
+        total=rows[0].total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+async def list_ticket_assignees(
+    db: AsyncSession,
+    *,
+    caller: TicketCaller,
+    search: str | None = None,
+    page: int = 1,
+    per_page: int = 20,
+) -> TicketAssigneePage:
+    """List the users who are the assignee of a visible Ticket.
+
+    Category B read (ticket-service.md, Ticket Query Operations >
+    `list_ticket_assignees()`; tickets.md, List Ticket Assignees).
+
+    Q1: `caller` is the request-resolved caller information; `search` the
+    raw directory search term, `None` when omitted; `page` is positive and
+    `per_page` is 1-100.
+
+    Q3: in one SQL statement, and therefore one PostgreSQL snapshot:
+    1. selects each `User` that is the `assignee_id` of at least one
+       Ticket satisfying the canonical visibility predicate, whatever its
+       status, through an existence test (served by
+       `ix_ticket_assignee_id`), so each user appears once and an
+       unassigned Ticket adds nothing;
+    2. applies `user_service.user_search_condition()` unchanged when
+       `search` is non-empty, as `list_users()` does;
+    3. counts after visibility and the search, before page slicing;
+    4. orders by `username` in code-point order (`id` breaks no real tie,
+       since usernames are unique, but keeps the order total) and returns
+       the requested page with the current User reference of each user.
+    A page beyond the last is empty with the correct total. Creates no
+    event, acquires no lock, and never commits or rolls back.
+
+    Q6: raises `ValueError` before any query for `page < 1` or `per_page`
+    outside 1-100. Database exceptions propagate unchanged.
+    """
+    if page < 1:
+        raise ValueError("page must be at least 1")
+    if not 1 <= per_page <= MAX_PER_PAGE:
+        raise ValueError(f"per_page must be between 1 and {MAX_PER_PAGE}")
+
+    conditions: list[ColumnElement[bool]] = [
+        exists(
+            select(Ticket.id).where(
+                Ticket.assignee_id == User.id,
+                ticket_visibility_condition(caller),
+            )
+        ).correlate(User)
+    ]
+    if search:
+        conditions.append(user_search_condition(search))
+
+    candidates = (
+        select(User.id.label("id"), User.username.label("username"))
+        .where(*conditions)
+        .cte("candidates")
+    )
+    total = select(func.count().label("total")).select_from(candidates).cte("total")
+    order = (candidates.c.username.collate(_CODE_POINT_COLLATION), candidates.c.id)
+    page_rows = (
+        select(candidates)
+        .order_by(*order)
+        .limit(per_page)
+        .offset((page - 1) * per_page)
+        .cte("page")
+    )
+    statement = (
+        select(
+            total.c.total,
+            User.id,
+            User.username,
+            User.full_name,
+            User.active,
+            User.bot,
+            User.avatar_url,
+        )
+        .select_from(total)
+        .outerjoin(page_rows, true())
+        .outerjoin(User, User.id == page_rows.c.id)
+        .order_by(page_rows.c.username.collate(_CODE_POINT_COLLATION), page_rows.c.id)
+    )
+    rows = (await db.execute(statement)).all()
+    return TicketAssigneePage(
+        items=tuple(
+            TicketUserProjection(
+                id=row.id,
+                username=row.username,
+                full_name=row.full_name,
+                active=row.active,
+                bot=row.bot,
+                avatar_url=row.avatar_url,
+            )
+            for row in rows
+            if row.id is not None
+        ),
         total=rows[0].total,
         page=page,
         per_page=per_page,

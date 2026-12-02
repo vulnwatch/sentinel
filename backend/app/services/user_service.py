@@ -493,6 +493,32 @@ def _assignment_eligibility_condition(
     return or_(*(by_value[value] for value in dict.fromkeys(values)))
 
 
+def user_search_condition(search: str) -> ColumnElement[bool]:
+    """Build the user search condition of the user directory.
+
+    Category B query builder: the single owner of the search of List
+    Users (`docs/features/identity/user-management.md`, List Users;
+    `docs/features/identity/user-service.md`, `list_users()`), in the
+    composable form that `list_users()` and a consumer listing users in
+    its own statement, such as `ticket_service.list_ticket_assignees()`,
+    both apply, so that a term finds the same users in every read.
+
+    Q1: `search` is the term as the caller supplied it.
+
+    Q3: matches a user whose `username`, `email`, or `full_name` contains
+    `search` as a case-insensitive substring (SQL `ILIKE '%search%'`, OR
+    across the three fields). Builds an expression only: performs no I/O.
+
+    Q6: infallible.
+    """
+    pattern = f"%{search}%"
+    return or_(
+        User.username.ilike(pattern),
+        User.email.ilike(pattern),
+        User.full_name.ilike(pattern),
+    )
+
+
 async def list_users(
     session: AsyncSession,
     *,
@@ -538,14 +564,7 @@ async def list_users(
     """
     conditions: list[ColumnElement[bool]] = []
     if search:
-        pattern = f"%{search}%"
-        conditions.append(
-            or_(
-                User.username.ilike(pattern),
-                User.email.ilike(pattern),
-                User.full_name.ilike(pattern),
-            )
-        )
+        conditions.append(user_search_condition(search))
     if user_type is not None:
         conditions.append(
             User.external_id.is_not(None)

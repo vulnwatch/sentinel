@@ -37,8 +37,8 @@ person: a script, a CI pipeline, an AI agent, or another integration. The
 `bot` field of the User records it (`docs/data-model.md`, User); it defaults
 to `false`.
 
-The marker has two effects on behavior. A bot account is never the assignee
-of a Ticket (`docs/features/identity/rbac.md`, Business Rule 10): an
+The marker has two effects on behavior. A bot account never becomes the
+assignee of a Ticket (`docs/features/identity/rbac.md`, Business Rule 10): an
 automation performs Ticket work but owns none, so its operations neither take
 a Ticket from the unassigned queue nor move it out of `New`. And a bot account
 has no picture: its `avatar_url` is always `null`, because a picture shows a
@@ -891,7 +891,11 @@ caller capability.
 > assignment time), the record timestamps, and the last login. The
 > directory therefore omits them, and it filters, searches, and sorts only on
 > the fields that its entry returns, so a query cannot reveal a value that the
-> response withholds. The omitted fields remain part of the User record.
+> response withholds. A set of users that depends on the caller's Ticket
+> visibility, such as the users whom the `assignee` filter of the Ticket list
+> can find, is therefore not a directory filter: List Ticket Assignees
+> (`docs/features/tickets/tickets.md`) lists it. The omitted fields remain
+> part of the User record.
 > Adding a field to the directory entry later is an additive change; removing
 > one is breaking (`docs/api-spec.md`, Versioning).
 
@@ -1761,7 +1765,7 @@ handling is required.
    This invariant is enforced at the database level by a CHECK
    constraint (see `docs/data-model.md`, `chk_user_auth_exclusive`)
 6. **The bot marker affects assignment eligibility and the picture only**: a
-   bot account is never the assignee of a Ticket and has no picture; the
+   bot account never becomes the assignee of a Ticket and has no picture; the
    marker has no effect on authorization or any other business rule (see Bot
    Accounts)
 

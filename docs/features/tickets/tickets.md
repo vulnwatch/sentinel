@@ -1374,6 +1374,13 @@ The list query includes only non-confidential tickets plus confidential
 tickets satisfying the canonical predicate. Every filter, search term, sort,
 pagination operation, and total applies to that visible candidate set.
 
+**Ticket Assignees (`GET /api/v1/tickets/assignees`)**:
+The service selects the users who are the current assignee of at least one
+Ticket that satisfies the canonical predicate, and applies the search, the
+order, the total, and the page slicing to that candidate set. A user who is
+the assignee only of Tickets that the caller cannot see is neither listed nor
+counted. See [List Ticket Assignees](#list-ticket-assignees).
+
 **Package Search (`GET /api/v1/packages`)**:
 The cross-ticket package search endpoint applies the same
 confidentiality filtering as the ticket list. Packages belonging to
@@ -1899,6 +1906,7 @@ no status or progress endpoint, and is not a `FetcherRun` identifier.
 | Endpoint | Response Schema |
 |----------|----------------|
 | `GET /api/v1/tickets` | `TicketSummary[]` (paginated) |
+| `GET /api/v1/tickets/assignees` | `UserSummary[]` (paginated) |
 | `GET /api/v1/tickets/{ticket_id}` | `TicketDetail` |
 | `POST /api/v1/tickets` | `TicketDetail` (201 Created) |
 | `PATCH /api/v1/tickets/{ticket_id}` | `TicketDetail` |
@@ -2134,6 +2142,121 @@ not.
 
 Response: paginated `TicketSummary` array in standard
 `{"data": [...], "meta": {...}}` envelope (200 OK).
+
+### List Ticket Assignees
+
+```
+GET /api/v1/tickets/assignees
+```
+
+**`Access: Authenticated`**
+- **Response schema**: `UserSummary[]` (paginated)
+
+Lists the users who are the current assignee of at least one Ticket that the
+caller can see, in any status, each once. A client reads it, for example, to
+offer the values of the `assignee` filter of [List Tickets](#list-tickets):
+the users whose Tickets that filter can find, a former analyst included,
+without the users who never were the assignee of a Ticket.
+
+Query parameters:
+
+- `search` (string, optional): the search of List Users
+  (`docs/features/identity/user-management.md`, List Users): a
+  case-insensitive substring of the user's `username`, `email`, or
+  `full_name`, with its minimum length of 2 characters. A shorter value
+  produces the global `422 VALIDATION_ERROR`. The OpenAPI document publishes
+  the minimum length.
+- `page` (integer, optional): page number for pagination (default: 1).
+- `per_page` (integer, optional): items per page (default: 20).
+
+The endpoint declares no other parameter: `sort_by`, `sort_order`, and the
+filters of List Tickets are not declared, so a supplied value is ignored
+(`docs/api-spec.md`, Undeclared Query Parameters).
+
+Response: paginated `UserSummary` array in the standard
+`{"data": [...], "meta": {...}}` envelope (200 OK):
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "username": "fictional.analyst",
+      "full_name": "Fictional Analyst",
+      "active": false,
+      "bot": false,
+      "avatar_url": null
+    }
+  ],
+  "meta": {
+    "total": 4,
+    "page": 1,
+    "per_page": 20
+  }
+}
+```
+
+**Notes**:
+
+- For one database state, `data` and `meta.total` cover exactly the users for
+  whom `GET /api/v1/tickets?assignee={id}` returns at least one Ticket to the
+  same caller: each User whose UUID is the `assignee_id` of at least one
+  Ticket visible to the caller, once, whatever the number, statuses, and
+  confidentiality of those Tickets. An unassigned Ticket adds no entry; a
+  client offers the value `none` of the `assignee` filter itself.
+- Each entry is the complete current User reference (`docs/api-spec.md`, User
+  References in Responses). An inactive user and a bot account are listed
+  like every other assignee: a change that makes a user ineligible to be an
+  assignee clears only the assignments of Tickets in `New`, `Analysis`, or
+  `Analyzed`, so the user remains the assignee of their `Resolved`,
+  `Ignored`, and `Duplicated` Tickets (`docs/features/identity/rbac.md`,
+  Business Rule 10, Retroactive). A client tells them apart by `active` and
+  `bot`.
+- Entries are ordered by `username` in ascending Unicode code-point order,
+  independent of database collation; usernames are unique, so the order is
+  total and the pages are deterministic. The order is fixed, like that of the
+  User references of a package's maintainers and of List Ticket Actors
+  ([ticket-audit-log.md](ticket-audit-log.md#list-ticket-actors)), because a
+  client lists the users by name.
+- The list is paginated, unlike List Ticket Actors, because its size is
+  bounded by the users who were ever the assignee of a Ticket, which grows
+  with every analyst who joins and leaves, and not by one Ticket.
+- The search, like that of List Users, also matches the `email`, which the
+  User reference does not return. It reveals no value that the caller cannot
+  read: the user directory returns the email of every user to every
+  authenticated caller (`docs/features/identity/user-management.md`, Security
+  Considerations).
+
+The candidate set is established from the Tickets that the caller can see,
+under the canonical predicate in `docs/features/identity/rbac.md` (Scope and
+Confidential Ticket Visibility), before the search, the total, and the page
+slicing ([Read Atomicity](#read-atomicity)). A user who is the assignee only
+of Tickets that the caller cannot see is neither listed nor counted, so the
+endpoint discloses no assignee that List Tickets filtered by `assignee` would
+not. The path identifies no Ticket, so the endpoint has no not-found
+response: a caller who sees no assigned Ticket receives an empty page with
+`meta.total = 0`. The route delegates to
+`ticket_service.list_ticket_assignees()`
+([ticket-service.md](ticket-service.md#list_ticket_assignees)).
+
+The literal segment `assignees` takes the position of `{ticket_id}` of
+[Get Ticket](#get-ticket); it is outside the canonical `SNTL-{n}` grammar, so
+it shadows no Ticket (`docs/api-spec.md`, Ticket Identifier Resolution).
+
+> **Design note — a Ticket read, not a directory filter**: the set depends on
+> the caller's Ticket visibility, which no field of the directory entry
+> carries, and the directory filters only on the fields that its entry
+> returns (`docs/features/identity/user-management.md`, Access Level
+> Requirements, Design note — two audiences). A filter of List Users would
+> also break that rule's guarantee that a query reveals no withheld value.
+> The directory filters approximate the set but miss users: by
+> `assignment_eligibility`, every inactive user, and by `role`, every user
+> who lost the analyst role, both of whom remain the assignee of their closed
+> Tickets; the whole directory lists every user account, most of whom never
+> had a Ticket. The read therefore belongs to the Tickets, beside List
+> Tickets, whose `assignee` filter it serves. It lists only the current
+> assignee, which is what that filter matches; the earlier assignees of a
+> Ticket are recorded only by its audit log.
 
 ### Get Ticket
 
@@ -3054,7 +3177,8 @@ table:
 
 ## Security
 
-- Viewing ticket lists and details, the ticket audit log
+- Viewing ticket lists and details, the users who are the assignee of a
+  visible ticket, the ticket audit log
   (`docs/features/tickets/ticket-audit-log.md`), and the access grants of a
   confidential ticket: any authenticated user, regardless of role.
   Confidential tickets are invisible to users whose effective scope is not

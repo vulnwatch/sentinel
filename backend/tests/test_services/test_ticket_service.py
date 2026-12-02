@@ -1787,6 +1787,7 @@ class TestTicketServiceQueryBoundary:
         assert coroutines == {
             "resolve_ticket_locator",
             "list_tickets",
+            "list_ticket_assignees",
             "get_ticket_detail",
             "assemble_ticket_detail",
             "create_ticket",

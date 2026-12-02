@@ -108,6 +108,7 @@ from app.schemas.ticket import (
     TicketAccessGrantListResponse,
     TicketAccessGrantRequest,
     TicketAccessGrantResponse,
+    TicketAssigneeListResponse,
     TicketAssigneeUpdateRequest,
     TicketAssociateCVERequest,
     TicketConfidentialityUpdateRequest,
@@ -644,6 +645,58 @@ async def list_tickets(
     )
     return TicketListResponse(
         data=[serialize_ticket_summary(item) for item in result.items],
+        meta=PaginationMeta(
+            total=result.total, page=result.page, per_page=result.per_page
+        ),
+    )
+
+
+@router.get(
+    "/tickets/assignees",
+    response_model=TicketAssigneeListResponse,
+    summary="List Ticket assignees",
+    description=(
+        "Returns a paginated list of the users who are the current assignee "
+        "of at least one Ticket visible to the caller, in any status, each "
+        "once, as the current User reference, ordered by username in Unicode "
+        "code-point order; inactive users and bot accounts are included. The "
+        "users are those whom the `assignee` filter of List Tickets can find. "
+        "Supports the search of the user directory. Visibility is applied "
+        "before the search, count, and page. Requires authentication (JWT "
+        "session or API key)."
+    ),
+)
+async def list_ticket_assignees(
+    db: DatabaseSession,
+    caller: AuthenticatedTicketCaller,
+    search: Annotated[
+        str | None,
+        Query(
+            min_length=2,
+            description=(
+                "Case-insensitive substring across username, email, and full "
+                "name, as the search of the user directory (List Users)."
+            ),
+        ),
+    ] = None,
+    page: Annotated[int, Query(ge=1, le=2_147_483_647, description="Page number.")] = 1,
+    per_page: Annotated[
+        int, Query(ge=1, le=100, description="Items per page; maximum 100.")
+    ] = 20,
+) -> TicketAssigneeListResponse:
+    """List Ticket assignees — see `docs/features/tickets/tickets.md`
+    (List Ticket Assignees).
+
+    Registered before `GET /tickets/{ticket_id}` so that the literal
+    segment takes precedence (`docs/api-spec.md`, Ticket Identifier
+    Resolution). The service selects the users, the total, and the page
+    from one visibility-constrained statement.
+    """
+    result = await ticket_service.list_ticket_assignees(
+        db, caller=caller, search=search, page=page, per_page=per_page
+    )
+    return TicketAssigneeListResponse(
+        data=[UserReference.model_validate(user) for user in result.items],
         meta=PaginationMeta(
             total=result.total, page=result.page, per_page=result.per_page
         ),

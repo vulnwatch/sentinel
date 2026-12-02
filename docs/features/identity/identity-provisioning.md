@@ -341,7 +341,7 @@ Provider.
   that designation maps to `User.bot` (`user-management.md`, Bot Accounts).
   Until this is defined, provisioning creates external users with
   `bot = false` and never changes it. The answer gates activation: a bot
-  account is never the assignee of a Ticket (`rbac.md`, Business Rule 10),
+  account never becomes the assignee of a Ticket (`rbac.md`, Business Rule 10),
   so an external service account provisioned with `bot = false` and a role
   that grants `triage_ticket` would be assignable
 

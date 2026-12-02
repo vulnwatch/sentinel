@@ -435,6 +435,16 @@ class TicketListResponse(BaseModel):
     meta: PaginationMeta
 
 
+class TicketAssigneeListResponse(BaseModel):
+    """Response body for `GET /api/v1/tickets/assignees` (paginated;
+    tickets.md, List Ticket Assignees): the current User reference of each
+    user who is the assignee of a Ticket visible to the caller, ordered by
+    `username` in Unicode code-point order."""
+
+    data: list[UserReference]
+    meta: PaginationMeta
+
+
 class TicketListQuery(BaseModel):
     """Query parameters for `GET /api/v1/tickets` (tickets.md, List
     Tickets).
