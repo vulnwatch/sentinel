@@ -37,6 +37,7 @@ from app.core.enums import (
     MaintainerWorkSortField,
     PackageStatus,
     Role,
+    Scope,
     Severity,
     SortOrder,
     TicketStatus,
@@ -49,6 +50,7 @@ from app.models.ticket import Ticket
 from app.models.user import User
 from app.models.user_role import UserRole
 from app.services import package_service, user_service
+from app.services.ticket_visibility import TicketCaller
 from tests.support.maintainer_workbench import (
     INELIGIBLE,
     INSTANT,
@@ -742,12 +744,12 @@ class TestAnotherUsersWorkbench:
     @_ALL_OWNER_LISTS
     @pytest.mark.parametrize(
         ("access", "sees_confidential"),
+        # The other visibility branches are proven at the service tier
+        # (tests/test_services/test_maintainer_workbench.py,
+        # TestAnotherUsersWorkbench); here the request-resolved caller scope.
         [
             pytest.param(None, False, id="no-role"),
-            pytest.param(Role.RESTRICTED_ANALYST, False, id="non-confidential"),
             pytest.param(Role.VULNERABILITY_ANALYST, True, id="scope-all"),
-            pytest.param("grant", True, id="explicit-grant"),
-            pytest.param("maintainer", True, id="other-package-maintainer"),
         ],
     )
     async def test_rows_are_the_targets_work_on_the_tickets_the_caller_sees(
@@ -758,7 +760,7 @@ class TestAnotherUsersWorkbench:
         user_role_factory: RoleFactory,
         clock: Clock,
         classification: str,
-        access: Role | str | None,
+        access: Role | None,
         sees_confidential: bool,
     ) -> None:
         """The target's own list restricted to the Tickets that the caller
@@ -766,18 +768,8 @@ class TestAnotherUsersWorkbench:
         row and no count."""
         target = await seed.user()
         tickets = await self._world(seed, target)
-        confidential = tickets["in_progress"]
-        if isinstance(access, Role):
+        if access is not None:
             await user_role_factory(user_id=authenticated_user.id, role=access.value)
-        elif access == "grant":
-            await seed.grant(confidential, authenticated_user, target)
-        elif access == "maintainer":
-            await seed.work(
-                authenticated_user,
-                ticket=confidential,
-                name="fictional-readers",
-                delivery=DeliveryStatus.IN_PROGRESS,
-            )
 
         response = await authenticated_client.get(_owner_url(classification, target))
 
@@ -862,9 +854,12 @@ class TestAnotherUsersWorkbench:
         await authenticated_client.get(_owner_url(classification, target))
         await authenticated_client.get(_LISTS[classification])
 
-        assert [(c["owner_user_id"], c["caller"].user_id) for c in received] == [
-            (target.id, authenticated_user.id),
-            (authenticated_user.id, authenticated_user.id),
+        caller = TicketCaller.authenticated(
+            authenticated_user.id, Scope.NON_CONFIDENTIAL
+        )
+        assert [(c["owner_user_id"], c["caller"]) for c in received] == [
+            (target.id, caller),
+            (authenticated_user.id, caller),
         ]
 
     @_ALL_OWNER_LISTS
@@ -873,8 +868,14 @@ class TestAnotherUsersWorkbench:
         [
             pytest.param({}, id="defaults"),
             pytest.param({"package": "fictional-b"}, id="package"),
+            # Page 1 of 2 holds `a`, `b` ascending and `c`, `b` descending, so
+            # a dropped `sort_order` would differ.
             pytest.param(
-                {"sort_by": "package", "sort_order": "asc", "page": 2, "per_page": 1},
+                {"sort_by": "package", "sort_order": "asc", "per_page": 2},
+                id="package-asc",
+            ),
+            pytest.param(
+                {"sort_by": "package", "sort_order": "asc", "page": 2, "per_page": 2},
                 id="package-asc-page-2",
             ),
             pytest.param(
@@ -963,34 +964,29 @@ class TestAnotherUsersWorkbench:
         spy.assert_not_awaited()
 
     @_ALL_OWNER_LISTS
-    @pytest.mark.parametrize("target_state", ["inactive", "without-associations"])
-    async def test_inactive_and_unassociated_targets(
+    async def test_an_inactive_targets_retained_work_is_returned(
         self,
         admin_client: AsyncClient,
         seed: WorkbenchSeed,
         db_session: AsyncSession,
         clock: Clock,
         classification: str,
-        target_state: str,
     ) -> None:
-        """Deactivation deletes no association, so an inactive user's work is
-        returned; a user without an association has an empty page."""
+        """Deactivation deletes no association, and the resolution does not
+        filter by active state. An owner without associations is proven at
+        the service tier."""
         target = await seed.user()
-        if target_state == "inactive":
-            tickets = await self._world(seed, target)
-            await db_session.execute(
-                update(User).where(User.id == target.id).values(active=False)
-            )
-            expected = [format_ticket_id(tickets[classification].sequence_id)]
-        else:
-            await self._world(seed, await seed.user())
-            expected = []
+        tickets = await self._world(seed, target)
+        await db_session.execute(
+            update(User).where(User.id == target.id).values(active=False)
+        )
 
         response = await admin_client.get(_owner_url(classification, target))
 
+        expected = [format_ticket_id(tickets[classification].sequence_id)]
         assert response.status_code == 200
         assert _tickets(response.json()) == expected
-        assert response.json()["meta"]["total"] == len(expected)
+        assert response.json()["meta"]["total"] == 1
 
 
 # ---------------------------------------------------------------------------
