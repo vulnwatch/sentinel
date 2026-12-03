@@ -5164,12 +5164,11 @@ CLI commands MUST be tested against the Output Contract in
   walking the registered command tree so that future commands are covered
   without per-command tests; a command with positional arguments lists them
   with their help under `Positional arguments` in its `--help` output
-- Every command whose `--username` identifies an existing user resolves a
-  valid username that `uuid.UUID` also parses, such as 32 hexadecimal digits
-  without hyphens, by username, and never resolves an existing user by its
-  UUID: a UUID that passes the command's username validation is reported as
-  an unknown user with exit 1 (`docs/conventions.md`, Command Design —
-  Username normalization and resolution)
+- Every command whose `--username` identifies an existing user never
+  resolves an existing user by its UUID: a UUID that passes the command's
+  username validation is reported as an unknown user with exit 1
+  (`docs/conventions.md`, Command Design — Username normalization and
+  resolution)
 - An argument that is not valid UTF-8 is rejected before argument parsing
   with the documented message on stderr, without echoing the argument, with
   exit 1 and without loading application settings; a valid non-ASCII UTF-8

@@ -1635,11 +1635,13 @@ class TestListAllKeys:
     ) -> None:
         """The owner filter applies the single user-domain matching policy
         (`docs/features/identity/user-service.md`,
-        `resolve_user_identifier()`): a username shaped like another
-        user's ID selects that ID owner, because a UUID-parsable value is
-        always matched by `User.id`. An unknown owner is an empty page with
-        `total=0`, not an error, while other owners' keys exist."""
-        # Letter-leading, so its text is also a format-valid username.
+        `resolve_user_identifier()`): a value in the hyphenated UUID form
+        is always matched by `User.id`, so it selects the ID owner even
+        where a row, inserted directly past the reservation of that form
+        (`docs/conventions.md`, Username Format), has it as its username.
+        An unknown owner is an empty page with `total=0`, not an error,
+        while other owners' keys exist."""
+        # Letter-leading, so its text also matches the username pattern.
         shared = uuid.UUID("a" + uuid.uuid4().hex[1:])
         users = {
             "id_owner": await user_factory(id=shared, username="parity.idowner"),

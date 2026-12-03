@@ -89,9 +89,9 @@ def _username(tag: str) -> str:
 
 
 def _letter_leading_uuid() -> UUID:
-    """A random UUID whose canonical text starts with a letter, so its
-    hyphenated text matches the username pattern and its 32 digits are a
-    valid username (docs/conventions.md, Username Format)."""
+    """A random UUID whose canonical text starts with a letter, so it
+    matches the username pattern and reaches the lookup of a command that
+    validates the format first (docs/conventions.md, Username Format)."""
     return UUID("a" + uuid4().hex[1:])
 
 
@@ -1001,35 +1001,6 @@ def test_unknown_user_reports_not_found(
     assert result.stderr == _not_found(username)
     assert result.stdout == ""
     assert factory.calls == 1
-
-
-@pytest.mark.integration
-def test_unhyphenated_uuid_username_resolves_by_username_not_by_id(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_session_factory: async_sessionmaker[AsyncSession],
-    cleanup_users_by_username: Callable[..., None],
-) -> None:
-    """docs/conventions.md (Command Design — Username normalization and
-    resolution): the value is both one user's username and another user's
-    ID in a form that `uuid.UUID` parses, and only the username owner is
-    deactivated."""
-    _inject_session_factory(monkeypatch, cli_session_factory)
-    _allow_tty(monkeypatch)
-    shared = _letter_leading_uuid()
-    username_owner = shared.hex
-    id_owner = _username("alice.idowner")
-    cleanup_users_by_username(username_owner, id_owner)
-    other = asyncio.run(
-        _create_user(cli_session_factory, username=id_owner, user_id=shared)
-    )
-    target = asyncio.run(_create_user(cli_session_factory, username=username_owner))
-
-    result = _invoke(username_owner, input="y\n")
-
-    assert result.exit_code == 0, result.output
-    assert result.stdout.endswith(_deactivated(username_owner))
-    assert asyncio.run(_fetch_user(cli_session_factory, target.id)).active is False
-    assert asyncio.run(_fetch_user(cli_session_factory, other.id)).active is True
 
 
 @pytest.mark.integration

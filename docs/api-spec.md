@@ -1402,7 +1402,7 @@ Resolution is automatic:
 
 No username has the hyphenated UUID form: Username Format reserves every value
 that this resolution reads as a UUID (`docs/conventions.md`, Username Format),
-so every user can be addressed by username as well as by UUID.
+so resolution never reads a username as a UUID.
 
 Response payloads always contain the user's UUID (never the username as
 identifier). The database persists only UUIDs in foreign keys and

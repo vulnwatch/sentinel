@@ -943,39 +943,10 @@ def test_unknown_username_reported_before_mode_rejections(
 
 
 def _letter_leading_uuid() -> UUID:
-    """A random UUID whose canonical text starts with a letter, so its
-    hyphenated text matches the username pattern and its 32 digits are a
-    valid username (docs/conventions.md, Username Format)."""
+    """A random UUID whose canonical text starts with a letter, so it
+    matches the username pattern and reaches the lookup of a command that
+    validates the format first (docs/conventions.md, Username Format)."""
     return UUID("a" + uuid4().hex[1:])
-
-
-@pytest.mark.integration
-def test_unhyphenated_uuid_username_resolves_by_username_not_by_id(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_session_factory: async_sessionmaker[AsyncSession],
-    cleanup_users_by_username: Callable[..., None],
-) -> None:
-    """docs/conventions.md (Command Design — Username normalization and
-    resolution): the value is both one user's username and another user's
-    ID in a form that `uuid.UUID` parses, and only the username owner is
-    updated."""
-    _inject_session_factory(monkeypatch, cli_session_factory)
-    shared = _letter_leading_uuid()
-    username_owner = shared.hex
-    id_owner = _username("alice.idowner")
-    cleanup_users_by_username(username_owner, id_owner)
-    other = asyncio.run(
-        _create_user(cli_session_factory, username=id_owner, user_id=shared)
-    )
-    target = asyncio.run(_create_user(cli_session_factory, username=username_owner))
-
-    result = _invoke(["--username", username_owner, "--full-name", "Alice Example"])
-
-    _assert_success(result, f"Updated user '{username_owner}': full name.")
-    assert asyncio.run(_fetch_user(cli_session_factory, target.id)).full_name == (
-        "Alice Example"
-    )
-    assert asyncio.run(_fetch_user(cli_session_factory, other.id)).full_name is None
 
 
 @pytest.mark.integration

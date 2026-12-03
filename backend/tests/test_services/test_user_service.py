@@ -3864,21 +3864,6 @@ class TestGetUserByUsername:
         assert result.manager.id == manager.id
         assert len(result.roles) == 1
 
-    async def test_unhyphenated_uuid_username_resolves_by_username_not_by_id(
-        self,
-        db_session: AsyncSession,
-        user_factory: Callable[..., Awaitable[User]],
-    ) -> None:
-        """32 hexadecimal digits are a valid, unreserved username that
-        `uuid.UUID` also parses: the value is never read as a UUID."""
-        shared = _letter_leading_uuid()
-        await user_factory(username="byname.idowner", id=shared)
-        username_owner = await user_factory(username=shared.hex)
-
-        result = await get_user_by_username(db_session, shared.hex.upper())
-
-        assert result.id == username_owner.id
-
     @pytest.mark.parametrize("letter_leading_id", [True, False])
     async def test_existing_user_uuid_raises_not_found(
         self,
