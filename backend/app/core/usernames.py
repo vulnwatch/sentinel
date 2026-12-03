@@ -12,12 +12,30 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from app.core.identifiers import USER_ID_PATTERN
+
 USERNAME_PATTERN: Final = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 """1-64 characters, starting with a letter, from `[a-z0-9._-]`; matched with
 `fullmatch()` against the normalized (trimmed, lowercased) value."""
 
 RESERVED_USERNAMES: Final = frozenset({"me"})
-"""Normalized usernames never assigned to a user: `GET /api/v1/users/me`
-takes precedence over `GET /api/v1/users/{user}` (`docs/api-spec.md`, User
-Identifier Resolution). User creation and renaming reject them; lookups do
-not, since a reserved value simply matches no user."""
+"""Literal normalized usernames never assigned to a user: `GET
+/api/v1/users/me` takes precedence over `GET /api/v1/users/{user}`
+(`docs/api-spec.md`, User Identifier Resolution). Every literal path segment
+at a `{user}` position belongs here. `is_reserved_username()` adds the values
+that resolution reads as a UUID."""
+
+
+def is_reserved_username(normalized: str) -> bool:
+    """Whether a normalized (trimmed, lowercased) username is reserved.
+
+    True for a literal in `RESERVED_USERNAMES` and for every value that User
+    Identifier Resolution reads as a UUID (`USER_ID_PATTERN`), which it looks
+    up by `User.id` instead of by username. User creation and renaming reject
+    a reserved value; lookups do not, since a reserved value matches no
+    username. Pure and infallible.
+    """
+    return (
+        normalized in RESERVED_USERNAMES
+        or USER_ID_PATTERN.fullmatch(normalized) is not None
+    )

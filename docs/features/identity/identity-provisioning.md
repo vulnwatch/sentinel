@@ -36,7 +36,7 @@ and implemented when this specification is activated.
 | Sentinel field | External provider field | Notes |
 |---|---|---|
 | `external_id` | Provider's stable UUID | Immutable matching key |
-| `username` | Provider's username/uid | Updated on every sync if changed |
+| `username` | Provider's username/uid | Updated on every sync if changed. A value that Username Format (`docs/conventions.md`) rejects, a reserved one included, raises `UsernameFormatError`: the user is skipped (`user-service.md`, System-internal exceptions) |
 | `full_name` | Display name | — |
 | `email` | Primary email | Normalized to lowercase |
 | `active` | Active/inactive status | Drives deactivation side effects |

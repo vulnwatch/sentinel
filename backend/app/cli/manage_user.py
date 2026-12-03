@@ -34,7 +34,7 @@ from app.cli._runtime import bootstrap, get_session_factory
 from app.core.enums import Role, UserType
 from app.core.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.core.permissions import role_from_wire, role_to_wire
-from app.core.usernames import RESERVED_USERNAMES, USERNAME_PATTERN
+from app.core.usernames import USERNAME_PATTERN, is_reserved_username
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -181,7 +181,7 @@ def create(
 
     normalized_username = _normalize_username_or_exit(username)
     # Creation only: lookups keep reporting a reserved value as unknown.
-    if normalized_username in RESERVED_USERNAMES:
+    if is_reserved_username(normalized_username):
         click.echo(f"Error: Username '{normalized_username}' is reserved.", err=True)
         raise SystemExit(1)
     parsed_roles = _parse_roles_or_exit(roles)

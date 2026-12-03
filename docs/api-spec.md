@@ -1388,14 +1388,21 @@ All parameters that identify a user — whether path parameters, query
 parameters, or request body fields — accept either a UUID or a username.
 Resolution is automatic:
 
-- If the value is a valid UUID (RFC 4122 format), lookup is by primary key
-  (`User.id`)
-- Otherwise, lookup is by the `username` field (case-sensitive exact match)
+- If the value is a UUID in the hyphenated 8-4-4-4-12 form, with hexadecimal
+  digits in either case, lookup is by primary key (`User.id`). The version and
+  variant digits are not checked, and no whitespace is trimmed
+- Otherwise, lookup is by the `username` field (case-sensitive exact match).
+  This includes the other textual forms of a UUID, such as 32 hexadecimal
+  digits without hyphens, braces, or a `urn:uuid:` prefix
 - If no user matches either lookup, the endpoint returns 404 with error code
   `USER_NOT_FOUND`. This 404 convention applies to parameters that identify a
   **single target resource** (path parameters, request body fields). Optional
   filter parameters on list endpoints (e.g., `?actor=jdoe`) do NOT return
   404 — a non-matching value produces an empty result set instead
+
+No username has the hyphenated UUID form: Username Format reserves every value
+that this resolution reads as a UUID (`docs/conventions.md`, Username Format),
+so resolution never reads a username as a UUID.
 
 Response payloads always contain the user's UUID (never the username as
 identifier). The database persists only UUIDs in foreign keys and

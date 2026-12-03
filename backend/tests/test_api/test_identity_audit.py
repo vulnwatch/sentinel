@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import get_args
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -655,6 +655,33 @@ class TestListIdentityAuditEvents:
         )
 
         assert response.json()["meta"]["total"] == 1
+
+    async def test_target_user_filter_reads_unhyphenated_uuid_as_username(
+        self,
+        admin_client: AsyncClient,
+        user_factory: Callable[..., Awaitable[User]],
+        identity_audit_event_factory: Callable[..., Awaitable[IdentityAuditEvent]],
+    ) -> None:
+        """Only the hyphenated form is read as a UUID (`docs/api-spec.md`,
+        User Identifier Resolution): 32 digits select the user with that
+        username, not the user with that ID. A letter-leading ID makes its
+        32 digits a valid, unreserved username."""
+        id_owner = await user_factory(id=UUID("a" + uuid4().hex[1:]))
+        name_owner = await user_factory(username=id_owner.id.hex)
+        for user in (id_owner, name_owner):
+            await identity_audit_event_factory(
+                event_type="user_created", target_user_id=user.id
+            )
+
+        response = await admin_client.get(
+            "/api/v1/admin/identity/audit-log",
+            params={"target_user": id_owner.id.hex},
+        )
+
+        assert response.status_code == 200
+        assert [event["target_user"]["id"] for event in response.json()["data"]] == [
+            str(name_owner.id)
+        ]
 
     async def test_unknown_actor_returns_empty_result_not_404(
         self, admin_client: AsyncClient

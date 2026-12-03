@@ -580,6 +580,35 @@ def test_create_success_with_no_roles(
 
 
 @pytest.mark.integration
+def test_create_unhyphenated_uuid_username_is_created(
+    monkeypatch: pytest.MonkeyPatch,
+    cli_session_factory: async_sessionmaker[AsyncSession],
+    cleanup_users_by_username: Callable[..., None],
+) -> None:
+    """32 hexadecimal digits are not read as a UUID, so they are not
+    reserved (docs/conventions.md, Username Format)."""
+    _inject_session_factory(monkeypatch, cli_session_factory)
+    _allow_tty(monkeypatch)
+    username = _letter_leading_uuid().hex
+    cleanup_users_by_username(username)
+
+    result = _invoke(
+        [
+            "manage-user",
+            "create",
+            "--username",
+            username.upper(),
+            "--email",
+            f"{username}@example.com",
+        ],
+        input=_PASSWORD_INPUT,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert asyncio.run(_fetch_user(cli_session_factory, username)) is not None
+
+
+@pytest.mark.integration
 def test_create_persists_full_name(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
@@ -864,16 +893,28 @@ def test_create_invalid_username_exits_one_before_prompting(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("value", ["me", " ME "])
+@pytest.mark.parametrize(
+    ("value", "normalized"),
+    [
+        ("me", "me"),
+        (" ME ", "me"),
+        (
+            " DEADBEEF-0000-4000-8000-000000000000 ",
+            "deadbeef-0000-4000-8000-000000000000",
+        ),
+    ],
+    ids=["me", "me-variant", "hyphenated-uuid"],
+)
 def test_create_reserved_username_exits_one_before_prompting(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
     value: str,
+    normalized: str,
 ) -> None:
-    """The reserved username is rejected right after normalization: before
-    the role and email validation (both deliberately invalid here), the
-    TTY check (TTY is deliberately not allowed), the password prompt, and
-    any database access."""
+    """A reserved username (`me` or the hyphenated UUID form) is rejected
+    right after normalization: before the role and email validation (both
+    deliberately invalid here), the TTY check (TTY is deliberately not
+    allowed), the password prompt, and any database access."""
 
     def _forbidden_factory() -> async_sessionmaker[AsyncSession]:
         raise AssertionError("the command must not access the database")
@@ -902,8 +943,8 @@ def test_create_reserved_username_exits_one_before_prompting(
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert result.stderr == "Error: Username 'me' is reserved.\n"
-    assert asyncio.run(_fetch_user(cli_session_factory, "me")) is None
+    assert result.stderr == f"Error: Username '{normalized}' is reserved.\n"
+    assert asyncio.run(_fetch_user(cli_session_factory, normalized)) is None
 
 
 @pytest.mark.integration
@@ -2439,44 +2480,16 @@ def test_unlock_issues_no_database_commit(
 #
 # docs/conventions.md (Command Design — Username normalization and
 # resolution): every `--username` is matched by exact normalized username,
-# never by the API's UUID-or-username resolution. A letter-leading UUID is
-# also a format-valid username, so it reaches the lookup of every command,
+# never by the API's UUID-or-username resolution. A letter-leading UUID
+# matches the username pattern, so it reaches the lookup of every command,
 # including the ones that validate the username format first.
 
 
 def _letter_leading_uuid() -> UUID:
-    """A random UUID whose canonical text starts with a letter, so it is
-    also a format-valid username (docs/conventions.md, Username Format)."""
+    """A random UUID whose canonical text starts with a letter, so its
+    hyphenated text matches the username pattern and its 32 digits are a
+    valid, unreserved username (docs/conventions.md, Username Format)."""
     return UUID("a" + uuid4().hex[1:])
-
-
-@pytest.mark.integration
-def test_show_uuid_shaped_username_resolves_by_username_not_by_id(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_session_factory: async_sessionmaker[AsyncSession],
-    cleanup_users_by_username: Callable[..., None],
-) -> None:
-    """The value is both one user's username and another user's ID: the
-    command shows the username owner."""
-    _inject_session_factory(monkeypatch, cli_session_factory)
-    shared = _letter_leading_uuid()
-    username_owner = str(shared)
-    id_owner = "clishowidowner"
-    cleanup_users_by_username(username_owner, id_owner)
-    asyncio.run(
-        _create_user_directly(cli_session_factory, username=id_owner, user_id=shared)
-    )
-    asyncio.run(
-        _create_user_directly(
-            cli_session_factory, username=username_owner, full_name="Username Owner"
-        )
-    )
-
-    result = _invoke(["manage-user", "show", "--username", username_owner.upper()])
-
-    assert result.exit_code == 0, result.output
-    assert f"Username:     {username_owner}" in result.stdout
-    assert "Full name:    Username Owner" in result.stdout
 
 
 @pytest.mark.integration
@@ -2511,35 +2524,6 @@ def test_show_rejects_existing_user_uuid_as_unknown(
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("redis_client")
-def test_set_password_uuid_shaped_username_resolves_by_username(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_session_factory: async_sessionmaker[AsyncSession],
-    cleanup_users_by_username: Callable[..., None],
-) -> None:
-    _inject_session_factory(monkeypatch, cli_session_factory)
-    _allow_tty(monkeypatch)
-    username = str(_letter_leading_uuid())
-    cleanup_users_by_username(username)
-    asyncio.run(_create_user_directly(cli_session_factory, username=username))
-
-    result = _invoke(
-        ["manage-user", "set-password", "--username", username],
-        input=_NEW_PASSWORD_INPUT,
-    )
-
-    assert result.exit_code == 0, result.output
-    assert (
-        result.stdout.strip().splitlines()[-1]
-        == f"Password updated for user '{username}'. All active sessions invalidated."
-    )
-    refreshed = asyncio.run(_fetch_user(cli_session_factory, username))
-    assert refreshed is not None
-    assert refreshed.password_hash is not None
-    assert verify_password(_NEW_STRONG_PASSWORD, refreshed.password_hash)
-
-
-@pytest.mark.integration
 def test_set_password_rejects_existing_user_uuid_as_unknown(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
@@ -2564,25 +2548,6 @@ def test_set_password_rejects_existing_user_uuid_as_unknown(
     refreshed = asyncio.run(_fetch_user(cli_session_factory, username))
     assert refreshed is not None
     assert refreshed.password_hash == user.password_hash
-
-
-@pytest.mark.integration
-@pytest.mark.usefixtures("redis_client")
-def test_unlock_uuid_shaped_username_resolves_by_username(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_session_factory: async_sessionmaker[AsyncSession],
-    cleanup_users_by_username: Callable[..., None],
-) -> None:
-    _inject_session_factory(monkeypatch, cli_session_factory)
-    username = str(_letter_leading_uuid())
-    cleanup_users_by_username(username)
-    asyncio.run(_create_user_directly(cli_session_factory, username=username))
-
-    result = _invoke(["manage-user", "unlock", "--username", username])
-
-    assert result.exit_code == 0, result.output
-    assert result.stderr == ""
-    assert result.stdout.strip() == f"Unlocked user '{username}'."
 
 
 @pytest.mark.integration

@@ -4127,12 +4127,14 @@ or identity audit validation are affected, tests MUST cover:
   ID raises `UserConflictError` with the matching `conflict_field`
 - username, email, password, role, missing-field, explicit-NULL, duplicate-role,
   and password 15/16/128/129 boundaries produce the documented outcomes
-- the reserved username `me` and its case and whitespace variants are rejected
-  by `POST /api/v1/admin/users` (422 `VALIDATION_ERROR`), by
-  `manage-user create` (documented message and exit 1 before the password
-  prompt), and by direct `create_user()`/`update_user()` calls
-  (`UsernameFormatError`), with no user row or audit event; a lookup of `me`
-  reports an unknown user
+- the reserved usernames, `me` and a UUID in the hyphenated form, and their
+  case and whitespace variants are rejected by `POST /api/v1/admin/users`
+  (422 `VALIDATION_ERROR`), by `manage-user create` (documented message and
+  exit 1 before the password prompt), and by direct
+  `create_user()`/`update_user()` calls (`UsernameFormatError`), with no user
+  row or audit event; 32 hexadecimal digits without hyphens and a value one
+  digit short of the hyphenated form are accepted; a lookup of `me` reports an
+  unknown user
 - CLI `--full-name` in `manage-user create` and `manage-user update`: exactly
   255 characters is accepted and stored, 256 is rejected with the documented
   message on stderr and exit 1, with no mutating session, no commit, and no
@@ -4244,10 +4246,14 @@ or identity audit validation are affected, tests MUST cover:
 - every API accepting a user identifier exercises both UUID and username, and
   route handlers delegate user reads to `user_service` rather than executing
   ORM queries directly
+- user identifier resolution reads only the hyphenated UUID form, in either
+  case, as a UUID: the other textual forms of a UUID (32 digits without
+  hyphens, braces, `urn:uuid:`) and a value with underscores between its
+  digits resolve by username, through the service and through Get User and
+  a user filter of the API
 - `get_user_by_username()` matches the exact normalized username with the
-  profile relationships loaded: a valid username shaped like a UUID resolves
-  by username, while a user's UUID and an unknown username raise
-  `UserNotFoundError`
+  profile relationships loaded, while a user's UUID and an unknown username
+  raise `UserNotFoundError`
 
 **Bot marker:**
 
@@ -5158,12 +5164,11 @@ CLI commands MUST be tested against the Output Contract in
   walking the registered command tree so that future commands are covered
   without per-command tests; a command with positional arguments lists them
   with their help under `Positional arguments` in its `--help` output
-- Every command whose `--username` identifies an existing user resolves a
-  valid username shaped like a UUID by username, and never resolves an
-  existing user by its UUID:
-  a UUID that passes the command's username validation is reported as an
-  unknown user with exit 1 (`docs/conventions.md`, Command Design — Username
-  normalization and resolution)
+- Every command whose `--username` identifies an existing user never
+  resolves an existing user by its UUID: a UUID that passes the command's
+  username validation is reported as an unknown user with exit 1
+  (`docs/conventions.md`, Command Design — Username normalization and
+  resolution)
 - An argument that is not valid UTF-8 is rejected before argument parsing
   with the documented message on stderr, without echoing the argument, with
   exit 1 and without loading application settings; a valid non-ASCII UTF-8

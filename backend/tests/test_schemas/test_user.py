@@ -421,7 +421,17 @@ class TestAdminUserCreateRequest:
         request = AdminUserCreateRequest(**_make_create_kwargs(username="JDoe"))
         assert request.username == "jdoe"
 
-    @pytest.mark.parametrize("username", ["me", "ME", " Me "])
+    @pytest.mark.parametrize(
+        "username",
+        [
+            "me",
+            "ME",
+            " Me ",
+            "deadbeef-0000-4000-8000-000000000000",
+            "DEADBEEF-0000-4000-8000-00000000000A",
+            " deadbeef-0000-4000-8000-000000000000 ",
+        ],
+    )
     def test_reserved_username_is_rejected(self, username: str) -> None:
         with pytest.raises(ValidationError, match=r"Username is reserved\."):
             AdminUserCreateRequest(**_make_create_kwargs(username=username))
@@ -429,6 +439,25 @@ class TestAdminUserCreateRequest:
     def test_username_with_reserved_prefix_is_accepted(self) -> None:
         request = AdminUserCreateRequest(**_make_create_kwargs(username="meta"))
         assert request.username == "meta"
+
+    @pytest.mark.parametrize(
+        ("username", "expected"),
+        [
+            ("DEADBEEF00004000800000000000000A", "deadbeef00004000800000000000000a"),
+            (
+                "deadbeef-0000-4000-8000-00000000000",
+                "deadbeef-0000-4000-8000-00000000000",
+            ),
+        ],
+        ids=["unhyphenated-uuid", "one-digit-short"],
+    )
+    def test_values_near_the_uuid_form_are_accepted(
+        self, username: str, expected: str
+    ) -> None:
+        """Only the hyphenated form is read as a UUID, so only it is
+        reserved (docs/conventions.md, Username Format)."""
+        request = AdminUserCreateRequest(**_make_create_kwargs(username=username))
+        assert request.username == expected
 
     def test_explicit_null_username_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
