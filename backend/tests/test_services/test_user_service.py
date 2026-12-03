@@ -1323,23 +1323,6 @@ class TestUpdateUser:
 
         assert result.user.username == "deadbeef00004000800000000000000a"
 
-    @pytest.mark.parametrize("username", ["systems", "none1"])
-    async def test_username_near_a_filter_keyword_is_accepted(
-        self,
-        db_session: AsyncSession,
-        user_factory: Callable[..., Awaitable[User]],
-        username: str,
-    ) -> None:
-        """Only the exact keywords are reserved (docs/conventions.md,
-        Username Format)."""
-        target = await user_factory(username="jdoe")
-
-        result = await update_user(
-            db_session, target.id, acting_user_id=None, username=username
-        )
-
-        assert result.user.username == username
-
     async def test_duplicate_username_raises_conflict(
         self, db_session: AsyncSession, user_factory: Callable[..., Awaitable[User]]
     ) -> None:

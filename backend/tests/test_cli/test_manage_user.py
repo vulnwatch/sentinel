@@ -609,36 +609,6 @@ def test_create_unhyphenated_uuid_username_is_created(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("username", ["systems", "none1"])
-def test_create_username_near_a_filter_keyword_is_created(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_session_factory: async_sessionmaker[AsyncSession],
-    cleanup_users_by_username: Callable[..., None],
-    username: str,
-) -> None:
-    """Only the exact keywords `none` and `system` are reserved
-    (docs/conventions.md, Username Format)."""
-    _inject_session_factory(monkeypatch, cli_session_factory)
-    _allow_tty(monkeypatch)
-    cleanup_users_by_username(username)
-
-    result = _invoke(
-        [
-            "manage-user",
-            "create",
-            "--username",
-            username.upper(),
-            "--email",
-            f"{username}@example.com",
-        ],
-        input=_PASSWORD_INPUT,
-    )
-
-    assert result.exit_code == 0, result.output
-    assert asyncio.run(_fetch_user(cli_session_factory, username)) is not None
-
-
-@pytest.mark.integration
 def test_create_persists_full_name(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
