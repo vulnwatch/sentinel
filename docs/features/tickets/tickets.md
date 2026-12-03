@@ -1969,7 +1969,8 @@ Query parameters:
   whose CVE currently belongs to one of those CNAs.
 - `assignee` (string, optional): filter by assignee. Accepts a user UUID,
   a username, or the special value `none` to return only unassigned
-  tickets.
+  tickets. `none` is a reserved username (`docs/api-spec.md`, User
+  Identifier Resolution), so it never selects a user.
 - `severity` (string, repeatable, optional): filter by severity level.
   Accepts one or more values from: `critical`, `high`, `medium`, `low`,
   `none`, `unresolved`. `none` matches tickets with severity `None`

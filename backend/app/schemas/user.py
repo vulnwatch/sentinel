@@ -293,9 +293,10 @@ class AdminUserCreateRequest(BaseModel):
             "Leading and trailing whitespace is trimmed and the value is "
             "lowercased before it is validated. The result has 1-64 "
             "characters, starts with a letter, contains only `a`-`z`, `0`-`9`, "
-            "`.`, `_`, and `-`, and is neither the reserved `me` nor a UUID in "
-            "the hyphenated 8-4-4-4-12 form, which user identifiers read as a "
-            "user's `id`; otherwise `422 VALIDATION_ERROR`."
+            "`.`, `_`, and `-`, and is neither one of the reserved `me`, "
+            "`none`, and `system` nor a UUID in the hyphenated 8-4-4-4-12 "
+            "form, which user identifiers read as a user's `id`; otherwise "
+            "`422 VALIDATION_ERROR`."
         ),
         examples=["jdoe"],
     )

@@ -64,6 +64,8 @@ from app.core.usernames import RESERVED_USERNAMES
 from app.database import get_db
 from app.main import app
 from app.schemas.errors import ErrorResponse
+from app.services.base_audit_log import BaseAuditLog
+from app.services.ticket_service import ASSIGNEE_NONE
 
 # Endpoints intentionally outside the `/api/v1/` prefix — public,
 # non-versioned operational endpoints. See
@@ -335,6 +337,29 @@ class TestUserPathReservation:
         ]
 
         assert _user_position_literals(paths) == {"me", "search", "bulk"}
+
+
+@pytest.mark.unit
+class TestUserFilterKeywordReservation:
+    """Every literal keyword of a user filter is a reserved username.
+
+    See `docs/api-spec.md` (User Identifier Resolution): the `assignee`
+    filter of List Tickets and the `actor` filter of the audit logs read
+    their keyword before resolution, so a user holding that username could
+    not be selected by username unless the username is reserved
+    (`docs/conventions.md`, Username Format).
+    """
+
+    @pytest.mark.parametrize(
+        "keyword",
+        [ASSIGNEE_NONE, BaseAuditLog.ACTOR_SYSTEM],
+        ids=["assignee-none", "actor-system"],
+    )
+    def test_keyword_is_a_reserved_username(self, keyword: str) -> None:
+        assert keyword in RESERVED_USERNAMES, (
+            f"The user filter keyword {keyword!r} is not in "
+            "`app.core.usernames.RESERVED_USERNAMES`"
+        )
 
 
 # docs/api-spec.md (Pagination): the inclusive bounds of each parameter.

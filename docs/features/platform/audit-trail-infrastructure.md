@@ -56,8 +56,9 @@ defines:
   endpoint MUST use this method for uniform date filtering behavior
 - **Actor filtering**: `filter_by_actor()` class method filters by
   `user_id` column (inherited from `AuditEventMixin`). Accepts `"system"`
-  for NULL actor; any other value selects the matching user through the
-  single user-domain matching policy
+  for NULL actor, a literal keyword that is a reserved username
+  (`docs/api-spec.md`, User Identifier Resolution); any other value selects
+  the matching user through the single user-domain matching policy
   (`docs/features/identity/user-service.md`, `resolve_user_identifier()`,
   composable form) without duplicating its matching rules. Every audit
   trail API endpoint with an `actor` filter MUST use this method.

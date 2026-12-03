@@ -898,12 +898,24 @@ def test_create_invalid_username_exits_one_before_prompting(
     [
         ("me", "me"),
         (" ME ", "me"),
+        ("none", "none"),
+        (" NONE ", "none"),
+        ("system", "system"),
+        ("\tSystem ", "system"),
         (
             " DEADBEEF-0000-4000-8000-000000000000 ",
             "deadbeef-0000-4000-8000-000000000000",
         ),
     ],
-    ids=["me", "me-variant", "hyphenated-uuid"],
+    ids=[
+        "me",
+        "me-variant",
+        "none",
+        "none-variant",
+        "system",
+        "system-variant",
+        "hyphenated-uuid",
+    ],
 )
 def test_create_reserved_username_exits_one_before_prompting(
     monkeypatch: pytest.MonkeyPatch,
@@ -911,7 +923,8 @@ def test_create_reserved_username_exits_one_before_prompting(
     value: str,
     normalized: str,
 ) -> None:
-    """A reserved username (`me` or the hyphenated UUID form) is rejected
+    """A reserved username (`me`, the filter keywords `none` and `system`,
+    or the hyphenated UUID form) is rejected
     right after normalization: before the role and email validation (both
     deliberately invalid here), the TTY check (TTY is deliberately not
     allowed), the password prompt, and any database access."""

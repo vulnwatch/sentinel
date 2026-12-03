@@ -2014,8 +2014,8 @@ class TestCreateUserAdmin:
 
     @pytest.mark.parametrize(
         "username",
-        ["me", " DEADBEEF-0000-4000-8000-000000000000 "],
-        ids=["me", "hyphenated-uuid"],
+        ["me", " NONE ", "System", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "none", "system", "hyphenated-uuid"],
     )
     async def test_reserved_username_returns_422(
         self,

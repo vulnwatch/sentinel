@@ -931,8 +931,9 @@ class TestUserFilters:
         user_factory: Factory,
     ) -> None:
         analyst: User = await user_factory(username="fictional.va")
-        # A user literally named `none` never shadows the keyword, which is
-        # handled before User resolution.
+        # The keyword is handled before User resolution. Username Format
+        # reserves `none`, so no writer can create this user; the factory
+        # does, to prove that the keyword never selects a user anyway.
         named_none: User = await user_factory(username="none")
         assigned = await ticket_factory(assignee_id=analyst.id)
         assigned_to_none_user = await ticket_factory(assignee_id=named_none.id)

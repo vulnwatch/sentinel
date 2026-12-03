@@ -725,8 +725,8 @@ async def assemble_ticket_detail(
 MAX_PER_PAGE: Final = 100
 ASSIGNEE_NONE: Final = "none"
 """The literal `assignee` filter value selecting unassigned Tickets; it is
-handled before User resolution (docs/api-spec.md, User Identifier
-Resolution)."""
+handled before User resolution and is a reserved username (docs/api-spec.md,
+User Identifier Resolution)."""
 
 _SNTL_PREFIX: Final = "sntl-"
 _CVE_PREFIX: Final = "CVE-"
