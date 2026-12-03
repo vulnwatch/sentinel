@@ -18,12 +18,19 @@ USERNAME_PATTERN: Final = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 """1-64 characters, starting with a letter, from `[a-z0-9._-]`; matched with
 `fullmatch()` against the normalized (trimmed, lowercased) value."""
 
-RESERVED_USERNAMES: Final = frozenset({"me"})
-"""Literal normalized usernames never assigned to a user: `GET
-/api/v1/users/me` takes precedence over `GET /api/v1/users/{user}`
-(`docs/api-spec.md`, User Identifier Resolution). Every literal path segment
-at a `{user}` position belongs here. `is_reserved_username()` adds the values
-that resolution reads as a UUID."""
+RESERVED_USERNAMES: Final = frozenset({"me", "none", "system"})
+"""Literal normalized usernames never assigned to a user (`docs/api-spec.md`,
+User Identifier Resolution):
+
+- `me`: `GET /api/v1/users/me` takes precedence over `GET
+  /api/v1/users/{user}`; every literal path segment at a `{user}` position
+  belongs here;
+- `none` and `system`: the `assignee` filter of List Tickets and the `actor`
+  filter of the audit logs read them as keywords before resolution
+  (`ticket_service.ASSIGNEE_NONE`, `BaseAuditLog.ACTOR_SYSTEM`); every literal
+  keyword of a user filter belongs here.
+
+`is_reserved_username()` adds the values that resolution reads as a UUID."""
 
 
 def is_reserved_username(normalized: str) -> bool:

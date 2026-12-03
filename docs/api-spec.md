@@ -1455,9 +1455,16 @@ This convention applies to:
 - Query parameters (e.g., `?assignee=jdoe`)
 - Request body fields (e.g., `{"user_id": "jdoe"}`)
 
-The special filter value `none` (used in query parameters like `assignee`)
-is not subject to user resolution — it is handled as a literal keyword
-before resolution is attempted.
+Two user filters accept a literal keyword that is not subject to user
+resolution and is handled before resolution is attempted: `none` in the
+`assignee` filter of List Tickets selects the unassigned Tickets
+([tickets.md](features/tickets/tickets.md#list-tickets)), and `system` in the
+`actor` filter of an audit log selects the events without a user actor
+(`docs/features/platform/audit-trail-infrastructure.md`, `filter_by_actor()`).
+Both are reserved usernames (`docs/conventions.md`, Username Format), so a
+keyword never shadows a user's username. A literal keyword added to a
+parameter that identifies a user is added to the reserved usernames in the
+same change.
 
 `expected_assignee_id` of `PATCH /api/v1/tickets/{ticket_id}/assignee`
 ([tickets.md](features/tickets/tickets.md#assign-ticket)) is not subject to

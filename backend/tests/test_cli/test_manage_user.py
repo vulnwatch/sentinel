@@ -609,6 +609,36 @@ def test_create_unhyphenated_uuid_username_is_created(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("username", ["systems", "none1"])
+def test_create_username_near_a_filter_keyword_is_created(
+    monkeypatch: pytest.MonkeyPatch,
+    cli_session_factory: async_sessionmaker[AsyncSession],
+    cleanup_users_by_username: Callable[..., None],
+    username: str,
+) -> None:
+    """Only the exact keywords `none` and `system` are reserved
+    (docs/conventions.md, Username Format)."""
+    _inject_session_factory(monkeypatch, cli_session_factory)
+    _allow_tty(monkeypatch)
+    cleanup_users_by_username(username)
+
+    result = _invoke(
+        [
+            "manage-user",
+            "create",
+            "--username",
+            username.upper(),
+            "--email",
+            f"{username}@example.com",
+        ],
+        input=_PASSWORD_INPUT,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert asyncio.run(_fetch_user(cli_session_factory, username)) is not None
+
+
+@pytest.mark.integration
 def test_create_persists_full_name(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
@@ -898,12 +928,24 @@ def test_create_invalid_username_exits_one_before_prompting(
     [
         ("me", "me"),
         (" ME ", "me"),
+        ("none", "none"),
+        (" NONE ", "none"),
+        ("system", "system"),
+        ("\tSystem ", "system"),
         (
             " DEADBEEF-0000-4000-8000-000000000000 ",
             "deadbeef-0000-4000-8000-000000000000",
         ),
     ],
-    ids=["me", "me-variant", "hyphenated-uuid"],
+    ids=[
+        "me",
+        "me-variant",
+        "none",
+        "none-variant",
+        "system",
+        "system-variant",
+        "hyphenated-uuid",
+    ],
 )
 def test_create_reserved_username_exits_one_before_prompting(
     monkeypatch: pytest.MonkeyPatch,
@@ -911,7 +953,8 @@ def test_create_reserved_username_exits_one_before_prompting(
     value: str,
     normalized: str,
 ) -> None:
-    """A reserved username (`me` or the hyphenated UUID form) is rejected
+    """A reserved username (`me`, the filter keywords `none` and `system`,
+    or the hyphenated UUID form) is rejected
     right after normalization: before the role and email validation (both
     deliberately invalid here), the TTY check (TTY is deliberately not
     allowed), the password prompt, and any database access."""

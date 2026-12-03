@@ -427,6 +427,12 @@ class TestAdminUserCreateRequest:
             "me",
             "ME",
             " Me ",
+            "none",
+            "NONE",
+            " None\t",
+            "system",
+            "SYSTEM",
+            " System ",
             "deadbeef-0000-4000-8000-000000000000",
             "DEADBEEF-0000-4000-8000-00000000000A",
             " deadbeef-0000-4000-8000-000000000000 ",
@@ -436,9 +442,10 @@ class TestAdminUserCreateRequest:
         with pytest.raises(ValidationError, match=r"Username is reserved\."):
             AdminUserCreateRequest(**_make_create_kwargs(username=username))
 
-    def test_username_with_reserved_prefix_is_accepted(self) -> None:
-        request = AdminUserCreateRequest(**_make_create_kwargs(username="meta"))
-        assert request.username == "meta"
+    @pytest.mark.parametrize("username", ["meta", "systems", "none1"])
+    def test_username_near_a_reserved_name_is_accepted(self, username: str) -> None:
+        request = AdminUserCreateRequest(**_make_create_kwargs(username=username))
+        assert request.username == username
 
     @pytest.mark.parametrize(
         ("username", "expected"),

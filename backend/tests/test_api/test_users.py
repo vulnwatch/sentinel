@@ -2014,8 +2014,8 @@ class TestCreateUserAdmin:
 
     @pytest.mark.parametrize(
         "username",
-        ["me", " DEADBEEF-0000-4000-8000-000000000000 "],
-        ids=["me", "hyphenated-uuid"],
+        ["me", " NONE ", "System", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "none", "system", "hyphenated-uuid"],
     )
     async def test_reserved_username_returns_422(
         self,
@@ -2056,6 +2056,22 @@ class TestCreateUserAdmin:
         assert response.json()["data"]["username"] == (
             "deadbeef00004000800000000000000a"
         )
+
+    @pytest.mark.parametrize("username", ["systems", "none1"])
+    async def test_username_near_a_filter_keyword_is_created(
+        self, admin_user_and_client: tuple[User, AsyncClient], username: str
+    ) -> None:
+        """Only the exact keywords `none` and `system` are reserved
+        (`docs/conventions.md`, Username Format)."""
+        _admin, client = admin_user_and_client
+
+        response = await client.post(
+            "/api/v1/admin/users",
+            json=_create_payload(username=username.upper()),
+        )
+
+        assert response.status_code == 201
+        assert response.json()["data"]["username"] == username
 
     async def test_malformed_email_returns_422(
         self, admin_user_and_client: tuple[User, AsyncClient]

@@ -276,6 +276,23 @@ class TestNormalizeUsername:
 
     @pytest.mark.parametrize(
         "username",
+        ["none", "NONE", " None\t", "system", "SYSTEM", "  System "],
+    )
+    def test_filter_keyword_rejected_after_normalization(self, username: str) -> None:
+        """The `assignee` keyword `none` and the audit `actor` keyword
+        `system` are reserved (docs/conventions.md, Username Format) and
+        checked against the normalized value."""
+        with pytest.raises(UsernameFormatError):
+            user_service._normalize_username(username)
+
+    @pytest.mark.parametrize(
+        "username", ["systems", "none1", "system.bot", "nonee", "s.ystem"]
+    )
+    def test_values_near_a_filter_keyword_are_accepted(self, username: str) -> None:
+        assert user_service._normalize_username(username) == username
+
+    @pytest.mark.parametrize(
+        "username",
         [
             "deadbeef-0000-4000-8000-000000000000",
             "DEADBEEF-0000-4000-8000-00000000000A",
@@ -541,8 +558,8 @@ class TestCreateUser:
 
     @pytest.mark.parametrize(
         "username",
-        [" ME ", " DEADBEEF-0000-4000-8000-000000000000 "],
-        ids=["me", "hyphenated-uuid"],
+        [" ME ", "None", " SYSTEM\t", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "none", "system", "hyphenated-uuid"],
     )
     async def test_reserved_username_raises_without_user_or_audit_event(
         self, db_session: AsyncSession, username: str
@@ -1270,8 +1287,8 @@ class TestUpdateUser:
 
     @pytest.mark.parametrize(
         "username",
-        ["ME", " DEADBEEF-0000-4000-8000-000000000000 "],
-        ids=["me", "hyphenated-uuid"],
+        ["ME", " none ", "System", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "none", "system", "hyphenated-uuid"],
     )
     async def test_reserved_username_raises_and_keeps_the_username(
         self,
@@ -1305,6 +1322,23 @@ class TestUpdateUser:
         )
 
         assert result.user.username == "deadbeef00004000800000000000000a"
+
+    @pytest.mark.parametrize("username", ["systems", "none1"])
+    async def test_username_near_a_filter_keyword_is_accepted(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        username: str,
+    ) -> None:
+        """Only the exact keywords are reserved (docs/conventions.md,
+        Username Format)."""
+        target = await user_factory(username="jdoe")
+
+        result = await update_user(
+            db_session, target.id, acting_user_id=None, username=username
+        )
+
+        assert result.user.username == username
 
     async def test_duplicate_username_raises_conflict(
         self, db_session: AsyncSession, user_factory: Callable[..., Awaitable[User]]

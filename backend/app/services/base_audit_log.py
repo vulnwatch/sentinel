@@ -9,7 +9,7 @@ convention.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +43,11 @@ class BaseAuditLog:
     name: ClassVar[str]
     description: ClassVar[str]
     model_class: ClassVar[type[AuditEventMixin]]
+
+    ACTOR_SYSTEM: Final = "system"
+    """The literal `actor` filter value selecting events without a user actor
+    (`user_id IS NULL`); it is handled before User resolution and is a
+    reserved username (`docs/api-spec.md`, User Identifier Resolution)."""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -132,7 +137,7 @@ class BaseAuditLog:
         """Filter audit events by actor (the `user_id` column).
 
         - `actor` is `None`: no filter applied
-        - `actor == "system"`: `WHERE user_id IS NULL`
+        - `actor == ACTOR_SYSTEM` (`"system"`): `WHERE user_id IS NULL`
         - Otherwise: `WHERE user_id IN (<matching User.id>)`, where the
           matching user is selected by the single user-domain matching
           condition (`user_identifier_condition()`, see
@@ -150,7 +155,7 @@ class BaseAuditLog:
         """
         if actor is None:
             return query
-        if actor == "system":
+        if actor == cls.ACTOR_SYSTEM:
             return query.where(cls.model_class.user_id.is_(None))
         matching_user_ids = (
             select(User.id).where(user_identifier_condition(actor)).correlate(None)

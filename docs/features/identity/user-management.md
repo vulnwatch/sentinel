@@ -1216,7 +1216,7 @@ Dependency).
 
 | Field | Type | Required | Null | Semantics |
 |---|---|---|---|---|
-| `username` | string | Yes | No | Trimmed, lowercased, and validated per Username Format, which reserves `me` and the hyphenated UUID form |
+| `username` | string | Yes | No | Trimmed, lowercased, and validated per Username Format, which reserves `me`, `none`, `system`, and the hyphenated UUID form |
 | `email` | string | Yes | No | Trimmed and lowercased before format and uniqueness validation |
 | `full_name` | string | No | Yes | Optional display name; omitted or NULL stores NULL |
 | `password` | string | Yes | No | 16-128 characters; never logged or returned |

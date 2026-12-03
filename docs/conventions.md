@@ -242,7 +242,11 @@ them could not be addressed by username (`docs/api-spec.md`, User Identifier
 Resolution):
 
 - `me`: `GET /api/v1/users/me` addresses the authenticated user and takes
-  precedence over `GET /api/v1/users/{user}`; and
+  precedence over `GET /api/v1/users/{user}`;
+- `none` and `system`: the user filters that read them as literal keywords
+  before resolution, `none` in the `assignee` filter of List Tickets for an
+  unassigned Ticket and `system` in the `actor` filter of every audit log for
+  an event without a user actor, would select that instead of the user; and
 - every value that User Identifier Resolution reads as a UUID, which it looks
   up by `User.id` instead of by username. After normalization these are the
   values in the hyphenated 8-4-4-4-12 form, such as
