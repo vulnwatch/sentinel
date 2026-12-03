@@ -265,7 +265,8 @@ result. Each direct grant/revoke invocation begins while its caller-owned
 transaction holds no Ticket row lock; composing a Ticket-first operation before
 one of these functions would invert the global order.
 
-The matching semantics remain owned by `user_service`: valid UUID input selects
+The matching semantics remain owned by `user_service`: input that
+`docs/api-spec.md` (User Identifier Resolution) reads as a UUID selects
 `User.id`, all other input selects the exact stored username, and no match is an
 absent result. The explicit assignment and grant workflows use that
 user-domain boundary in a lock-aware, deferred-error form so they can retain

@@ -237,13 +237,22 @@ database. Any entry point that accepts a username for user creation MUST
 normalize it (trim whitespace, lowercase) and validate the format before
 storage.
 
-The username `me` is reserved and never assigned: `GET /api/v1/users/me`
-addresses the authenticated user and takes precedence over
-`GET /api/v1/users/{user}`, so a user with that username could not be read by
-username (`docs/api-spec.md`, User Identifier Resolution). Any entry point
-that creates a user or changes a username MUST reject a value whose normalized
-form is reserved, as it rejects a malformed username. Lookups do not apply the
-reservation: a reserved value matches no user.
+These usernames are reserved and never assigned, because a user with one of
+them could not be addressed by username (`docs/api-spec.md`, User Identifier
+Resolution):
+
+- `me`: `GET /api/v1/users/me` addresses the authenticated user and takes
+  precedence over `GET /api/v1/users/{user}`; and
+- every value that User Identifier Resolution reads as a UUID, which it looks
+  up by `User.id` instead of by username. After normalization these are the
+  values in the hyphenated 8-4-4-4-12 form, such as
+  `deadbeef-0000-4000-8000-000000000000`; 32 hexadecimal digits without
+  hyphens are not reserved.
+
+Any entry point that creates a user or changes a username MUST reject a value
+whose normalized form is reserved, as it rejects a malformed username. Lookups
+do not apply the reservation: no user has a reserved username, so a lookup by
+username of a reserved value matches no user.
 
 ### Timestamps & Timezones
 
@@ -1656,10 +1665,9 @@ handling, signal handling) backing the contract defined in this section.
   a username argument MUST normalize it (trim whitespace, lowercase) before
   lookup and MUST resolve the user exclusively by exact match on the
   normalized username. The CLI does not apply the API's UUID-or-username
-  resolution (`docs/api-spec.md`, User Identifier Resolution): a valid
-  username shaped like a UUID is an ordinary username, and a user's UUID
-  is never accepted in place of a username. See Username Format for the
-  full format specification
+  resolution (`docs/api-spec.md`, User Identifier Resolution): a user's
+  UUID is never accepted in place of a username. See Username Format for
+  the full format specification
 - **Thin command boundary**: follow `docs/architecture.md` (Backend Layer
   Architecture) for service delegation and the narrowly scoped read-only query
   exception

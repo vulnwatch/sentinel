@@ -89,8 +89,9 @@ def _username(tag: str) -> str:
 
 
 def _letter_leading_uuid() -> UUID:
-    """A random UUID whose canonical text starts with a letter, so it is
-    also a format-valid username (docs/conventions.md, Username Format)."""
+    """A random UUID whose canonical text starts with a letter, so its
+    hyphenated text matches the username pattern and its 32 digits are a
+    valid username (docs/conventions.md, Username Format)."""
     return UUID("a" + uuid4().hex[1:])
 
 
@@ -1003,18 +1004,19 @@ def test_unknown_user_reports_not_found(
 
 
 @pytest.mark.integration
-def test_uuid_shaped_username_resolves_by_username_not_by_id(
+def test_unhyphenated_uuid_username_resolves_by_username_not_by_id(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
     cleanup_users_by_username: Callable[..., None],
 ) -> None:
     """docs/conventions.md (Command Design — Username normalization and
     resolution): the value is both one user's username and another user's
-    ID, and only the username owner is deactivated."""
+    ID in a form that `uuid.UUID` parses, and only the username owner is
+    deactivated."""
     _inject_session_factory(monkeypatch, cli_session_factory)
     _allow_tty(monkeypatch)
     shared = _letter_leading_uuid()
-    username_owner = str(shared)
+    username_owner = shared.hex
     id_owner = _username("alice.idowner")
     cleanup_users_by_username(username_owner, id_owner)
     other = asyncio.run(

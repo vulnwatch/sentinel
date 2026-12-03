@@ -235,8 +235,10 @@ no-op creates no audit event.
 
 #### `resolve_user_identifier(session, identifier)`
 
-Accepts `session: AsyncSession` and `identifier: str`. If `identifier` parses
-as a UUID, look up `User.id`; otherwise look up the exact stored username.
+Accepts `session: AsyncSession` and `identifier: str`. If `identifier` is a
+UUID in the hyphenated form that `docs/api-spec.md` (User Identifier
+Resolution) reads as one, look up `User.id`; otherwise look up the exact
+stored username.
 Return the matching User row without loading response-specific relationships.
 Raise `UserNotFoundError` when no row matches. Profile-shaped functions load
 their own relationships explicitly. The function is read-only and
@@ -314,12 +316,13 @@ function and serializes only the directory entry. Unknown users raise
 Accepts `session: AsyncSession` and `username: str`, the raw value an operator
 supplied. Trim leading and trailing whitespace and lowercase the value, then
 look up the User whose stored `username` equals it exactly. The value is never
-parsed as a UUID: a valid username shaped like a UUID resolves by username,
-and a user's UUID matches no row. Return the same complete profile as
-`get_user()`, including roles and manager. Raise `UserNotFoundError` when no
-row matches. The function performs no format validation; a value that cannot
-be a stored username simply matches no row. It is read-only, acquires no lock,
-and is deterministic for a fixed database snapshot.
+parsed as a UUID: a user's UUID matches no row, since Username Format reserves
+the hyphenated UUID form (`docs/conventions.md`). Return the same complete
+profile as `get_user()`, including roles and manager. Raise
+`UserNotFoundError` when no row matches. The function performs no format
+validation; a value that cannot be a stored username simply matches no row.
+It is read-only, acquires no lock, and is deterministic for a fixed database
+snapshot.
 
 This is the username-only resolution required for CLI commands by
 `docs/conventions.md` (CLI Conventions, Command Design — Username
@@ -590,7 +593,7 @@ Creates a new User record with optional initial roles.
 
 1. Normalize `username` (trim whitespace, lowercase) and validate format
    per `docs/conventions.md` (Username Format), including the reserved
-   username. If invalid or reserved, raise `UsernameFormatError`
+   usernames. If invalid or reserved, raise `UsernameFormatError`
 2. Normalize `email` by trimming leading and trailing whitespace and converting
    the entire string — local part and domain alike — to lowercase (see
    `docs/data-model.md`, `User.email`: stored as lowercase). Validate the
@@ -714,7 +717,7 @@ operations with their own business rules.
    no source of truth for local users.
 4. **Username validation** (if `username` is provided): normalize and
    validate the format per the rules in `docs/conventions.md` (section
-   "Username Format"), including the reserved username. If invalid or
+   "Username Format"), including the reserved usernames. If invalid or
    reserved, raise `UsernameFormatError`. Verify uniqueness in the database
    (excluding the current user, including inactive users). If violated,
    raise `UserConflictError`. For external users, this step is reached only

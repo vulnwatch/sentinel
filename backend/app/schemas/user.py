@@ -23,7 +23,7 @@ from app.core.enums import (
     UserType,
 )
 from app.core.passwords import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
-from app.core.usernames import RESERVED_USERNAMES, USERNAME_PATTERN
+from app.core.usernames import USERNAME_PATTERN, is_reserved_username
 from app.schemas.common import (
     AVATAR_URL_DESCRIPTION,
     PaginationMeta,
@@ -235,7 +235,7 @@ def _normalize_username_field(value: Any) -> Any:
             "contain only lowercase letters, numbers, dots, hyphens, and "
             "underscores."
         )
-    if normalized in RESERVED_USERNAMES:
+    if is_reserved_username(normalized):
         raise ValueError("Username is reserved.")
     return normalized
 
@@ -293,8 +293,9 @@ class AdminUserCreateRequest(BaseModel):
             "Leading and trailing whitespace is trimmed and the value is "
             "lowercased before it is validated. The result has 1-64 "
             "characters, starts with a letter, contains only `a`-`z`, `0`-`9`, "
-            "`.`, `_`, and `-`, and is not the reserved `me`; otherwise `422 "
-            "VALIDATION_ERROR`."
+            "`.`, `_`, and `-`, and is neither the reserved `me` nor a UUID in "
+            "the hyphenated 8-4-4-4-12 form, which user identifiers read as a "
+            "user's `id`; otherwise `422 VALIDATION_ERROR`."
         ),
         examples=["jdoe"],
     )

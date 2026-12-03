@@ -20,6 +20,10 @@ resolution).
   CVE Services UUID of a CNA in the hyphenated 8-4-4-4-12 form, with
   hexadecimal digits in either case; the version and variant digits are not
   checked.
+- User UUID: `docs/api-spec.md` (User Identifier Resolution). The same
+  hyphenated 8-4-4-4-12 form, digits in either case, version and variant not
+  checked; every other value is a username. Kept separate from the CNA
+  pattern because the two contracts are independent.
 
 Every value is matched against the complete string (`re.fullmatch`), so
 a trailing newline — which `$` alone would tolerate — is rejected. The
@@ -57,6 +61,13 @@ CNA_ORG_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
 )
 """Syntax of a CNA `org_id`: a UUID in the hyphenated form, either case."""
+
+USER_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+)
+"""The values that User Identifier Resolution reads as a user UUID: the
+hyphenated form, either case. Username Format reserves them
+(`app.core.usernames`)."""
 
 
 def is_valid_cve_id(value: object) -> bool:
@@ -121,5 +132,20 @@ def parse_cna_org_id(value: object) -> uuid.UUID | None:
     record). Pure: never raises and has no side effects.
     """
     if not isinstance(value, str) or CNA_ORG_ID_PATTERN.fullmatch(value) is None:
+        return None
+    return uuid.UUID(value)
+
+
+def parse_user_id(value: str) -> uuid.UUID | None:
+    """Parse a user identifier that User Identifier Resolution reads as a UUID.
+
+    Returns the UUID when `value` fully matches `USER_ID_PATTERN`; otherwise
+    `None`, and the caller treats `value` as a username. The unhyphenated,
+    braced, and `urn:uuid:` forms, underscores between digits, and
+    surrounding whitespace, all of which `uuid.UUID` also accepts, are not
+    UUIDs here. Pure: never raises for a string input and has no side
+    effects.
+    """
+    if USER_ID_PATTERN.fullmatch(value) is None:
         return None
     return uuid.UUID(value)

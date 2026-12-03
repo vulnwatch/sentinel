@@ -267,22 +267,23 @@ def test_list_keys_username_normalized(
 
 
 def _letter_leading_uuid() -> UUID:
-    """A random UUID whose canonical text starts with a letter, so it is
-    also a format-valid username (docs/conventions.md, Username Format)."""
+    """A random UUID whose canonical text starts with a letter, so its
+    hyphenated text matches the username pattern and its 32 digits are a
+    valid username (docs/conventions.md, Username Format)."""
     return UUID("a" + uuid4().hex[1:])
 
 
 @pytest.mark.integration
-def test_list_keys_uuid_shaped_username_resolves_by_username(
+def test_list_keys_unhyphenated_uuid_username_resolves_by_username(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
     cleanup_users_by_username: Callable[..., None],
 ) -> None:
     """docs/conventions.md (Command Design — Username normalization and
-    resolution): a valid username shaped like a UUID is an ordinary
+    resolution): a username that `uuid.UUID` also parses is an ordinary
     username."""
     _inject_session_factory(monkeypatch, cli_session_factory)
-    username = str(_letter_leading_uuid())
+    username = _letter_leading_uuid().hex
     cleanup_users_by_username(username)
     user = asyncio.run(_create_user_directly(cli_session_factory, username=username))
     api_key = asyncio.run(

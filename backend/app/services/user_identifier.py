@@ -14,10 +14,9 @@ must never import another service. It exists so that services imported by
 
 from __future__ import annotations
 
-from uuid import UUID
-
 from sqlalchemy import ColumnElement
 
+from app.core.identifiers import parse_user_id
 from app.models.user import User
 
 
@@ -34,16 +33,17 @@ def user_identifier_condition(identifier: str) -> ColumnElement[bool]:
 
     Q1: `identifier` is the raw value supplied by a caller.
 
-    Q3: if `identifier` parses as a UUID, the condition is
-    `User.id = <uuid>`; otherwise it is the exact, case-sensitive
+    Q3: if `identifier` is a UUID in the hyphenated form, digits in either
+    case (`app.core.identifiers.parse_user_id()`), the condition is
+    `User.id = <uuid>`; otherwise, including the other textual forms of a
+    UUID that `uuid.UUID` also accepts, it is the exact, case-sensitive
     `User.username = identifier`. At most one User matches. Builds an
     expression only: performs no I/O.
 
     Q6: infallible. Absence is not an error: the consumer's selection
     simply matches no row.
     """
-    try:
-        user_id = UUID(identifier)
-    except ValueError:
+    user_id = parse_user_id(identifier)
+    if user_id is None:
         return User.username == identifier
     return User.id == user_id

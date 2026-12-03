@@ -274,6 +274,29 @@ class TestNormalizeUsername:
     def test_reservation_is_exact_not_a_prefix(self, username: str) -> None:
         assert user_service._normalize_username(username) == username
 
+    @pytest.mark.parametrize(
+        "username",
+        [
+            "deadbeef-0000-4000-8000-000000000000",
+            "DEADBEEF-0000-4000-8000-00000000000A",
+            "  deadbeef-0000-4000-8000-000000000000\t",
+        ],
+        ids=["lowercase", "uppercase", "whitespace"],
+    )
+    def test_hyphenated_uuid_rejected_after_normalization(self, username: str) -> None:
+        """User Identifier Resolution reads this form as a UUID, so Username
+        Format reserves it (docs/conventions.md, Username Format)."""
+        with pytest.raises(UsernameFormatError):
+            user_service._normalize_username(username)
+
+    @pytest.mark.parametrize(
+        "username",
+        ["deadbeef00004000800000000000000a", "deadbeef-0000-4000-8000-00000000000"],
+        ids=["unhyphenated", "one-digit-short"],
+    )
+    def test_values_near_the_uuid_form_are_accepted(self, username: str) -> None:
+        assert user_service._normalize_username(username) == username
+
 
 # ---------------------------------------------------------------------------
 # _normalize_and_validate_email()
@@ -516,8 +539,13 @@ class TestCreateUser:
                 acting_user_id=None,
             )
 
+    @pytest.mark.parametrize(
+        "username",
+        [" ME ", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "hyphenated-uuid"],
+    )
     async def test_reserved_username_raises_without_user_or_audit_event(
-        self, db_session: AsyncSession
+        self, db_session: AsyncSession, username: str
     ) -> None:
         events_before = set(
             (await db_session.execute(select(IdentityAuditEvent.id))).scalars()
@@ -526,7 +554,7 @@ class TestCreateUser:
         with pytest.raises(UsernameFormatError):
             await create_user(
                 db_session,
-                username=" ME ",
+                username=username,
                 email="reserved-name@example.com",
                 password=_VALID_PASSWORD,
                 acting_user_id=None,
@@ -1240,17 +1268,43 @@ class TestUpdateUser:
                 db_session, target.id, acting_user_id=None, username="1-invalid"
             )
 
+    @pytest.mark.parametrize(
+        "username",
+        ["ME", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "hyphenated-uuid"],
+    )
     async def test_reserved_username_raises_and_keeps_the_username(
-        self, db_session: AsyncSession, user_factory: Callable[..., Awaitable[User]]
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        username: str,
     ) -> None:
         target = await user_factory(username="jdoe")
 
         with pytest.raises(UsernameFormatError):
-            await update_user(db_session, target.id, acting_user_id=None, username="ME")
+            await update_user(
+                db_session, target.id, acting_user_id=None, username=username
+            )
 
         await db_session.refresh(target)
         assert target.username == "jdoe"
         assert await _audit_events_for(db_session, target.id) == []
+
+    async def test_unhyphenated_uuid_username_is_accepted(
+        self, db_session: AsyncSession, user_factory: Callable[..., Awaitable[User]]
+    ) -> None:
+        """32 hexadecimal digits are not read as a UUID, so they are not
+        reserved (docs/conventions.md, Username Format)."""
+        target = await user_factory(username="jdoe")
+
+        result = await update_user(
+            db_session,
+            target.id,
+            acting_user_id=None,
+            username="DEADBEEF00004000800000000000000A",
+        )
+
+        assert result.user.username == "deadbeef00004000800000000000000a"
 
     async def test_duplicate_username_raises_conflict(
         self, db_session: AsyncSession, user_factory: Callable[..., Awaitable[User]]
@@ -3213,6 +3267,54 @@ class TestUserIdentifierCondition:
         assert await self._matching_ids(db_session, str(uuid.uuid4())) == []
         assert await self._matching_ids(db_session, "nonexistent-user") == []
 
+    async def test_uppercase_hyphenated_uuid_matches_by_primary_key(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+    ) -> None:
+        user = await user_factory()
+
+        assert await self._matching_ids(db_session, str(user.id).upper()) == [user.id]
+
+    @pytest.mark.parametrize(
+        "form",
+        ["hex", "braced", "urn", "underscores"],
+    )
+    async def test_other_uuid_forms_match_by_username_not_by_id(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        form: str,
+    ) -> None:
+        """Only the hyphenated form is read as a UUID (`docs/api-spec.md`,
+        User Identifier Resolution): every other form that `uuid.UUID`
+        parses is looked up by username, even when it names another user's
+        ID. The username owners are created directly, so the matching is
+        observed whatever Username Format admits."""
+        # Four leading zero digits let 28 digits name the whole ID.
+        id_owner = await user_factory(id=uuid.UUID("0000a" + uuid.uuid4().hex[5:]))
+        hex_digits = id_owner.id.hex
+        value = {
+            "hex": hex_digits,
+            "braced": "{" + str(id_owner.id) + "}",
+            "urn": f"urn:uuid:{id_owner.id}",
+            # `uuid.UUID` takes any 32 characters that `int(x, 16)` reads,
+            # and `int()` accepts single underscores between digits.
+            "underscores": "_".join(
+                [
+                    hex_digits[4:12],
+                    hex_digits[12:16],
+                    hex_digits[16:20],
+                    hex_digits[20:24],
+                    hex_digits[24:],
+                ]
+            ),
+        }[form]
+        assert uuid.UUID(value) == id_owner.id
+        username_owner = await user_factory(username=value)
+
+        assert await self._matching_ids(db_session, value) == [username_owner.id]
+
 
 @pytest.mark.integration
 class TestGetUserRoles:
@@ -3762,16 +3864,18 @@ class TestGetUserByUsername:
         assert result.manager.id == manager.id
         assert len(result.roles) == 1
 
-    async def test_uuid_shaped_username_resolves_by_username_not_by_id(
+    async def test_unhyphenated_uuid_username_resolves_by_username_not_by_id(
         self,
         db_session: AsyncSession,
         user_factory: Callable[..., Awaitable[User]],
     ) -> None:
+        """32 hexadecimal digits are a valid, unreserved username that
+        `uuid.UUID` also parses: the value is never read as a UUID."""
         shared = _letter_leading_uuid()
         await user_factory(username="byname.idowner", id=shared)
-        username_owner = await user_factory(username=str(shared))
+        username_owner = await user_factory(username=shared.hex)
 
-        result = await get_user_by_username(db_session, str(shared).upper())
+        result = await get_user_by_username(db_session, shared.hex.upper())
 
         assert result.id == username_owner.id
 

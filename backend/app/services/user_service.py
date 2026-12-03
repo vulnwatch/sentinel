@@ -74,7 +74,7 @@ from app.core.enums import (
 from app.core.exceptions import ServiceError, UserNotFoundError
 from app.core.passwords import PasswordValidationError, hash_password, validate_password
 from app.core.permissions import role_to_wire
-from app.core.usernames import RESERVED_USERNAMES, USERNAME_PATTERN
+from app.core.usernames import USERNAME_PATTERN, is_reserved_username
 from app.models.session import Session
 from app.models.ticket import Ticket
 from app.models.user import User
@@ -383,8 +383,9 @@ async def resolve_user_identifier(session: AsyncSession, identifier: str) -> Use
     Q1: `identifier` is the raw path/query/body value supplied by a
     caller — see `docs/api-spec.md` (User Identifier Resolution).
 
-    Q3: if `identifier` parses as a UUID, look up `User.id`; otherwise
-    look up the exact stored `username` (case-sensitive), through
+    Q3: if `identifier` is a UUID in the hyphenated form, look up
+    `User.id`; otherwise look up the exact stored `username`
+    (case-sensitive), through
     `user_identifier_condition()`. Returns the matching row without
     loading response-specific relationships (roles, manager) — callers
     needing those load them explicitly. Deterministic for a fixed
@@ -632,8 +633,8 @@ async def get_user_by_username(session: AsyncSession, username: str) -> User:
     Q3: looks up the `User` whose stored `username` equals the normalized
     value exactly and returns it with `roles` and `manager` eagerly loaded,
     the same profile as `get_user()`. The value is never parsed as a UUID:
-    a valid username shaped like a UUID resolves by username, and a user's
-    UUID matches no row (`docs/features/identity/user-service.md`,
+    a user's UUID matches no row, since Username Format reserves the
+    hyphenated UUID form (`docs/features/identity/user-service.md`,
     `get_user_by_username()`).
 
     Q6: raises `UserNotFoundError` when no user has that username.
@@ -766,7 +767,7 @@ def _normalize_username(username: str) -> str:
     character outside `[a-z0-9._-]`, or is reserved.
     """
     normalized = username.strip().lower()
-    if not USERNAME_PATTERN.fullmatch(normalized) or normalized in RESERVED_USERNAMES:
+    if not USERNAME_PATTERN.fullmatch(normalized) or is_reserved_username(normalized):
         raise UsernameFormatError()
     return normalized
 

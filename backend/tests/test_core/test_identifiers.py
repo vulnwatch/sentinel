@@ -1,7 +1,8 @@
 """Unit tests for public identifier syntax (backend/app/core/identifiers.py).
 
 Covers `docs/api-spec.md` (Ticket Identifier Resolution — pure grammar and
-range parser; CVE Identifier Resolution), `docs/features/tickets/tickets.md`
+range parser; CVE Identifier Resolution; CNA Identifier Resolution; User
+Identifier Resolution — the UUID form), `docs/features/tickets/tickets.md`
 (SNTL-{n} Format), and `docs/features/tickets/cve-service.md` (Caller
 Validation Responsibility). Database resolution and visibility are owned
 by later service work and are not exercised here.
@@ -18,10 +19,12 @@ from app.core.identifiers import (
     CVE_ID_MAX_LENGTH,
     CVE_ID_PATTERN,
     TICKET_SEQUENCE_ID_MAX,
+    USER_ID_PATTERN,
     format_ticket_id,
     is_valid_cve_id,
     parse_cna_org_id,
     parse_ticket_id,
+    parse_user_id,
 )
 from tests.support.module_imports import APP_ROOT, imported_modules
 
@@ -241,6 +244,76 @@ class TestParseCnaOrgId:
 
     def test_pattern_is_the_anchored_hyphenated_form(self) -> None:
         assert CNA_ORG_ID_PATTERN.pattern == (
+            "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+            "[0-9A-Fa-f]{12}$"
+        )
+
+
+@pytest.mark.unit
+class TestParseUserId:
+    """`docs/api-spec.md` (User Identifier Resolution): only the hyphenated
+    8-4-4-4-12 form, digits in either case, is read as a user UUID; every
+    other value, including the other forms `uuid.UUID` accepts, is a
+    username."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (
+                "deadbeef-0000-4000-8000-000000000000",
+                uuid.UUID("deadbeef-0000-4000-8000-000000000000"),
+            ),
+            (
+                "DEADBEEF-0000-4000-8000-00000000000A",
+                uuid.UUID("deadbeef-0000-4000-8000-00000000000a"),
+            ),
+            ("00000000-0000-0000-0000-000000000000", uuid.UUID(int=0)),
+        ],
+        ids=["lowercase", "uppercase", "any-version"],
+    )
+    def test_hyphenated_uuid_parses_by_value(
+        self, value: str, expected: uuid.UUID
+    ) -> None:
+        assert parse_user_id(value) == expected
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            "jdoe",
+            "deadbeef00004000800000000000000a",
+            "d-e-a-d-beef00004000800000000000000a",
+            "deadbeef_0000_4000_8000_00000000",
+            "{deadbeef-0000-4000-8000-000000000000}",
+            "urn:uuid:deadbeef-0000-4000-8000-000000000000",
+            " deadbeef-0000-4000-8000-000000000000",
+            "deadbeef-0000-4000-8000-000000000000\n",
+            "deadbeef-0000-4000-8000-00000000000",
+            "deadbeef-0000-4000-8000-0000000000000",
+            "deadbeeg-0000-4000-8000-000000000000",
+            "\uff10eadbeef-0000-4000-8000-000000000000",
+        ],
+        ids=[
+            "empty",
+            "username",
+            "unhyphenated",
+            "misplaced-hyphens",
+            "underscores",
+            "braced",
+            "urn",
+            "leading-space",
+            "trailing-newline",
+            "one-digit-short",
+            "one-digit-long",
+            "non-hex",
+            "fullwidth-digit",
+        ],
+    )
+    def test_other_values_are_not_uuids(self, value: str) -> None:
+        assert parse_user_id(value) is None
+
+    def test_pattern_is_the_anchored_hyphenated_form(self) -> None:
+        assert USER_ID_PATTERN.pattern == (
             "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
             "[0-9A-Fa-f]{12}$"
         )

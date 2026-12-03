@@ -22,7 +22,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -751,6 +751,37 @@ class TestGetUser:
         response = await authenticated_client.get("/api/v1/users/no-such-user")
         assert response.status_code == 404
         assert response.json()["code"] == "USER_NOT_FOUND"
+
+    async def test_uppercase_uuid_resolves_by_uuid(
+        self,
+        authenticated_client: AsyncClient,
+        user_factory: Callable[..., Awaitable[User]],
+    ) -> None:
+        user = await user_factory(username="byuppercaseuuid")
+
+        response = await authenticated_client.get(
+            f"/api/v1/users/{str(user.id).upper()}"
+        )
+
+        assert response.status_code == 200
+        assert response.json()["data"]["id"] == str(user.id)
+
+    async def test_unhyphenated_uuid_resolves_by_username_not_by_id(
+        self,
+        authenticated_client: AsyncClient,
+        user_factory: Callable[..., Awaitable[User]],
+    ) -> None:
+        """Only the hyphenated form is read as a UUID (`docs/api-spec.md`,
+        User Identifier Resolution), so a user whose username is 32
+        hexadecimal digits is addressable by it, even when the digits are
+        another user's ID. A letter-leading ID makes them a valid username."""
+        id_owner = await user_factory(id=UUID("a" + uuid4().hex[1:]))
+        name_owner = await user_factory(username=id_owner.id.hex)
+
+        response = await authenticated_client.get(f"/api/v1/users/{id_owner.id.hex}")
+
+        assert response.status_code == 200
+        assert response.json()["data"]["id"] == str(name_owner.id)
 
     async def test_returns_exactly_the_directory_entry(
         self,
@@ -1981,24 +2012,50 @@ class TestCreateUserAdmin:
         assert response.status_code == 422
         assert response.json()["code"] == "VALIDATION_ERROR"
 
+    @pytest.mark.parametrize(
+        "username",
+        ["me", " DEADBEEF-0000-4000-8000-000000000000 "],
+        ids=["me", "hyphenated-uuid"],
+    )
     async def test_reserved_username_returns_422(
         self,
         admin_user_and_client: tuple[User, AsyncClient],
         db_session: AsyncSession,
+        username: str,
     ) -> None:
         _admin, client = admin_user_and_client
 
         response = await client.post(
             "/api/v1/admin/users",
-            json=_create_payload(username="me", email="reserved-me@example.com"),
+            json=_create_payload(username=username, email="reserved-me@example.com"),
         )
 
         assert response.status_code == 422
         assert response.json()["code"] == "VALIDATION_ERROR"
+        assert [entry["loc"] for entry in response.json()["errors"]] == [
+            ["body", "username"]
+        ]
         rows = await db_session.execute(
             select(User).where(User.email == "reserved-me@example.com")
         )
         assert rows.scalars().all() == []
+
+    async def test_unhyphenated_uuid_username_is_created(
+        self, admin_user_and_client: tuple[User, AsyncClient]
+    ) -> None:
+        """32 hexadecimal digits are not read as a UUID, so they are not
+        reserved (`docs/conventions.md`, Username Format)."""
+        _admin, client = admin_user_and_client
+
+        response = await client.post(
+            "/api/v1/admin/users",
+            json=_create_payload(username="DEADBEEF00004000800000000000000A"),
+        )
+
+        assert response.status_code == 201
+        assert response.json()["data"]["username"] == (
+            "deadbeef00004000800000000000000a"
+        )
 
     async def test_malformed_email_returns_422(
         self, admin_user_and_client: tuple[User, AsyncClient]
