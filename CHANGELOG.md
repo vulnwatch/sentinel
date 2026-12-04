@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.32.0](https://github.com/vulnwatch/sentinel/compare/v0.31.0...v0.32.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* reserve the usernames that user filters read as keywords ([#1434](https://github.com/vulnwatch/sentinel/issues/1434))
+* reserve the usernames that read as a user UUID ([#1431](https://github.com/vulnwatch/sentinel/issues/1431))
+
+### Features
+
+* reserve the usernames that read as a user UUID ([#1431](https://github.com/vulnwatch/sentinel/issues/1431)) ([88f46d8](https://github.com/vulnwatch/sentinel/commit/88f46d86ec65a927fed08dfdd75211580ead20df)), closes [#1430](https://github.com/vulnwatch/sentinel/issues/1430)
+* reserve the usernames that user filters read as keywords ([#1434](https://github.com/vulnwatch/sentinel/issues/1434)) ([ab75a2e](https://github.com/vulnwatch/sentinel/commit/ab75a2e731ec2ca6d44c70079ae7b84506b287ec))
+
+
+### Dependencies
+
+* **deps:** Update dependency httpx to v0.29.0 ([#1435](https://github.com/vulnwatch/sentinel/issues/1435)) ([2379845](https://github.com/vulnwatch/sentinel/commit/237984570f726c919424aebab94c9b6198909a84))
+
 ## [0.31.0](https://github.com/vulnwatch/sentinel/compare/v0.30.0...v0.31.0) (2026-12-02)
 
 
