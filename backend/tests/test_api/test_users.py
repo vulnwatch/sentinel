@@ -28,6 +28,7 @@ import pytest
 import pytest_asyncio
 import redis.asyncio as redis_asyncio
 from httpx import ASGITransport, AsyncClient
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,7 +61,7 @@ from app.models.ticket_package import TicketPackage
 from app.models.ticket_package_maintainer import TicketPackageMaintainer
 from app.models.user import User
 from app.models.user_role import UserRole
-from app.services import api_key_service, user_service
+from app.services import api_key_service, local_auth_service, user_service
 from app.services.session_service import create_session
 from tests.support.ticket_api import UNAUTHENTICATED
 
@@ -2942,6 +2943,18 @@ class TestResetUserPasswordAdmin:
 # ---------------------------------------------------------------------------
 
 
+class _FailingLockoutRedis:
+    """A lockout Redis client double whose deletion always raises
+    `RedisError` (docs/features/platform/testing-strategy.md, Redis
+    Strategy: replaceable consumer boundary)."""
+
+    async def delete(self, key: str) -> None:
+        raise RedisError("simulated outage")
+
+    async def aclose(self) -> None:
+        return None
+
+
 @pytest.mark.e2e
 class TestUnlockUserAdmin:
     async def test_unauthenticated_returns_401(self, client: AsyncClient) -> None:
@@ -3075,6 +3088,62 @@ class TestUnlockUserAdmin:
         await client.post(f"/api/v1/admin/users/{target.id}/unlock")
 
         assert await _audit_events_for(db_session, target.id) == []
+
+    async def test_redis_unavailable_returns_503_with_fixed_detail(
+        self,
+        admin_user_and_client: tuple[User, AsyncClient],
+        user_factory: Callable[..., Awaitable[User]],
+        redis_client: redis_asyncio.Redis,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Unlock User fails when it cannot delete the lockout counter
+        (user-management.md, Unlock User; api-spec.md, Infrastructure
+        Dependency Errors): `503 REDIS_UNAVAILABLE` with the fixed detail,
+        never the Redis exception text, and no success payload."""
+        _admin, client = admin_user_and_client
+        target = await user_factory(username="unlockredisdowntarget")
+        await redis_client.set("login_attempts:unlockredisdowntarget", "5")
+        monkeypatch.setattr(
+            local_auth_service, "_new_redis_client", lambda: _FailingLockoutRedis()
+        )
+
+        response = await client.post(f"/api/v1/admin/users/{target.id}/unlock")
+
+        assert response.status_code == 503
+        body = response.json()
+        assert body["code"] == "REDIS_UNAVAILABLE"
+        assert body["detail"] == (
+            "Account could not be unlocked because Redis is unavailable."
+        )
+        assert "simulated" not in response.text
+        assert "data" not in body
+        assert await redis_client.get("login_attempts:unlockredisdowntarget") == "5"
+
+    async def test_retry_after_503_unlocks(
+        self,
+        admin_user_and_client: tuple[User, AsyncClient],
+        user_factory: Callable[..., Awaitable[User]],
+        redis_client: redis_asyncio.Redis,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _admin, client = admin_user_and_client
+        target = await user_factory(username="unlockretrytarget")
+        await redis_client.set("login_attempts:unlockretrytarget", "5")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                local_auth_service,
+                "_new_redis_client",
+                lambda: _FailingLockoutRedis(),
+            )
+            failed = await client.post(f"/api/v1/admin/users/{target.id}/unlock")
+        assert failed.status_code == 503
+
+        response = await client.post(f"/api/v1/admin/users/{target.id}/unlock")
+
+        assert response.status_code == 200
+        assert response.json()["data"] == {"detail": "Account unlocked successfully."}
+        assert await redis_client.get("login_attempts:unlockretrytarget") is None
 
 
 # ---------------------------------------------------------------------------

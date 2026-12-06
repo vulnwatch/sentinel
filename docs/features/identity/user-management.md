@@ -719,7 +719,12 @@ sentinel manage-user unlock \
    acting_user_id=None)` inside the command's single async workflow — the
    service handles Redis key deletion, logging, and idempotency (see
    `docs/features/identity/user-service.md`). `acting_user_id = None` because
-   CLI is a system action.
+   CLI is a system action. If the service raises
+   `UserUnlockRedisUnavailableError`, exit with error:
+   `"Error: Could not unlock user '{username}' because Redis is
+   unavailable."` (exit code 2) — the command prints no confirmation. The
+   error does not prove that the account is still locked; re-running the
+   command is safe.
 6. Print: `"Unlocked user '{username}'."`
 
 The command is idempotent: if the counter does not exist (user was not
@@ -730,7 +735,7 @@ succeeds with a no-op and exits with code 0.
 
 **Exit codes**: 0 on success (including no-op), 1 on validation error
 (invalid username format, user not found), 2 on system error (database
-unreachable).
+unreachable, or Redis unavailable for the counter deletion).
 
 **Output channels**: confirmation to stdout. `"Warning: ..."` messages
 to stderr. `"Error: ..."` messages to stderr.
@@ -1705,17 +1710,23 @@ Clear the login lockout counter for a user.
 2. Delegate to `user_service.unlock_user(user_id,
    acting_user_id=authenticated_admin.id)` — this handles Redis key
    deletion, logging, and idempotency (see
-   `docs/features/identity/user-service.md`)
+   `docs/features/identity/user-service.md`). If it raises
+   `UserUnlockRedisUnavailableError`, return HTTP 503 with code
+   `REDIS_UNAVAILABLE` and the fixed detail `"Account could not be unlocked
+   because Redis is unavailable."`
 3. Return HTTP 200 with `{"data": {"detail": "Account unlocked successfully."}}`
 
 The endpoint is idempotent: if the user is not locked, it returns 200
-with the same response without error.
+with the same response without error. A `503 REDIS_UNAVAILABLE` does not
+prove that the account is still locked, since a timed-out deletion may have
+been applied; repeating the request is safe.
 
 **Error responses**:
 
 | Status | Code | Condition |
 |--------|------|-----------|
 | 404 | `USER_NOT_FOUND` | User not found |
+| 503 | `REDIS_UNAVAILABLE` | The lockout counter could not be deleted because Redis is unavailable, or the completion of the deletion is uncertain (`UserUnlockRedisUnavailableError`) |
 
 ## Interaction with External Provisioning
 

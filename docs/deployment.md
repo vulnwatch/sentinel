@@ -2644,16 +2644,17 @@ not exist in staging/production containers.)
 **Environment dependencies.** Run CLI commands in an environment where
 both PostgreSQL and Redis are reachable — the same dependencies already
 required by the API and worker processes. Most commands only need
-PostgreSQL. `sentinel manage-user unlock` and `sentinel manage-user
-set-password` also clear login lockout state stored in Redis, while
-`sentinel manage-user deactivate` purges session-liveness cache entries;
-Redis connectivity is therefore required for those effects to be immediate.
-This is operational guidance about environment provisioning, not a new runtime
-hard dependency. Feature-specific fallback behavior remains defined in
-`docs/features/identity/local-authentication.md` and
-`docs/features/identity/authentication.md`; the Redis cleanup behavior of the
-three commands named above is defined in
-`docs/features/identity/user-service.md`.
+PostgreSQL. `sentinel manage-user set-password` also clears login lockout
+state stored in Redis, and `sentinel manage-user deactivate` purges
+session-liveness cache entries; Redis connectivity is therefore required for
+those effects to be immediate. `sentinel manage-user unlock` requires Redis to
+do its work: when it cannot delete the lockout counter, it fails with exit
+code 2 (`docs/features/identity/user-management.md`, `sentinel manage-user
+unlock`). This is operational guidance about environment provisioning, not a
+new runtime hard dependency. Feature-specific fallback behavior remains
+defined in `docs/features/identity/local-authentication.md` and
+`docs/features/identity/authentication.md`; the Redis behavior of the three
+commands named above is defined in `docs/features/identity/user-service.md`.
 
 **Container runtime pattern.** The Docker example below generalizes
 the one-off container approach already used for Alembic migrations

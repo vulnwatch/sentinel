@@ -77,6 +77,7 @@ from app.services.user_service import (
     SelfDeactivationError,
     SelfRoleRemovalError,
     UserConflictError,
+    UserUnlockRedisUnavailableError,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["Users"])
@@ -1217,6 +1218,15 @@ async def get_deactivation_impact_admin(
                 "`USER_NOT_FOUND`: no user matches the given UUID or username."
             ),
         },
+        503: {
+            "model": ErrorResponse,
+            "description": (
+                "`REDIS_UNAVAILABLE`: the lockout counter could not be deleted "
+                "because Redis is unavailable, or the completion of the "
+                "deletion is uncertain. The account may still be locked; "
+                "repeating the request is safe."
+            ),
+        },
     },
 )
 async def unlock_user_admin(
@@ -1240,6 +1250,12 @@ async def unlock_user_admin(
         )
     except UserNotFoundError:
         raise user_not_found_error() from None
+    except UserUnlockRedisUnavailableError:
+        raise AppError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=ErrorCode.REDIS_UNAVAILABLE,
+            detail=user_service.USER_UNLOCK_REDIS_UNAVAILABLE_MESSAGE,
+        ) from None
 
     return UserActionDetailResponse(
         data=UserActionDetailData(detail="Account unlocked successfully.")

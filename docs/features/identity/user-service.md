@@ -1492,20 +1492,37 @@ attempt local authentication.
 
 1. Load user by `user_id`. If not found, raise `UserNotFoundError`.
 2. Delete the Redis key `login_attempts:{username}` (where `username`
-   is the user's current username). If Redis is unreachable, log WARNING
-   and proceed — the counter will expire naturally via TTL.
-3. Log an INFO message with `user_id` (UUID) — no username or other
-   personal identifiers (per `docs/features/platform/logging.md`).
+   is the user's current username). If the deletion raises `RedisError`,
+   which includes a timeout after which Redis may or may not have applied
+   it, log one WARNING without the username, the Redis key, or the Redis
+   exception text, and raise `UserUnlockRedisUnavailableError`. No INFO
+   message is logged in that case.
+3. After a confirmed deletion, log an INFO message with `user_id` (UUID) —
+   no username or other personal identifiers (per
+   `docs/features/platform/logging.md`).
+
+The deletion is the operation's only work, so its failure is the failure
+of the operation (`docs/api-spec.md`, Infrastructure Dependency Errors):
+unlike the post-commit counter clear of `reset_password()` (step 9) and of a
+successful login, it follows no committed change that a failure response
+would misreport. `UserUnlockRedisUnavailableError` does not prove that the
+counter still exists, since a timed-out deletion may have been applied; the
+counter otherwise expires through its TTL. A retry is safe (Idempotency).
 
 **Idempotency:** if the user is not currently locked out (Redis key
 does not exist or counter is zero), the operation completes successfully
-with no error. This is a no-op, not a failure.
+with no error. This is a no-op, not a failure. Re-invocation after
+`UserUnlockRedisUnavailableError` has the same effect as a first
+invocation.
 
 **Exceptions:**
 
 | Exception | Condition |
 |-----------|-----------|
 | `UserNotFoundError` | `user_id` does not match any user |
+| `UserUnlockRedisUnavailableError` | The counter deletion raised `RedisError` or its completion is uncertain |
+
+The service also propagates any database exception from the user lookup.
 
 **Notes:**
 - No `TicketAuditEvent` is created (not a ticket operation).
@@ -1538,7 +1555,9 @@ service, and they are best-effort: if the process crashes between commit
 and Redis cleanup, or if Redis is unreachable, the affected cache
 entries expire naturally via TTL. The database is always the
 authoritative source — Redis is a performance optimization, not a
-correctness requirement.
+correctness requirement. `unlock_user()` is not such a cleanup: its Redis
+deletion is the operation itself, and its failure raises
+`UserUnlockRedisUnavailableError` (see `unlock_user()`).
 
 This two-phase pattern (see `docs/conventions.md`, Transaction Hygiene
 Rules) ensures that:
@@ -1775,6 +1794,7 @@ to the corresponding HTTP status code and error code per `api-spec.md`.
 | `ExternalUserFieldReadOnlyError` | 409 | `USER_EXTERNAL_FIELD_READONLY` | Cannot modify synced fields on an external user |
 | `ExternalUserPasswordError` | 409 | `USER_EXTERNAL_PASSWORD_FORBIDDEN` | Cannot set password for an external user |
 | `PasswordValidationError` † | 422 | `USER_PASSWORD_POLICY_VIOLATION` | Password does not meet policy requirements |
+| `UserUnlockRedisUnavailableError` | 503 | `REDIS_UNAVAILABLE` | The lockout counter deletion of an unlock raised `RedisError` or its completion is uncertain; the message is fixed and never contains the Redis exception text |
 
 † Shared exception — inherits from `ServiceError`, not from
 `UserServiceError`. Handlers must catch it explicitly. `PasswordValidationError`

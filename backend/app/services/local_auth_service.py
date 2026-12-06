@@ -8,12 +8,14 @@ atomic lockout counter, dummy-bcrypt anti-enumeration, delegation to
 outcome log of every other outcome (Login outcome logging).
 
 Module-level defaults (`docs/conventions.md`, Function Specification
-Completeness): every function in this module propagates only
-`RedisError` (caught and handled per-function, as documented) and
-whatever `SQLAlchemyError`/generic exception the database driver
-raises for the username lookup — no function defines its own exception
-hierarchy. `guard_and_increment()` and `clear_login_attempts()`
-acquire no `FOR UPDATE` lock (Redis-only operations).
+Completeness): every function in this module handles `RedisError`
+per function, as documented (only `delete_login_attempts()` propagates
+it), and otherwise propagates only whatever `SQLAlchemyError`/generic
+exception the database driver raises for the username lookup — no
+function defines its own exception hierarchy.
+`guard_and_increment()`, `delete_login_attempts()`, and
+`clear_login_attempts()` acquire no `FOR UPDATE` lock (Redis-only
+operations).
 `authenticate_local_user()` performs no eligibility re-validation of
 its own beyond the single lookup, but on success delegates to
 `session_service.create_session()`, which acquires the User root lock
@@ -196,31 +198,52 @@ async def guard_and_increment(normalized_username: str) -> LockoutDecision:
         await _close_quietly(client)
 
 
+async def delete_login_attempts(normalized_username: str) -> None:
+    """Delete the lockout counter for a username, propagating failure.
+
+    Q1: `normalized_username` is the username whose counter to delete.
+
+    Q3: deletes `login_attempts:{normalized_username}` and returns once
+    Redis confirms the deletion. Logs nothing: the caller owns the
+    outcome of a failure — `user_service.unlock_user()` fails the unlock
+    (see `docs/features/identity/user-service.md`, `unlock_user()`), and
+    `clear_login_attempts()` continues best effort.
+
+    Q5: idempotent — deleting an already-absent key is a Redis no-op.
+
+    Q6: propagates every `RedisError` unchanged, including a timeout
+    after which Redis may or may not have applied the deletion (the
+    client never resends a command).
+    """
+    key = f"{_LOCKOUT_KEY_PREFIX}{normalized_username}"
+    client = _new_redis_client()
+    try:
+        await client.delete(key)
+    finally:
+        await _close_quietly(client)
+
+
 async def clear_login_attempts(normalized_username: str) -> None:
     """Delete the lockout counter for a username (post-commit, best effort).
 
     Q1: `normalized_username` is the username whose counter to clear.
 
-    Q3: deletes `login_attempts:{normalized_username}`. A `RedisError`
-    is caught and logged at WARNING (no PII); the caller's already-
-    committed login is never affected — see local-authentication.md
-    (login step 11): "A failed counter delete may leave a residual
-    counter that locks the account until TTL expiry; admin unlock and
-    natural TTL expiry are the recovery paths."
+    Q3: deletes `login_attempts:{normalized_username}` through
+    `delete_login_attempts()`. A `RedisError` is caught and logged at
+    WARNING (no PII); the caller's already-committed login or password
+    reset is never affected — see local-authentication.md (login step
+    11): "A failed counter delete may leave a residual counter that
+    locks the account until TTL expiry; admin unlock and natural TTL
+    expiry are the recovery paths."
 
     Q5: idempotent — deleting an already-absent key is a Redis no-op.
 
     Q6: never raises — every `RedisError` is caught internally.
     """
-    key = f"{_LOCKOUT_KEY_PREFIX}{normalized_username}"
-    client = _new_redis_client()
     try:
-        try:
-            await client.delete(key)
-        except RedisError:
-            logger.warning("login_lockout_clear_failed")
-    finally:
-        await _close_quietly(client)
+        await delete_login_attempts(normalized_username)
+    except RedisError:
+        logger.warning("login_lockout_clear_failed")
 
 
 @dataclass(frozen=True)
