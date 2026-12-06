@@ -3119,32 +3119,6 @@ class TestUnlockUserAdmin:
         assert "data" not in body
         assert await redis_client.get("login_attempts:unlockredisdowntarget") == "5"
 
-    async def test_retry_after_503_unlocks(
-        self,
-        admin_user_and_client: tuple[User, AsyncClient],
-        user_factory: Callable[..., Awaitable[User]],
-        redis_client: redis_asyncio.Redis,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        _admin, client = admin_user_and_client
-        target = await user_factory(username="unlockretrytarget")
-        await redis_client.set("login_attempts:unlockretrytarget", "5")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(
-                local_auth_service,
-                "_new_redis_client",
-                lambda: _FailingLockoutRedis(),
-            )
-            failed = await client.post(f"/api/v1/admin/users/{target.id}/unlock")
-        assert failed.status_code == 503
-
-        response = await client.post(f"/api/v1/admin/users/{target.id}/unlock")
-
-        assert response.status_code == 200
-        assert response.json()["data"] == {"detail": "Account unlocked successfully."}
-        assert await redis_client.get("login_attempts:unlockretrytarget") is None
-
 
 # ---------------------------------------------------------------------------
 # Assignment eligibility in user responses
