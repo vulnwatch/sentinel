@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.32.0](https://github.com/vulnwatch/sentinel/compare/v0.31.0...v0.32.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* return 503 when Unlock User cannot clear the lockout ([#1440](https://github.com/vulnwatch/sentinel/issues/1440))
+* reserve the usernames that user filters read as keywords ([#1434](https://github.com/vulnwatch/sentinel/issues/1434))
+* reserve the usernames that read as a user UUID ([#1431](https://github.com/vulnwatch/sentinel/issues/1431))
+
+### Features
+
+* reserve the usernames that read as a user UUID ([#1431](https://github.com/vulnwatch/sentinel/issues/1431)) ([88f46d8](https://github.com/vulnwatch/sentinel/commit/88f46d86ec65a927fed08dfdd75211580ead20df)), closes [#1430](https://github.com/vulnwatch/sentinel/issues/1430)
+* reserve the usernames that user filters read as keywords ([#1434](https://github.com/vulnwatch/sentinel/issues/1434)) ([ab75a2e](https://github.com/vulnwatch/sentinel/commit/ab75a2e731ec2ca6d44c70079ae7b84506b287ec))
+
+
+### Bug Fixes
+
+* return 503 when Unlock User cannot clear the lockout ([#1440](https://github.com/vulnwatch/sentinel/issues/1440)) ([87f4a05](https://github.com/vulnwatch/sentinel/commit/87f4a05ada377167957933307e1cf8fc1ceff7c6)), closes [#1439](https://github.com/vulnwatch/sentinel/issues/1439)
+
+
+### Dependencies
+
+* **deps:** Update dependency httpx to v0.29.0 ([#1435](https://github.com/vulnwatch/sentinel/issues/1435)) ([2379845](https://github.com/vulnwatch/sentinel/commit/237984570f726c919424aebab94c9b6198909a84))
+* **deps:** Update dependency uvicorn to v0.55.0 ([#1437](https://github.com/vulnwatch/sentinel/issues/1437)) ([9be6649](https://github.com/vulnwatch/sentinel/commit/9be6649ee71e045fa807e30c9a88c7073e681a72))
+
 ## [0.31.0](https://github.com/vulnwatch/sentinel/compare/v0.30.0...v0.31.0) (2026-12-02)
 
 
