@@ -40,6 +40,7 @@ from app.services.local_auth_service import (
     LoginSuccess,
     authenticate_local_user,
     clear_login_attempts,
+    delete_login_attempts,
     guard_and_increment,
 )
 from tests.support.redis import (
@@ -411,6 +412,60 @@ class TestGuardAndIncrement:
             assert_client_never_retries(client)
         finally:
             await client.aclose()
+
+
+# ---------------------------------------------------------------------------
+# delete_login_attempts()
+# ---------------------------------------------------------------------------
+
+
+class _ClosingFailingRedisClient(_FailingRedisClient):
+    """A failing client double that records whether it was closed."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.integration
+class TestDeleteLoginAttempts:
+    async def test_deletes_existing_counter(
+        self, redis_client: redis_asyncio.Redis
+    ) -> None:
+        username = "todeletestrict"
+        await guard_and_increment(username)
+        await delete_login_attempts(username)
+        assert await redis_client.get(f"login_attempts:{username}") is None
+
+    async def test_absent_key_is_a_no_op(
+        self, redis_client: redis_asyncio.Redis
+    ) -> None:
+        await delete_login_attempts("neverexistedstrict")  # must not raise
+        assert await redis_client.get("login_attempts:neverexistedstrict") is None
+
+    async def test_deletes_only_the_given_username_counter(
+        self, redis_client: redis_asyncio.Redis
+    ) -> None:
+        await redis_client.set("login_attempts:strict-target", "3")
+        await redis_client.set("login_attempts:strict-bystander", "4")
+        await delete_login_attempts("strict-target")
+        assert await redis_client.get("login_attempts:strict-target") is None
+        assert await redis_client.get("login_attempts:strict-bystander") == "4"
+
+    async def test_redis_error_propagates_unchanged_logs_nothing_and_closes(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The caller owns the outcome of a failed deletion
+        (user-service.md, `unlock_user()`), so the strict variant neither
+        swallows nor logs the `RedisError`, and still closes its client."""
+        failing = _ClosingFailingRedisClient()
+        monkeypatch.setattr(local_auth_service, "_new_redis_client", lambda: failing)
+        with caplog.at_level("DEBUG"), pytest.raises(RedisError, match="simulated"):
+            await delete_login_attempts("someone")
+        assert failing.closed is True
+        assert _service_log_text(caplog) == ""
 
 
 # ---------------------------------------------------------------------------

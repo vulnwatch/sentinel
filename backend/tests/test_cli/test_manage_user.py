@@ -2413,23 +2413,37 @@ def test_unlock_missing_key_is_idempotent_noop(
 
 
 @pytest.mark.integration
-def test_unlock_redis_failure_still_exits_zero(
+def test_unlock_redis_failure_exits_two_without_confirmation(
     monkeypatch: pytest.MonkeyPatch,
     cli_session_factory: async_sessionmaker[AsyncSession],
     cleanup_users_by_username: Callable[..., None],
+    redis_client: redis_asyncio.Redis,
 ) -> None:
+    """The counter deletion is the command's only work, so its failure is
+    a system error (user-management.md, `sentinel manage-user unlock`,
+    step 5): exit 2, the documented error, no confirmation, and never the
+    Redis exception text."""
     _inject_session_factory(monkeypatch, cli_session_factory)
+    redis_url = redis_url_from_client(redis_client)
     username = "cliunlockredisfail"
     cleanup_users_by_username(username)
     asyncio.run(_create_user_directly(cli_session_factory, username=username))
+    lockout_key = f"login_attempts:{username}"
+    asyncio.run(_redis_set_key(redis_url, lockout_key, "5"))
 
     monkeypatch.setattr(
         local_auth_service, "_new_redis_client", lambda: _FailingRedisClient()
     )
 
     result = _invoke(["manage-user", "unlock", "--username", username])
-    assert result.exit_code == 0, result.output
-    assert result.stdout.strip() == f"Unlocked user '{username}'."
+    assert result.exit_code == 2, result.output
+    assert result.stdout == ""
+    # stderr also carries the service's structured WARNING record.
+    assert result.stderr.splitlines()[-1] == (
+        f"Error: Could not unlock user '{username}' because Redis is unavailable."
+    )
+    assert "simulated" not in result.output
+    assert asyncio.run(_redis_get_key(redis_url, lockout_key)) == "5"
 
 
 @pytest.mark.integration

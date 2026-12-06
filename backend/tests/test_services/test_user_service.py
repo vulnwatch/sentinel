@@ -22,7 +22,8 @@ from unittest.mock import AsyncMock
 import pytest
 import redis.asyncio as redis_asyncio
 from email_validator import validate_email
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy import delete, inspect, or_, select
 from sqlalchemy.exc import EmulatedDBAPIException, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,12 +51,14 @@ from app.services import local_auth_service, user_service
 from app.services.identity_audit_log import IdentityAuditLog
 from app.services.session_service import purge_session_cache
 from app.services.user_service import (
+    USER_UNLOCK_REDIS_UNAVAILABLE_MESSAGE,
     EmailFormatError,
     ExternalUserFieldReadOnlyError,
     ExternalUserPasswordError,
     ExternalUserStatusReadOnlyError,
     UserConflictError,
     UsernameFormatError,
+    UserUnlockRedisUnavailableError,
     create_user,
     get_user,
     get_user_by_id,
@@ -78,8 +81,8 @@ _VALID_PASSWORD = "a-valid-password-16"
 
 class _FailingRedisClient:
     """A Redis client double whose relevant methods always raise
-    `RedisError` — used to simulate a deterministic Redis outage for
-    `clear_login_attempts()` without touching the shared Redis test
+    `RedisError` — used to simulate a deterministic Redis outage for the
+    lockout counter deletion without touching the shared Redis test
     infrastructure (mirrors the double in `test_local_auth_service.py`,
     docs/features/platform/testing-strategy.md, Redis Strategy)."""
 
@@ -88,6 +91,46 @@ class _FailingRedisClient:
 
     async def aclose(self) -> None:
         return None
+
+
+class _RaisingRedisClient:
+    """A Redis client double whose `delete()` raises the given `RedisError`
+    (any subclass, such as a timeout or an OOM `ResponseError`)."""
+
+    def __init__(self, error: RedisError) -> None:
+        self._error = error
+
+    async def delete(self, key: str) -> None:
+        raise self._error
+
+    async def aclose(self) -> None:
+        return None
+
+
+class _AppliedThenTimeoutRedisClient:
+    """A Redis client double whose `delete()` is applied on the designated
+    test Redis database and then reports a timeout — a deletion whose
+    completion the caller cannot confirm."""
+
+    def __init__(self, real: redis_asyncio.Redis) -> None:
+        self._real = real
+
+    async def delete(self, key: str) -> None:
+        await self._real.delete(key)
+        raise RedisTimeoutError("simulated timeout after apply")
+
+    async def aclose(self) -> None:
+        return None  # the shared `redis_client` fixture owns the real client
+
+
+def _user_service_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
+    """The structured event dicts of `app.services.user_service` records,
+    in emission order."""
+    return [
+        record.msg
+        for record in caplog.records
+        if record.name == "app.services.user_service" and isinstance(record.msg, dict)
+    ]
 
 
 def _service_log_text(caplog: pytest.LogCaptureFixture) -> str:
@@ -110,7 +153,8 @@ def _identity_related_log_text(caplog: pytest.LogCaptureFixture) -> str:
     """Join log records emitted by every module composed into
     `reset_password()`/`unlock_user()` — `user_service` itself plus the
     delegated `session_service` (`sessions_invalidated`) and
-    `local_auth_service` (`login_lockout_clear_failed`) modules — so PII/
+    `local_auth_service` (`login_lockout_clear_failed` of the post-commit
+    password-reset clear) modules — so PII/
     secret-safety assertions cover the whole composed log surface, not
     just this module's own log records."""
     relevant_loggers = {
@@ -3008,23 +3052,122 @@ class TestUnlockUser:
         assert "user_unlocked" in _service_log_text(caplog)
         assert await _audit_events_for(db_session, target.id) == []
 
-    async def test_redis_error_is_caught_and_logged_as_warning(
+    @pytest.mark.parametrize(
+        "error",
+        [
+            RedisError("simulated outage"),
+            RedisTimeoutError("simulated outage"),
+            ResponseError("OOM simulated outage"),
+        ],
+        ids=["redis-error", "timeout", "oom-response-error"],
+    )
+    async def test_redis_error_raises_unavailable_with_fixed_message(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        error: RedisError,
+    ) -> None:
+        """The deletion is the operation's only work, so every `RedisError`
+        fails it (user-service.md, `unlock_user()`, step 2), with a fixed
+        message that never carries the Redis exception text and with the
+        `RedisError` context suppressed."""
+        target = await user_factory(username="unlock-redis-error-user")
+
+        monkeypatch.setattr(
+            local_auth_service, "_new_redis_client", lambda: _RaisingRedisClient(error)
+        )
+
+        with (
+            caplog.at_level("DEBUG"),
+            pytest.raises(UserUnlockRedisUnavailableError) as exc_info,
+        ):
+            await unlock_user(db_session, target.id, acting_user_id=None)
+
+        assert str(exc_info.value) == USER_UNLOCK_REDIS_UNAVAILABLE_MESSAGE
+        assert "simulated" not in str(exc_info.value)
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__suppress_context__ is True
+        warnings = [
+            event
+            for event in _user_service_events(caplog)
+            if event["event"] == "user_unlock_redis_unavailable"
+        ]
+        assert len(warnings) == 1
+        assert warnings[0]["level"] == "warning"
+        assert warnings[0]["user_id"] == str(target.id)
+        assert warnings[0]["error_type"] == type(error).__name__
+
+    async def test_redis_error_logs_no_username_key_or_exception_text(
         self,
         db_session: AsyncSession,
         user_factory: Callable[..., Awaitable[User]],
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        target = await user_factory(username="unlock-redis-error-user")
-
+        target = await user_factory(username="unlock-redis-pii-user")
         monkeypatch.setattr(
             local_auth_service, "_new_redis_client", lambda: _FailingRedisClient()
         )
 
-        with caplog.at_level("WARNING"):
+        with (
+            caplog.at_level("DEBUG"),
+            pytest.raises(UserUnlockRedisUnavailableError),
+        ):
             await unlock_user(db_session, target.id, acting_user_id=None)
 
-        assert "login_lockout_clear_failed" in _identity_related_log_text(caplog)
+        text = _identity_related_log_text(caplog)
+        assert "user_unlock_redis_unavailable" in text
+        assert "unlock-redis-pii-user" not in text
+        assert "login_attempts:" not in text
+        assert "simulated outage" not in text
+
+    async def test_uncertain_deletion_is_reported_as_unavailable(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        redis_client: redis_asyncio.Redis,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A timeout after Redis applied the deletion is still a failure:
+        the service cannot confirm the deletion, and the 503 does not prove
+        that the counter remains (user-service.md, `unlock_user()`)."""
+        target = await user_factory(username="unlock-uncertain-user")
+        await redis_client.set("login_attempts:unlock-uncertain-user", "5")
+
+        monkeypatch.setattr(
+            local_auth_service,
+            "_new_redis_client",
+            lambda: _AppliedThenTimeoutRedisClient(redis_client),
+        )
+
+        with pytest.raises(UserUnlockRedisUnavailableError):
+            await unlock_user(db_session, target.id, acting_user_id=None)
+
+        assert await redis_client.get("login_attempts:unlock-uncertain-user") is None
+
+    async def test_retry_after_redis_error_clears_the_counter(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        redis_client: redis_asyncio.Redis,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        target = await user_factory(username="unlock-retry-user")
+        await redis_client.set("login_attempts:unlock-retry-user", "5")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                local_auth_service, "_new_redis_client", lambda: _FailingRedisClient()
+            )
+            with pytest.raises(UserUnlockRedisUnavailableError):
+                await unlock_user(db_session, target.id, acting_user_id=None)
+        assert await redis_client.get("login_attempts:unlock-retry-user") == "5"
+
+        await unlock_user(db_session, target.id, acting_user_id=None)
+
+        assert await redis_client.get("login_attempts:unlock-retry-user") is None
 
     async def test_no_database_mutation_flush_or_commit(
         self,
@@ -3098,24 +3241,30 @@ class TestUnlockUser:
         text = _service_log_text(caplog)
         assert "user_unlocked" in text
 
-    async def test_info_event_emitted_even_after_redis_error(
+    async def test_no_info_event_after_redis_error(
         self,
         db_session: AsyncSession,
         user_factory: Callable[..., Awaitable[User]],
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
+        """`user_unlocked` records only a confirmed deletion
+        (user-service.md, `unlock_user()`, steps 2-3)."""
         target = await user_factory()
 
         monkeypatch.setattr(
             local_auth_service, "_new_redis_client", lambda: _FailingRedisClient()
         )
 
-        with caplog.at_level("INFO"):
+        with (
+            caplog.at_level("INFO"),
+            pytest.raises(UserUnlockRedisUnavailableError),
+        ):
             await unlock_user(db_session, target.id, acting_user_id=None)
 
-        text = _service_log_text(caplog)
-        assert "user_unlocked" in text
+        events = [event["event"] for event in _user_service_events(caplog)]
+        assert "user_unlocked" not in events
+        assert "user_unlock_redis_unavailable" in events
 
     async def test_logs_contain_no_username_or_other_pii(
         self,

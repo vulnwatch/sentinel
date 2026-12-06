@@ -44,6 +44,7 @@ from uuid import UUID
 import structlog
 from email_validator import EmailNotValidError, validate_email
 from pydantic import MISSING
+from redis.exceptions import RedisError
 from sqlalchemy import (
     ColumnElement,
     Select,
@@ -86,7 +87,7 @@ from app.services.assignment_eligibility import (
     assignee_ineligibility,
 )
 from app.services.identity_audit_log import IdentityAuditLog
-from app.services.local_auth_service import clear_login_attempts
+from app.services.local_auth_service import delete_login_attempts
 from app.services.session_service import invalidate_user_sessions
 from app.services.ticket_audit_log import TicketAuditLog
 
@@ -254,6 +255,27 @@ class SelfDeactivationError(UserServiceError):
 
     def __init__(self) -> None:
         super().__init__("Cannot deactivate your own account.")
+
+
+USER_UNLOCK_REDIS_UNAVAILABLE_MESSAGE: Final = (
+    "Account could not be unlocked because Redis is unavailable."
+)
+"""Fixed message of `UserUnlockRedisUnavailableError` and the 503 detail of
+Unlock User (`docs/features/identity/user-management.md`)."""
+
+
+class UserUnlockRedisUnavailableError(UserServiceError):
+    """The lockout counter deletion of `unlock_user()` raised `RedisError`
+    or its completion is uncertain.
+
+    Maps to `503 REDIS_UNAVAILABLE` (`docs/features/identity/user-service.md`,
+    Service Exceptions). The message is fixed and never contains the Redis
+    exception text, the username, or the Redis key. It does not prove that
+    the counter still exists: a timed-out deletion may have been applied.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(USER_UNLOCK_REDIS_UNAVAILABLE_MESSAGE)
 
 
 @dataclass(frozen=True)
@@ -2011,10 +2033,14 @@ async def unlock_user(
     Q3: loads the user by `user_id` (read-only, no row lock). Deletes the
     Redis key `login_attempts:{username}` (where `username` is the user's
     current stored username) via
-    `local_auth_service.clear_login_attempts()`, which catches every
-    `RedisError` and logs a PII-free WARNING — the counter then expires
-    naturally via TTL. Logs `user_unlocked` at INFO with `user_id` (no
-    username or other personal identifier, per
+    `local_auth_service.delete_login_attempts()`. The deletion is the
+    operation's only work, so a `RedisError` from it — a timeout after
+    which Redis may or may not have applied it included — logs one
+    `user_unlock_redis_unavailable` WARNING with `user_id` and the
+    exception class name only (never the username, the Redis key, or the
+    exception text) and raises `UserUnlockRedisUnavailableError`, without
+    `user_unlocked`. After a confirmed deletion, logs `user_unlocked` at
+    INFO with `user_id` (no username or other personal identifier, per
     `docs/features/platform/logging.md`). Performs no database mutation,
     flush, commit, rollback, session invalidation, or audit event.
 
@@ -2024,16 +2050,26 @@ async def unlock_user(
 
     Q5: idempotent. If the user is not currently locked out (Redis key
     absent or counter zero), the operation completes successfully as a
-    no-op.
+    no-op. Re-invocation after `UserUnlockRedisUnavailableError` has the
+    effect of a first invocation.
 
     Q6: propagates `UserNotFoundError` and any underlying database
-    exception from the user lookup. Every `RedisError` from the lockout
-    deletion is caught internally and never propagates.
+    exception from the user lookup, and raises
+    `UserUnlockRedisUnavailableError` (with suppressed context) for every
+    `RedisError` from the lockout deletion.
     """
     user = await get_user_by_id(session, user_id)
     if user is None:
         raise UserNotFoundError()
 
-    await clear_login_attempts(user.username)
+    try:
+        await delete_login_attempts(user.username)
+    except RedisError as exc:
+        logger.warning(
+            "user_unlock_redis_unavailable",
+            user_id=str(user.id),
+            error_type=type(exc).__name__,
+        )
+        raise UserUnlockRedisUnavailableError() from None
 
     logger.info("user_unlocked", user_id=str(user.id))

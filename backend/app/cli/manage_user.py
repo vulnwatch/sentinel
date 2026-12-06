@@ -1141,13 +1141,17 @@ async def _unlock_flow(
     """Resolve the user, emit independent lifecycle warnings, and delegate
     to `user_service.unlock_user()`.
 
-    Read-only for PostgreSQL: `unlock_user()` mutates only ephemeral,
-    best-effort Redis state and creates no audit event, so this workflow
-    issues no database commit — see
-    `docs/features/platform/cli-infrastructure.md` (Database Session
-    Management). Both the inactive and external warnings are independent:
-    an inactive external user receives both, and neither aborts the
-    command.
+    Read-only for PostgreSQL: `unlock_user()` mutates only ephemeral
+    Redis state and creates no audit event, so this workflow issues no
+    database commit — see `docs/features/platform/cli-infrastructure.md`
+    (Database Session Management). Both the inactive and external
+    warnings are independent: an inactive external user receives both,
+    and neither aborts the command.
+
+    `UserUnlockRedisUnavailableError` is a system error (exit 2), not the
+    shared mapper's exit 1 for a `ServiceError`, and prints no
+    confirmation — see `docs/features/identity/user-management.md`
+    (`sentinel manage-user unlock`).
     """
     from app.core.exceptions import UserNotFoundError
     from app.services import user_service
@@ -1172,6 +1176,14 @@ async def _unlock_flow(
                 err=True,
             )
 
-        await user_service.unlock_user(db, user.id, acting_user_id=None)
+        try:
+            await user_service.unlock_user(db, user.id, acting_user_id=None)
+        except user_service.UserUnlockRedisUnavailableError:
+            click.echo(
+                f"Error: Could not unlock user '{username}' because Redis is "
+                "unavailable.",
+                err=True,
+            )
+            raise SystemExit(2) from None
 
     click.echo(f"Unlocked user '{username}'.")
