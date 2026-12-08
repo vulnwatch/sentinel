@@ -160,19 +160,23 @@ endpoint code. See `docs/features/identity/rbac.md` for the full model.
 ### Request rate limiting at the proxy
 
 Sentinel does not limit the rate of incoming requests. A proxy in front of the
-API limits it per client (`docs/deployment.md`, Sentinel Host), and
-`docs/api-spec.md` (Rate Limiting) states what the API contract therefore
-contains. The lockout of local login after failed attempts
-(`docs/features/identity/local-authentication.md`, Rate Limiting /
-Brute-Force Protection) protects an account's password, not the capacity of
-the API, and is not request rate limiting.
+API limits it per credential rather than per client address
+(`docs/deployment.md`, Sentinel Host), and `docs/api-spec.md` (Rate Limiting)
+states what the API contract therefore contains. The lockout of local login
+after failed attempts (`docs/features/identity/local-authentication.md`, Rate
+Limiting / Brute-Force Protection) protects an account's password, not the
+capacity of the API, and is not request rate limiting.
 
-**Rationale:** the API trusts no forwarded header, so it sees only the
-address of the proxy and cannot tell clients apart (`docs/deployment.md`,
-Container Images). The proxy can identify the client, and it rejects excess
-requests before they reach an API worker. Feature specifications therefore
-define no request limits and do not rely on the application to throttle
-requests.
+**Rationale:** the proxy rejects excess requests before they reach an API
+worker. It tells clients apart by the credential that a request presents,
+which needs no client address: a platform in front of the proxy may hide the
+client's address, and the API trusts no forwarded header, so it sees only the
+address of the proxy (`docs/deployment.md`, Container Images). A limit per
+user inside the API would know the user, but each excess request would still
+reach an API worker and load the user of its credential, and the requests
+without a valid credential would still need a limit at the proxy. Feature
+specifications therefore define no request limits and do not rely on the
+application to throttle requests.
 
 ### Specs-first development
 
