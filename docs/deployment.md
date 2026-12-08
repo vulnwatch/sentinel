@@ -2450,9 +2450,9 @@ others. It applies three limits:
   toward a limit of that credential. The credential is the one that Sentinel
   selects (`docs/features/identity/authentication.md`, Shared Credential
   Resolution and Session cookie): the value of the first `Authorization`
-  header field with the `Bearer` scheme in any letter case, without the spaces
-  and tabs around it, when that value is not empty; otherwise the value of the
-  session cookie `__Host-sentinel_session`. The limit is keyed on that value
+  header field, without the spaces and tabs around it, when that field has
+  the `Bearer` scheme in any letter case and the value is not empty;
+  otherwise the value of the session cookie `__Host-sentinel_session`. The limit is keyed on that value
   alone, so a client cannot obtain another limit by changing the letter case
   of the scheme, or another header or cookie.
 - **Overall.** Every request that no other limit rejected, a request that
