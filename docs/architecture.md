@@ -160,12 +160,12 @@ endpoint code. See `docs/features/identity/rbac.md` for the full model.
 ### Request rate limiting at the proxy
 
 Sentinel does not limit the rate of incoming requests. A proxy in front of the
-API limits it per credential, not per client address (`docs/deployment.md`,
-Sentinel Host), and `docs/api-spec.md` (Rate Limiting) states what the API
-contract therefore contains. The lockout of local login after failed attempts
-(`docs/features/identity/local-authentication.md`, Rate Limiting /
-Brute-Force Protection) protects an account's password, not the capacity of
-the API, and is not request rate limiting.
+API limits it per credential rather than per client address
+(`docs/deployment.md`, Sentinel Host), and `docs/api-spec.md` (Rate Limiting)
+states what the API contract therefore contains. The lockout of local login
+after failed attempts (`docs/features/identity/local-authentication.md`, Rate
+Limiting / Brute-Force Protection) protects an account's password, not the
+capacity of the API, and is not request rate limiting.
 
 **Rationale:** the proxy rejects excess requests before they reach an API
 worker. It tells clients apart by the credential that a request presents,
