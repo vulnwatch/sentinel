@@ -200,7 +200,7 @@ logging adds no timing difference between existing and unknown usernames.
 When the same request emits the lockout transition event (see Rate Limiting,
 Lockout transition logging), `login_failed` precedes it. The record is not
 rate-limited: each request emits at most one, and limiting the rate of
-requests per client belongs to the proxy in front of the API (see Security
+requests belongs to the proxy in front of the API (see Security
 Considerations). Like the lockout transition event, it is an operational
 diagnostic log, not an `IdentityAuditEvent`.
 
@@ -391,8 +391,9 @@ not a persistent identity mutation.
 
 **Notes**:
 
-- Lockout is per-username, not per-IP: limiting requests per client
-  belongs to the proxy in front of the API (see Security Considerations).
+- Lockout is per-username, not per client: limiting the rate of login
+  requests belongs to the proxy in front of the API (see Security
+  Considerations).
 - **Per-username lockout DoS (accepted risk)**: an unauthenticated
   attacker who knows a username can lock out that account with
   `LOGIN_MAX_ATTEMPTS` invalid attempts. This is mitigated by: (a) lockout
@@ -400,7 +401,7 @@ not a persistent identity mutation.
   logged in continues working), (b) admin unlock is available via CLI or
   API, (c) the lockout expires automatically after the TTL. The
   proxy's request rate limit does not prevent it: `LOGIN_MAX_ATTEMPTS`
-  attempts per lockout period stay below any practical per-client limit.
+  attempts per lockout period stay below any practical limit.
 - The lockout does not affect API key authentication (API keys bypass
   the login endpoint entirely).
 - **Lockout does NOT invalidate existing sessions**. This is intentional:
@@ -451,8 +452,8 @@ not a persistent identity mutation.
   side-channels). A high-volume attack could create many short-lived
   keys. This is accepted because: (a) keys are TTL-bounded and expire
   after `LOGIN_LOCKOUT_MINUTES`, (b) each key is small (a few bytes),
-  (c) the proxy's per-client request rate limit bounds the rate at which
-  each client creates them.
+  (c) the proxy's request rate limit of the Public endpoints bounds the
+  rate at which they are created.
 
 ## Login Page
 
@@ -513,13 +514,18 @@ behavior).
 - **Fail-open lockout (accepted risk)**: when Redis is unreachable, the
   login endpoint operates without the lockout to preserve availability.
   This is accepted for an internal tool on a trusted network. The proxy's
-  per-client request rate limit still bounds the brute force of each client
-  during the outage.
-- **Per-client throttling at the proxy**: Sentinel does not limit the rate
-  of login requests per client; the proxy in front of the API does
-  (`docs/architecture.md`, Request rate limiting at the proxy). That limit
-  also covers attempts against many usernames from a single client, which
-  the per-username lockout does not see.
+  request rate limit of the Public endpoints still bounds the rate of login
+  attempts during the outage.
+- **Request rate limit at the proxy**: Sentinel does not limit the rate of
+  login requests; the proxy in front of the API does, with a limit of the
+  Public endpoints that does not depend on the credentials a request
+  presents (`docs/architecture.md`, Request rate limiting at the proxy;
+  `docs/deployment.md`, Sentinel Host). That limit also covers attempts
+  against many usernames, which the per-username lockout does not see. Where
+  the proxy does not receive the client's address, it is one limit shared by
+  every client, so one client that sends many login attempts delays the
+  logins of the others (accepted risk); sessions and API keys already issued
+  are not affected.
 - **No self-service password change (accepted risk)**: local users
   cannot change their own password. If a user suspects credential
   compromise, they must contact an admin who performs a password reset

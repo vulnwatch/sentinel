@@ -827,8 +827,8 @@ decoding follows the same rule.
    application does not trust forwarded headers (`X-Forwarded-For`,
    `Forwarded`). The API server's command turns off the forwarded-header
    processing of the ASGI server, so the peer address is the address of the
-   connection (`docs/deployment.md`, Container Images). Limiting requests
-   per real client address belongs to the proxy in front of the API
+   connection (`docs/deployment.md`, Container Images). Limiting the rate of
+   requests belongs to the proxy in front of the API
    (`docs/architecture.md`, Request rate limiting at the proxy). If
    `request.client` is `None` (e.g., connections over a Unix domain
    socket), the limiter uses the sentinel string `"unknown"` as the key and

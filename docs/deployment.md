@@ -503,7 +503,16 @@ Before the first production deployment:
       token on every path (`docs/features/identity/authentication.md`,
       Session cookie)
 - [ ] Request rate limiting configured on the proxy in front of the API (see
-      [Sentinel Host](#sentinel-host))
+      [Sentinel Host](#sentinel-host)). Verified through the public hostname
+      with invented credentials, which Sentinel answers with
+      `401 AUTH_NOT_AUTHENTICATED`: requests to `GET /api/v1/users/me` with
+      one Bearer credential, sent faster than the overall limit, receive the
+      proxy's `429` beyond the limit of that credential, while requests with
+      another Bearer credential, and with a session cookie, still receive
+      `401`; requests to `GET /api/openapi.json` receive `429` beyond the
+      shared limit although each presents a different credential; and
+      requests to `GET /api/v1/users/me` that each present a different
+      credential receive `429` beyond the overall limit
 - [ ] Request body size limited on the proxy in front of the API (see
       [Sentinel Host](#sentinel-host)). Verified through the public hostname
       with a declared `Content-Length` and without one, over HTTP/1.1
@@ -2410,13 +2419,51 @@ and Session cookie); the
 [Pre-Production Checklist](#pre-production-checklist) verifies both.
 
 **Request rate limiting.** A proxy in front of the API, this reverse proxy or
-a dedicated one, limits the rate of requests per client on every path under
-`/api/`, the Public endpoints included. Sentinel limits none itself
-(`docs/architecture.md`, Request rate limiting at the proxy). The proxy
-identifies a client by the source address of the connection that reaches the
-host, or by a forwarded address only when a hop that it trusts sets it, so
-that clients do not share one limit. The limits are part of the environment
-configuration, which is maintained outside this repository.
+a dedicated one, limits the rate of requests on every path under `/api/`, the
+Public endpoints included. Sentinel limits none itself
+(`docs/architecture.md`, Request rate limiting at the proxy). The proxy tells
+clients apart by the credential that a request presents, not by the client's
+address, which a platform in front of the proxy may hide, so that one client
+that sends too many requests, such as a faulty script, does not limit the
+others. It applies three limits:
+
+- **Per credential.** A request that presents a credential counts toward a
+  limit of that credential, unless the shared limit below applies to its path.
+  The credential is the one that Sentinel selects
+  (`docs/features/identity/authentication.md`, Shared Credential Resolution):
+  the value of an `Authorization` header with the `Bearer` scheme, otherwise
+  the value of the session cookie `__Host-sentinel_session`. The limit is keyed
+  on that value alone, so a client cannot obtain another limit by changing
+  another header or cookie.
+- **Shared.** The Public endpoints (`docs/api-spec.md`, Public Endpoints), the
+  OpenAPI document, and the interactive documentation page ignore credentials,
+  so a request to them counts toward one shared limit whatever credential it
+  presents; so does every other request that presents no credential. Where the
+  proxy receives the client's own address, as the source address of the
+  connection or as a forwarded address that a hop it trusts sets, this limit
+  may apply per client address instead. A release that adds a Public endpoint
+  extends this limit to it before that release is deployed.
+- **Overall.** Every request that no other limit rejected counts toward one
+  ceiling, far above the rate of normal use. It bounds a client that presents
+  a different credential on each request: the proxy cannot tell a valid
+  credential from an invented one, and each new value starts a limit of its
+  own. Requests that another limit rejected do not count, so a client beyond
+  its own limit does not consume the ceiling of the others.
+
+The proxy rejects a request beyond a limit with `429 Too Many Requests`
+before it reaches the API (`docs/api-spec.md`, Rate Limiting). It logs no
+credential and no value derived from one, and a counter that it keeps outside
+its own memory, such as in a shared store, is keyed on a cryptographic hash
+of the credential, never on the credential itself.
+
+Two risks are accepted. A client that invents a new credential for each
+request is stopped only by the overall limit, which then rejects the requests
+of every other client too. Where the shared limit is not per client address,
+one client that sends many requests to the Public endpoints, such as repeated
+login attempts, delays the logins of every other client; sessions and API keys
+already issued keep working, because their requests count toward their own
+limits. The limits are part of the environment configuration, which is
+maintained outside this repository.
 
 **Request body size.** A proxy in front of the API, this reverse proxy or a
 dedicated one, rejects every request under `/api/` whose body is larger than
