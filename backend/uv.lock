@@ -21,15 +21,15 @@ wheels = [
 
 [[package]]
 name = "aiormq"
-version = "7.2.5"
+version = "7.2.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pamqp" },
     { name = "yarl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/c3/18ca94e389ba11a17778160780fa25da5e153a1deb787c5158fa48fdbff6/aiormq-7.2.5.tar.gz", hash = "sha256:250dc99381c004e0b9c3a58a38b0fc04564339aa1e05740fcf3a9578fe810fc2", size = 81592, upload-time = "2026-11-01T12:01:44.908Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/39/73/6962cd1e2462da3aca2ba89fc69ecad6040cee629b1216aca2254b20aa85/aiormq-7.2.6.tar.gz", hash = "sha256:f3131d6e42bc3c2fb871242cab42a38f15d387ec04993ffbbf594baf5515bb8b", size = 81582, upload-time = "2026-11-30T18:58:42.085Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/4e/2e4e274d4f717aa38e536dc23388f0e4a3c2929a9d07b941ca539021d417/aiormq-7.2.5-py3-none-any.whl", hash = "sha256:c408686d190d10788ca132899c5ede6b123541bee2ce54ea7167404fac11d779", size = 40696, upload-time = "2026-11-01T12:01:43.45Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/9b/bf6a78e9c4539ec72a47c6f0b43fef6ba1c70756eba561979f7423bd5144/aiormq-7.2.6-py3-none-any.whl", hash = "sha256:ac30c21f773545f93b412a7bc7f958cec06690c136513ab29244bf5c1959da66", size = 40695, upload-time = "2026-11-30T18:58:40.584Z" },
 ]
 
 [[package]]
@@ -951,11 +951,11 @@ wheels = [
 
 [[package]]
 name = "pamqp"
-version = "5.0.0"
+version = "6.0.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/db/10/3a0d1040a1bac414ef1b4cb9b6f53344b6bc33e57eef287ac58d6dc1d1de/pamqp-5.0.0.tar.gz", hash = "sha256:d76dd4af900802483cda5f318a5328c86a1e9b127159f5455b17d9a0bb658b89", size = 137474, upload-time = "2026-10-30T15:41:57.894Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/ce/0bf7c22e0609798d79e7609842d93497002e563ad9d693d085687c758388/pamqp-6.0.0.tar.gz", hash = "sha256:3a6bde25adc93fc43755b16433f8f65aa761b43664d55f10c0e4cb1e4313eb94", size = 138642, upload-time = "2026-11-16T16:44:14.351Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/ac/fd44d9085dc1270e9f6a9eae0a08bbc69d8354c66623c647fe45ecd4b97d/pamqp-5.0.0-py3-none-any.whl", hash = "sha256:f426351b57f6a9e453ee27682431e532c44771cb61b4f74018b8a7088f4cac20", size = 32793, upload-time = "2026-10-30T15:41:56.381Z" },
+    { url = "https://files.pythonhosted.org/packages/61/88/2f5e16eede479d4a20267f2715a80d89f12f6f20d4c436ed878f9a370f05/pamqp-6.0.0-py3-none-any.whl", hash = "sha256:28b6e4656b6a50463f3db9277d3410064fe8b0befa34a19ab71d83195215ec96", size = 33125, upload-time = "2026-11-16T16:44:13.066Z" },
 ]
 
 [[package]]
