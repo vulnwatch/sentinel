@@ -452,8 +452,8 @@ not a persistent identity mutation.
   side-channels). A high-volume attack could create many short-lived
   keys. This is accepted because: (a) keys are TTL-bounded and expire
   after `LOGIN_LOCKOUT_MINUTES`, (b) each key is small (a few bytes),
-  (c) the proxy's request rate limit of the Public endpoints bounds the
-  rate at which they are created.
+  (c) the proxy's shared request rate limit of the Public endpoints bounds
+  the rate at which they are created.
 
 ## Login Page
 
@@ -514,17 +514,17 @@ behavior).
 - **Fail-open lockout (accepted risk)**: when Redis is unreachable, the
   login endpoint operates without the lockout to preserve availability.
   This is accepted for an internal tool on a trusted network. The proxy's
-  request rate limit of the Public endpoints still bounds the rate of login
-  attempts during the outage.
+  shared request rate limit of the Public endpoints still bounds the rate of
+  login attempts during the outage.
 - **Request rate limit at the proxy**: Sentinel does not limit the rate of
-  login requests; the proxy in front of the API does, with a limit of the
-  Public endpoints that does not depend on the credentials a request
+  login requests; the proxy in front of the API does, with a shared limit of
+  the Public endpoints that does not depend on the credentials a request
   presents (`docs/architecture.md`, Request rate limiting at the proxy;
   `docs/deployment.md`, Sentinel Host). That limit also covers attempts
   against many usernames, which the per-username lockout does not see. Where
-  the proxy does not receive the client's address, it is one limit shared by
-  every client, so one client that sends many login attempts delays the
-  logins of the others (accepted risk); sessions and API keys already issued
+  that limit is not per client address, it is one limit for every client, so
+  one client that sends many login attempts prevents the logins of the
+  others while it lasts (accepted risk); sessions and API keys already issued
   are not affected.
 - **No self-service password change (accepted risk)**: local users
   cannot change their own password. If a user suspects credential
