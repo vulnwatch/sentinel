@@ -115,8 +115,8 @@ Out of scope:
 - creating a CNA from the CNA list, which does not carry the identifier of a
   CNA. A CNA row exists from the Initial Population or from the first
   ingestion of a record that the CNA owns; and
-- repeating the Initial Population once `sync_mitre_cves` has recorded a
-  usable cursor: on such a deployment, a CNA without a row gets it from the
+- repeating the Initial Population once `sync_mitre_cves` has recorded its
+  cursor: on such a deployment, a CNA without a row gets it from the
   first ingestion of a record that it owns.
 
 ## Related Specifications
@@ -264,12 +264,13 @@ creates. Such a row is like every other: ingestion maintains its short name,
 `sync_mitre_cnas` its metadata, and Set CNA Auto-Ignore its policy. A row of
 a CNA without a record in Sentinel matches no Ticket in the `cna` filters.
 
-It runs on every run of `sync_mitre_cves` that has no usable cursor: the
-first run and, when that run fails, each later run until one records the
-cursor (`git-fetcher-infrastructure.md`, Template Method: `execute()`, step
-3e). A malformed stored cursor, which that template treats as absent, repeats
-it, which creates only the rows that are missing. A run with a usable cursor
-never runs it, also when it rebuilds the clone: a CNA that owns its first
+It runs on every run of `sync_mitre_cves` that takes the first-run branch of
+its template (`git-fetcher-infrastructure.md`, Template Method: `execute()`,
+steps 2 and 3e): the first run and, when that run fails, each later run until
+one records the cursor. A malformed stored cursor, which step 2 treats as
+absent, repeats it, which creates only the rows that are missing. A run on
+the subsequent-run branch never runs it, also when it rebuilds the clone or
+treats an unusable cursor date as a first run: a CNA that owns its first
 record afterwards gets its row from the ingestion of that record. On
 2026-12-09 the cvelistV5 clone held 444,077 records, each with a valid owner,
 of 512 organizations, every one with a dated short name.
