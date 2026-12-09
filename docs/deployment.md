@@ -2910,10 +2910,12 @@ After Product Catalog Initialization, without delay:
    `PATCH /api/v1/admin/cnas/{org_id}` with `{"auto_ignore": true}`. Choose
    a CNA by its `short_name`, which comes from its CVE Records.
 
-Complete the step before the second successful run of a fetcher that
-creates Tickets: `sync_ghsa_advisories` and `sync_kernel_cves` run every 3
-hours, and `sync_nvd_cves` and `sync_mitre_cves` every 6 hours, and the
-first run of each ingests no CVE. The policy applies to the Tickets that
+Complete the step before the next scheduled run of each fetcher that
+creates Tickets after its first successful run, which ingests no CVE. By
+default `sync_ghsa_advisories` and `sync_kernel_cves` run every 3 hours and
+`sync_nvd_cves` and `sync_mitre_cves` every 6 hours (`docs/data-sources.md`,
+Fetcher Registry); the run of `sync_mitre_cves` triggered in step 1 is its
+first, so its next scheduled run can follow within minutes. The policy applies to the Tickets that
 ingestion creates after a CNA is placed under it (`cna.md`, When the Policy
 Applies).
 

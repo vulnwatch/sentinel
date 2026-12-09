@@ -752,7 +752,7 @@ option, even one beginning with `-`. Applicable commands:
 `git log ... --end-of-options <ref>`,
 `git rev-list ... --end-of-options HEAD`,
 `git diff ... --end-of-options <from>..<to> [-- <path_filter>]`,
-`git ls-tree ... --end-of-options <ref> [<path_filter>]`, and
+`git ls-tree ... --end-of-options <ref>`, and
 `git show --end-of-options <ref>:<path>`. A `git rev-parse` given the
 marker MUST also use `--verify`: without it, `rev-parse` echoes the
 marker to its output. `git cat-file --batch` takes no positional
@@ -766,8 +766,7 @@ hexadecimal digits, so no line can be read as an object expression.
 `<ref>:<path>`, it makes `git show` treat the object name as a pathspec
 and exit 0 for an existing and a missing path alike, so it MUST NOT be
 used there. In `diff_names`, `--` is used only in its pathspec meaning, before
-the path filter. `list_tree` passes its path filter after the ref without
-`--`.
+the path filter.
 
 The marker applies to every positional argument, including SHAs read
 from git output and refs supplied by callers. Rule 1 remains the format
@@ -986,7 +985,7 @@ cannot be started (for example a missing binary). Exceptions:
 | `check_sha_reachable` | `async def check_sha_reachable(repo_path: Path, sha: str) -> bool` | `bool` | Read (30 sec) | `GitCorruptionError` (only for unexpected failures; unreachable SHA returns `False`) |
 | `diff_names` | `async def diff_names(repo_path: Path, from_sha: str, to_sha: str, *, path_filter: str \| None = None) -> list[str]` | List of file paths | Read (30 sec) | `GitCorruptionError`; `ValueError` (empty `path_filter`, before invoking git) |
 | `rev_list_before` | `async def rev_list_before(repo_path: Path, before_date: str) -> str \| None` | 40-char hex SHA or `None` | Read (30 sec) | `GitCorruptionError` |
-| `list_tree` | `async def list_tree(repo_path: Path, ref: str, *, path_filter: str \| None = None) -> list[TreeEntry]` | The files of the tree of `ref` | Read (30 sec) | `GitCorruptionError`; `ValueError` (empty `path_filter`, before invoking git) |
+| `list_tree` | `async def list_tree(repo_path: Path, ref: str) -> list[TreeEntry]` | The files of the tree of `ref` | Read (30 sec) | `GitCorruptionError` |
 | `read_blobs` | `async def read_blobs(repo_path: Path, object_ids: Sequence[str]) -> list[bytes]` | The contents of the blobs, in the order of `object_ids` | Read (30 sec per call) | `GitCorruptionError`; `ValueError` (invalid `object_ids`, before invoking git) |
 
 Semantics:
@@ -1065,19 +1064,16 @@ Semantics:
   `--before=<before_date>` as a single argument). Returns `None` if
   no commit exists before the specified date (empty output from git).
   Used for recovery boundary detection
-- **`list_tree`**: returns the files of the tree of `ref`, recursively
-  (`git ls-tree -r -z --end-of-options <ref> [<path_filter>]`), in git's
-  order. `TreeEntry` is a named tuple of `path`, decoded with the
-  filesystem encoding as in `diff_names`, and `object_id`, the
+- **`list_tree`**: returns every file of the tree of `ref`, recursively
+  (`git ls-tree -r -z --end-of-options <ref>`), in git's order. `TreeEntry`
+  is a named tuple of `path`, the path from the repository root decoded
+  with the filesystem encoding as in `diff_names`, and `object_id`, the
   40-character lowercase hexadecimal ID of the file's blob. An entry that
-  is not a blob (a submodule commit) is omitted. A `path_filter` selects
-  the paths equal to it or below it as a directory, matched literally and
-  by whole path components: `cves` and `cves/` select `cves/2024/...`,
-  `cve` and `cves/*` select nothing. An empty `path_filter` raises
-  `ValueError` without invoking git. Output that is not a sequence of
-  NUL-terminated `<mode> <type> <object_id><TAB><path>` entries is a failed
-  read. Used to enumerate the records of a clone (for example the Initial
-  Population of `docs/features/tickets/cna.md`)
+  is not a blob (a submodule commit) is omitted. The caller selects the
+  paths it needs. Output that is not a sequence of NUL-terminated
+  `<mode> <type> <object_id><TAB><path>` entries is a failed read. Used to
+  enumerate the records of a clone (for example the Initial Population of
+  `docs/features/tickets/cna.md`)
 - **`read_blobs`**: returns the contents of the blobs named by
   `object_ids` (`git cat-file --batch`, with the IDs written to its
   standard input, one per line). An empty `object_ids` returns an empty
@@ -1686,6 +1682,12 @@ Contract:
   a later commit, adds no duplicate effect.
 - Every exception propagates (step 3e). Cancellation,
   `SoftTimeLimitExceeded`, and `MemoryError` are whole-run signals.
+
+Only step 3e calls it. The outcomes that step 7a and
+`_compute_recovery_delta()` describe as "treated as first-run" belong to
+the subsequent-run branch: they move the cursor to HEAD without calling it.
+A malformed stored cursor, which step 2 treats as absent, takes the
+first-run branch and therefore calls it again.
 
 Default implementation does nothing, so a fetcher without an override
 behaves as if the hook did not exist.

@@ -115,9 +115,9 @@ Out of scope:
 - creating a CNA from the CNA list, which does not carry the identifier of a
   CNA. A CNA row exists from the Initial Population or from the first
   ingestion of a record that the CNA owns; and
-- repeating the Initial Population after `sync_mitre_cves` has recorded its
-  cursor: on such a deployment, a CNA without a row gets it from the first
-  ingestion of a record that it owns.
+- repeating the Initial Population once `sync_mitre_cves` has recorded a
+  usable cursor: on such a deployment, a CNA without a row gets it from the
+  first ingestion of a record that it owns.
 
 ## Related Specifications
 
@@ -264,9 +264,12 @@ creates. Such a row is like every other: ingestion maintains its short name,
 `sync_mitre_cnas` its metadata, and Set CNA Auto-Ignore its policy. A row of
 a CNA without a record in Sentinel matches no Ticket in the `cna` filters.
 
-It runs on the first run of `sync_mitre_cves` and, when that run fails, on
-each later run until one records the cursor. Once the cursor is recorded it
-never runs again, also when the clone is rebuilt: a CNA that owns its first
+It runs on every run of `sync_mitre_cves` that has no usable cursor: the
+first run and, when that run fails, each later run until one records the
+cursor (`git-fetcher-infrastructure.md`, Template Method: `execute()`, step
+3e). A malformed stored cursor, which that template treats as absent, repeats
+it, which creates only the rows that are missing. A run with a usable cursor
+never runs it, also when it rebuilds the clone: a CNA that owns its first
 record afterwards gets its row from the ingestion of that record. On
 2026-12-09 the cvelistV5 clone held 444,077 records, each with a valid owner,
 of 512 organizations, every one with a dated short name.
@@ -401,8 +404,12 @@ revert of a rejection reopens only a Ticket ignored with `cve_rejected`
 - When the Initial Population and a CVE ingestion create the same row, the
   one that creates it second waits for the other's transaction and then
   uses the committed row, or creates the row when that transaction rolled
-  back. The wait cannot form a cycle: an ingestion acquires at most one CNA
-  row, and the Initial Population waits for no other root. `sync_mitre_cnas`
+  back. The Initial Population can also wait for a transaction that holds an
+  existing row of one of its `org_id`s, such as Set CNA Auto-Ignore, and
+  then leaves that row unchanged. No wait forms a cycle: the Initial
+  Population waits only for transactions that create or hold a CNA row of
+  one of its `org_id`s, and none of them waits for a row that it creates,
+  because an ingestion acquires at most one CNA row and `sync_mitre_cnas`
   and Set CNA Auto-Ignore do not see a row before its creation commits.
 
 ## Service: `cna_service`
@@ -1167,9 +1174,12 @@ least:
    equal dates and an order of the records that differs from their dates;
    existing rows unchanged, including one under the policy; a creation
    concurrent with an ingestion that creates the same row, in both commit
-   orders; a Git read failure and a database failure, each leaving no row and
-   no cursor, and the next run that populates without cloning again; no
-   population on a later run; no hook effect for `sync_kernel_cves`; and
+   orders; a database failure, leaving no row and no cursor, and the next run
+   that populates without cloning again; a Git read failure, leaving no row,
+   no cursor, and no clone, and the next run that clones and populates; a
+   malformed stored cursor that repeats the population without a duplicate;
+   no population on a run with a usable cursor; no hook effect for
+   `sync_kernel_cves`; and
    `create_missing_cnas()` with duplicate, empty, and repeated input.
 
 ## Cross-references
