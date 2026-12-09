@@ -19,6 +19,8 @@ This specification owns:
 
 - the CNA of a CVE and the `CNA` entity;
 - the writers of the CNA and their precedence;
+- the Initial Population, which creates the CNA rows from the cvelistV5
+  records before the first CVE is ingested;
 - the synchronization of the names, types, and scopes of the CNAs from the CVE
   Program's CNA list (`sync_mitre_cnas`);
 - the auto-ignore policy, the operation that changes it, and the CNA audit
@@ -55,6 +57,21 @@ It would require mapping NVD source identifiers to CVE Services organizations,
 a CNA row without a short name for every such organization, and a rule for the
 degraded mode of the NVD Source API
 ([cve-sync-nvd.md](cve-sync-nvd.md#nvd-source-api-failure-handling-degraded-mode)).
+
+### Rows Before the First Record
+
+An administrator can place a CNA under the policy only once its row exists
+(Set CNA Auto-Ignore), and the policy changes no existing Ticket. If only
+ingestion created rows, a CNA's row would appear with its first ingested
+record, and that record's Ticket, and every later one until an administrator
+noticed the row, would stay `New`: on a new deployment, the curated CNAs could
+not be placed under the policy before their first Tickets. The CNA list does
+not carry the CVE Services identifier of a CNA, and keying a row on a short
+name could attach the policy to another organization (CNA Entry Matching).
+The cvelistV5 clone of `sync_mitre_cves` carries it in every record: its
+first run, which ingests no CVE, creates the row of every organization that
+owns a record (Initial Population). A CNA that owns no record yet still gets
+its row from its first ingested record.
 
 ### A Curated Policy per CNA
 
@@ -94,16 +111,21 @@ Out of scope:
 - reopening a Ticket that the policy ignored automatically;
 - rules learned from Tickets or set per vendor or product;
 - the contacts, disclosure policies, advisories, resources, roots, and roles
-  that the CNA list also publishes; and
+  that the CNA list also publishes;
 - creating a CNA from the CNA list, which does not carry the identifier of a
-  CNA. A CNA row exists from the first ingestion of a record that the CNA owns.
+  CNA. A CNA row exists from the Initial Population or from the first
+  ingestion of a record that the CNA owns; and
+- repeating the Initial Population after `sync_mitre_cves` has recorded its
+  cursor: on such a deployment, a CNA without a row gets it from the first
+  ingestion of a record that it owns.
 
 ## Related Specifications
 
 | Spec | Relationship |
 |---|---|
 | `docs/features/tickets/cve-service.md` | `CVEIngestPayload.cna`, the merge of `CVE.cna_id`, and the step of `upsert_cve()` that applies the policy |
-| `docs/features/tickets/cve-sync-mitre.md` and `cve-sync-kernel.md` | The two writers of the CNA of a CVE |
+| `docs/features/tickets/cve-sync-mitre.md` and `cve-sync-kernel.md` | The two writers of the CNA of a CVE; the first run of `sync_mitre_cves` applies the Initial Population |
+| `docs/features/platform/git-fetcher-infrastructure.md` | The first-run hook of `BaseGitFetcher` and the Git reads of the Initial Population |
 | `docs/features/platform/cve-record-parser.md` | `parse_cna_owner()`, which reads the owner of a CVE Record |
 | `docs/features/tickets/tickets.md` | Ignore Reason `cna_policy`, the transition matrix, `CNASummary` in the CVE projections, and the `cna` filter of List Tickets |
 | `docs/features/tickets/ticket-service.md` | `ignore_new_for_cna_policy()` |
@@ -126,15 +148,17 @@ from NVD or GHSA.
 ### The CNA Entity
 
 One `CNA` row exists for every CVE Services organization that owns, or has
-owned, the record of at least one CVE that a writer ingested. Only ingestion
-creates a row, and no operation deletes one, also when a transfer leaves a CNA
-without a CVE. `docs/data-model.md` (CNA) owns the schema.
+owned, the record of at least one CVE that a writer ingested, and for every
+organization that owned a record of the cvelistV5 clone when the Initial
+Population ran. Only ingestion and the Initial Population create rows, and no
+operation deletes one, also when a transfer leaves a CNA without a CVE.
+`docs/data-model.md` (CNA) owns the schema.
 
 | Column | Meaning | Written by |
 |---|---|---|
-| `org_id` | CVE Services UUID of the organization; the public identity of the CNA | Ingestion, when the row is created; never changes |
-| `short_name` | Short name of the CNA in CVE Services (`providerMetadata.shortName` of the records it owns); `NULL` until a writer supplies one | Ingestion (Short Name) |
-| `short_name_observed_at` | `providerMetadata.dateUpdated` of the record from which the short name or its date was taken; `NULL` when that writer supplies no date | Ingestion (Short Name) |
+| `org_id` | CVE Services UUID of the organization; the public identity of the CNA | Ingestion or the Initial Population, when the row is created; never changes |
+| `short_name` | Short name of the CNA in CVE Services (`providerMetadata.shortName` of the records it owns); `NULL` until a writer supplies one | Ingestion (Short Name); the Initial Population, when it creates the row |
+| `short_name_observed_at` | `providerMetadata.dateUpdated` of the record from which the short name or its date was taken; `NULL` when that writer supplies no date | Ingestion (Short Name); the Initial Population, when it creates the row |
 | `organization_name` | Organization name of the CNA in the CNA list | `sync_mitre_cnas` |
 | `types` | CNA types of the CNA list, such as `Vendor` or `Open Source`; empty until the list supplies them | `sync_mitre_cnas` |
 | `scope` | Scope of the CNA in the CNA list, as plain text | `sync_mitre_cnas` |
@@ -206,13 +230,54 @@ The stored short name is therefore that of the latest dated record that
 supplied a different one, and a short name is never cleared. The kernel
 constant, which has no date, sets the short name only of a row that has none.
 
+## Initial Population
+
+The first run of `sync_mitre_cves`, which ingests no CVE, creates the rows of
+the organizations that own the records of its new clone before it records its
+cursor (`cve-sync-mitre.md`, First Run: Initial Population). It is the only
+operation besides ingestion that creates a row.
+
+1. **Records**: every record file of the clone at the commit that the run
+   records as its cursor, selected by the path filter of `cve-sync-mitre.md`
+   (Algorithm, step 1), `REJECTED` records included.
+2. **Owner**: the content of each record is decoded as strict UTF-8 JSON
+   (`docs/conventions.md`, External JSON Decoding), and `parse_cna_owner()`
+   (`docs/features/platform/cve-record-parser.md`) reads the owner from its
+   `containers.cna`. A record whose content cannot be decoded or is not a JSON
+   object, whose `containers` is not an object, or whose owner
+   `parse_cna_owner()` rejects has no owner: it is counted and creates
+   nothing.
+3. **One entry per organization**: of the owners with the same `org_id`, the
+   entry is chosen by these criteria, in order: an owner with a short name
+   before one without; a dated short name before an undated one; the latest
+   `short_name_observed_at`; and the greatest short name in Unicode
+   code-point order. The chosen short name is therefore that of the latest
+   dated record, which the Short Name rules also store when the records are
+   ingested in date order, and it does not depend on the order in which the
+   records are read.
+4. **Rows**: `cna_service.create_missing_cnas()` creates the row of every
+   chosen entry whose `org_id` has none. An existing row is left unchanged.
+
+The Initial Population writes nothing else: no CVE, Ticket, CVE source
+status, or CNA audit event, and `auto_ignore` is `false` on every row that it
+creates. Such a row is like every other: ingestion maintains its short name,
+`sync_mitre_cnas` its metadata, and Set CNA Auto-Ignore its policy. A row of
+a CNA without a record in Sentinel matches no Ticket in the `cna` filters.
+
+It runs on the first run of `sync_mitre_cves` and, when that run fails, on
+each later run until one records the cursor. Once the cursor is recorded it
+never runs again, also when the clone is rebuilt: a CNA that owns its first
+record afterwards gets its row from the ingestion of that record. On
+2026-12-09 the cvelistV5 clone held 444,077 records, each with a valid owner,
+of 512 organizations, every one with a dated short name.
+
 ## Auto-Ignore Policy
 
 ### Flag
 
 `CNA.auto_ignore` is `false` when a row is created. Only
-[Set CNA Auto-Ignore](#set-cna-auto-ignore) changes it: neither ingestion nor
-`sync_mitre_cnas` writes it. A change applies to the ingestions that read it
+[Set CNA Auto-Ignore](#set-cna-auto-ignore) changes it: neither ingestion, the
+Initial Population, nor `sync_mitre_cnas` writes it. A change applies to the ingestions that read it
 after its commit and changes no existing Ticket.
 
 ### When the Policy Applies
@@ -304,6 +369,7 @@ revert of a rejection reopens only a Ticket ignored with `cve_rejected`
 | The Ticket is confidential | Unchanged |
 | KEV, EPSS, SSVC, or CVSS data arrive later | Unchanged; no reopen |
 | `sync_mitre_cnas` runs | Unchanged: the fetcher writes no CVE or Ticket |
+| The Initial Population creates the CNA's row | Unchanged: it writes no CVE or Ticket. The policy applies to the CNA's Tickets that ingestion creates after an administrator places the CNA under it |
 
 ### Concurrency
 
@@ -323,12 +389,21 @@ revert of a rejection reopens only a Ticket ignored with `cve_rejected`
   - a CVE ingestion acquires at most one, by creating it or by an effective
     update of its short name, after its CVE root and before its Ticket root;
   - `sync_mitre_cnas` acquires CNA rows in ascending `CNA.id` order and no
-    other root; and
+    other root;
   - Set CNA Auto-Ignore acquires only its one CNA row, with
-    `FOR NO KEY UPDATE`.
+    `FOR NO KEY UPDATE`; and
+  - the Initial Population (`create_missing_cnas()`) acquires only the rows
+    that it creates, in ascending `org_id` order, and no other root; it locks
+    no existing row.
 
   The foreign-key `FOR KEY SHARE` that a CVE write takes on its CNA row is not
   a root and conflicts with none of these locks.
+- When the Initial Population and a CVE ingestion create the same row, the
+  one that creates it second waits for the other's transaction and then
+  uses the committed row, or creates the row when that transaction rolled
+  back. The wait cannot form a cycle: an ingestion acquires at most one CNA
+  row, and the Initial Population waits for no other root. `sync_mitre_cnas`
+  and Set CNA Auto-Ignore do not see a row before its creation commits.
 
 ## Service: `cna_service`
 
@@ -395,6 +470,39 @@ the row and changes nothing.
 
 **Locking**: an effective update holds the CNA row lock until the caller
 commits. The function acquires no other lock.
+
+### `create_missing_cnas()`
+
+```python
+async def create_missing_cnas(
+    db: AsyncSession, entries: Sequence[CNAEntry]
+) -> int:
+```
+
+System operation that only `sync_mitre_cves` calls, with the entries chosen by
+the [Initial Population](#initial-population).
+
+**Q2 (guards)**: two entries with the same `org_id` raise `ValueError` before
+any database access.
+
+**Q3 (behavior)**: in ascending `org_id` order, create the row of each entry's
+`org_id` that has none, with the entry's `short_name` and
+`short_name_observed_at`, `types = []`, and `auto_ignore = false`. Creation is
+conflict-aware on the `org_id` unique key, as in `resolve_ingested_cna()`: an
+existing row, or one whose concurrent creation commits, is left unchanged, and
+no unique violation reaches the caller or aborts its transaction. Return the
+number of rows created. An empty `entries` returns `0` without database
+access. The function writes no CVE, Ticket, or other column of an existing
+row.
+
+**Q4 (audit events)**: none.
+
+**Q5 (re-invocation)**: idempotent; a repeated call creates nothing and returns
+`0`.
+
+**Q6 (exceptions)**: `ValueError`.
+
+**Locking**: the rows that it creates stay locked until the caller commits.
 
 ### `update_cna_metadata()`
 
@@ -729,7 +837,8 @@ reference, because every event has a human actor.
 
 Every effective change of `CNA.auto_ignore` creates one `CNAAuditEvent` in the
 same transaction (`docs/features/platform/audit-trail-infrastructure.md`,
-Atomicity). Ingestion and `sync_mitre_cnas` writes create none.
+Atomicity). Ingestion, Initial Population, and `sync_mitre_cnas` writes
+create none.
 
 ### CNAAuditEvent
 
@@ -979,7 +1088,8 @@ number at most a few thousand; a run takes seconds. `run_timeout` keeps the
 
 - Only Set CNA Auto-Ignore, with `manage_settings`, changes the policy. No
   external data changes it: `sync_mitre_cnas` writes only the descriptive
-  columns, and ingestion only creates rows and writes short names.
+  columns, and ingestion and the Initial Population only create rows and
+  write short names.
 - The scope is stored and returned as plain text, never as markup. A client
   presents `scope`, `name`, `organization_name`, and `types` as text.
 - The CNA list is requested anonymously from a fixed URL over TLS, and no
@@ -1049,6 +1159,18 @@ least:
    metrics and run status; the warnings and their fields; no write to
    `auto_ignore`, CVEs, or Tickets; and no network I/O while the transaction
    is open.
+8. **Initial Population**: a first run of `sync_mitre_cves` over a real
+   repository creates one row per owner, from `PUBLISHED` and `REJECTED`
+   records, with no CVE, Ticket, CVE source status, audit event, or
+   `FetcherRun` metric; a record without an owner or with undecodable content
+   creates nothing and is counted; every entry-choice criterion, including
+   equal dates and an order of the records that differs from their dates;
+   existing rows unchanged, including one under the policy; a creation
+   concurrent with an ingestion that creates the same row, in both commit
+   orders; a Git read failure and a database failure, each leaving no row and
+   no cursor, and the next run that populates without cloning again; no
+   population on a later run; no hook effect for `sync_kernel_cves`; and
+   `create_missing_cnas()` with duplicate, empty, and repeated input.
 
 ## Cross-references
 

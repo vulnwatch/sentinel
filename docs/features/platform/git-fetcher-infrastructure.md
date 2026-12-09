@@ -132,7 +132,8 @@ The next run reads the cursor from the most recent `FetcherRun` with
 
 If no run with a cursor exists (first run), the fetcher applies its own
 first-run strategy (see the individual fetcher spec — e.g., "record
-HEAD only" for CVE fetchers). For recovery scenarios where a stored
+HEAD only" for CVE fetchers, after the optional first-run hook, see
+"Hook Methods"). For recovery scenarios where a stored
 SHA is unreachable, the fetcher applies the date-based recovery
 strategy (see "Cursor SHA Unreachable" below).
 
@@ -174,8 +175,8 @@ the first-run logic:
 
 | Cursor exists? | Clone valid? | Action |
 |---|---|---|
-| No | No (absent or invalid) | If directory exists but is invalid (`is_clone_valid()` returns `False`): delete entirely. Clone repository. Record HEAD without processing |
-| No | Yes | Skip clone (previous attempt succeeded but cursor was not persisted). Record HEAD without processing |
+| No | No (absent or invalid) | If directory exists but is invalid (`is_clone_valid()` returns `False`): delete entirely. Clone repository. Run the first-run hook, then record HEAD without processing a delta |
+| No | Yes | Skip clone (previous attempt succeeded but cursor was not persisted). Run the first-run hook, then record HEAD without processing a delta |
 | Yes | Yes | Subsequent run: fetch + delta detection from cursor |
 | Yes | No (absent or invalid) | Delete invalid directory if present. Re-clone. Then apply cursor reachability check (see "Recovery" and "Cursor SHA Unreachable" below) |
 
@@ -193,8 +194,8 @@ The cursor-based approach ensures correctness when the first run
 clones successfully but fails before persisting the cursor. In that
 scenario, a clone-state-based check would incorrectly conclude
 "subsequent run" and attempt delta detection without a stored SHA.
-The cursor-based check correctly identifies this as a first run and
-records HEAD without processing.
+The cursor-based check correctly identifies this as a first run, runs the
+first-run hook again, and records HEAD without processing a delta.
 
 For `BaseGitFetcher` subclasses, this decision matrix is implemented
 by `BaseGitFetcher.execute()` — concrete fetchers do not reimplement
@@ -481,7 +482,7 @@ so that the next run clones under the Clone timeout
 (`docs/deployment.md`, Troubleshooting, Git Fetcher Runs Keep Failing).
 
 This scenario is uncommon in normal operation:
-- First-run records HEAD without processing (no delta)
+- First-run records HEAD without processing a delta
 - Recovery delta uses `cursor_committed_at - 1 day` as boundary (not
   full repo history)
 - Only extended outages (weeks+) produce deltas exceeding 1 hour of
@@ -527,7 +528,7 @@ timeouts and retry policy per operation category:
 |---|---|---|---|
 | Clone | 50 minutes | 0 | Initial bare clone (~3.6 GB download for cvelistV5 on 2026-11-25; see "Clone Operations", Resources) |
 | Fetch | 5 minutes | 0 | Incremental `git -c pack.threads=4 fetch --no-auto-maintenance --end-of-options origin +HEAD:<ref>` |
-| Read | 30 seconds | 3 (backoff: 2s, 4s, 8s) | `git diff`, `git rev-parse`, `git symbolic-ref` (the branch lookup inside `fetch_origin`), `git ls-tree`, `git rev-list`, `git log` |
+| Read | 30 seconds | 3 (backoff: 2s, 4s, 8s) | `git diff`, `git rev-parse`, `git symbolic-ref` (the branch lookup inside `fetch_origin`), `git ls-tree`, `git cat-file --batch` (one call per batch of `read_blobs`), `git rev-list`, `git log` |
 | Show | 30 seconds | 0 | `git show --end-of-options <ref>:<path>` (per-file blob access) |
 | Maintenance | 20 minutes | 0 | `git repack -d -n -q --geometric=2 --threads=1` (the clone's maintenance, see "Maintenance Operations") |
 
@@ -602,7 +603,7 @@ class GitMaintenanceError(GitError): ... # Maintenance — clone is intact
 | Phase | Failure condition | Exception | Fetcher action |
 |-------|-------------------|-----------|----------------|
 | `git clone` / `git fetch` | Any failure (network, auth, timeout, remote `HEAD` not resolvable, pack temporaries not removable before the fetch) | `GitFetchError` | Do NOT delete clone. Raise `FetcherError`. Next cycle retries |
-| Local read: the branch lookup inside `fetch_origin` before its fetch (`git symbolic-ref`), and every read after a successful fetch (`git diff`, `git rev-parse`, `git ls-tree`, `git rev-list`, `git log`) | Persistent failure after retry exhaustion (3 retries with exponential backoff) | `GitCorruptionError` | Delete clone directory. Raise `FetcherError`. Next cycle re-clones + applies recovery strategy |
+| Local read: the branch lookup inside `fetch_origin` before its fetch (`git symbolic-ref`), and every read after a successful clone or fetch (`git diff`, `git rev-parse`, `git ls-tree`, `git cat-file --batch`, `git rev-list`, `git log`) | Persistent failure after retry exhaustion (3 retries with exponential backoff) | `GitCorruptionError` | Delete clone directory. Raise `FetcherError`. Next cycle re-clones + applies recovery strategy |
 | `git show` during delta file processing | Any failure (timeout, corrupt/missing blob in local store) | `GitFileError` | Periodic delta path: fail that selected item. Single-item candidate lookup: local candidate bookkeeping only; try the next candidate and never call `record_failed()` because no `FetcherRun` exists |
 | Maintenance (`maintain()`, after the run's items) | Any failure (timeout, non-zero exit, git not startable) | `GitMaintenanceError` | Do NOT delete clone; `maintain()` has attempted to remove the failed repack's pack temporaries. Log the bounded WARNING `git_clone_maintenance_failed`; the run's outcome and cursor are unchanged. The next run that fetches retries |
 | Directory deletion (recovery/cleanup) | Filesystem rejection (permissions, read-only mount, busy handle) | `OSError` | Log the bounded ERROR `git_clone_delete_failed`: `fetcher_name`, the clone path (`repo_path`), the `errno`, and the fixed `guidance` "Manual intervention required — check filesystem permissions and mount state", never the exception text. Raise `FetcherError`. Next cycle re-attempts (permanent until operator resolves filesystem issue) |
@@ -750,18 +751,23 @@ option, even one beginning with `-`. Applicable commands:
 `git rev-parse --verify [--quiet] --end-of-options <rev>`,
 `git log ... --end-of-options <ref>`,
 `git rev-list ... --end-of-options HEAD`,
-`git diff ... --end-of-options <from>..<to> [-- <path_filter>]`, and
+`git diff ... --end-of-options <from>..<to> [-- <path_filter>]`,
+`git ls-tree ... --end-of-options <ref> [<path_filter>]`, and
 `git show --end-of-options <ref>:<path>`. A `git rev-parse` given the
 marker MUST also use `--verify`: without it, `rev-parse` echoes the
-marker to its output. `git clone <flags> -- <url> <dest>` uses `--`,
-which ends its options.
+marker to its output. `git cat-file --batch` takes no positional
+argument: `read_blobs` writes the object IDs to its standard input, one
+per line, and passes only IDs that it has validated as 40 lowercase
+hexadecimal digits, so no line can be read as an object expression.
+`git clone <flags> -- <url> <dest>` uses `--`, which ends its options.
 
 `--` is NOT an end-of-options marker for `git show`, `git log`,
 `git rev-list`, or `git diff`: it starts pathspecs. Placed before
 `<ref>:<path>`, it makes `git show` treat the object name as a pathspec
 and exit 0 for an existing and a missing path alike, so it MUST NOT be
 used there. In `diff_names`, `--` is used only in its pathspec meaning, before
-the path filter.
+the path filter. `list_tree` passes its path filter after the ref without
+`--`.
 
 The marker applies to every positional argument, including SHAs read
 from git output and refs supplied by callers. Rule 1 remains the format
@@ -980,6 +986,8 @@ cannot be started (for example a missing binary). Exceptions:
 | `check_sha_reachable` | `async def check_sha_reachable(repo_path: Path, sha: str) -> bool` | `bool` | Read (30 sec) | `GitCorruptionError` (only for unexpected failures; unreachable SHA returns `False`) |
 | `diff_names` | `async def diff_names(repo_path: Path, from_sha: str, to_sha: str, *, path_filter: str \| None = None) -> list[str]` | List of file paths | Read (30 sec) | `GitCorruptionError`; `ValueError` (empty `path_filter`, before invoking git) |
 | `rev_list_before` | `async def rev_list_before(repo_path: Path, before_date: str) -> str \| None` | 40-char hex SHA or `None` | Read (30 sec) | `GitCorruptionError` |
+| `list_tree` | `async def list_tree(repo_path: Path, ref: str, *, path_filter: str \| None = None) -> list[TreeEntry]` | The files of the tree of `ref` | Read (30 sec) | `GitCorruptionError`; `ValueError` (empty `path_filter`, before invoking git) |
+| `read_blobs` | `async def read_blobs(repo_path: Path, object_ids: Sequence[str]) -> list[bytes]` | The contents of the blobs, in the order of `object_ids` | Read (30 sec per call) | `GitCorruptionError`; `ValueError` (invalid `object_ids`, before invoking git) |
 
 Semantics:
 
@@ -1057,6 +1065,32 @@ Semantics:
   `--before=<before_date>` as a single argument). Returns `None` if
   no commit exists before the specified date (empty output from git).
   Used for recovery boundary detection
+- **`list_tree`**: returns the files of the tree of `ref`, recursively
+  (`git ls-tree -r -z --end-of-options <ref> [<path_filter>]`), in git's
+  order. `TreeEntry` is a named tuple of `path`, decoded with the
+  filesystem encoding as in `diff_names`, and `object_id`, the
+  40-character lowercase hexadecimal ID of the file's blob. An entry that
+  is not a blob (a submodule commit) is omitted. A `path_filter` selects
+  the paths equal to it or below it as a directory, matched literally and
+  by whole path components: `cves` and `cves/` select `cves/2024/...`,
+  `cve` and `cves/*` select nothing. An empty `path_filter` raises
+  `ValueError` without invoking git. Output that is not a sequence of
+  NUL-terminated `<mode> <type> <object_id><TAB><path>` entries is a failed
+  read. Used to enumerate the records of a clone (for example the Initial
+  Population of `docs/features/tickets/cna.md`)
+- **`read_blobs`**: returns the contents of the blobs named by
+  `object_ids` (`git cat-file --batch`, with the IDs written to its
+  standard input, one per line). An empty `object_ids` returns an empty
+  list without invoking git. More than `READ_BLOBS_MAX_OBJECTS` (1,000)
+  IDs, or an ID that is not 40 lowercase hexadecimal digits, raises
+  `ValueError` without invoking git: the bound limits the output and the
+  duration of one call under the Read timeout. Each requested object must
+  appear in the output, in order, as a `<object_id> blob <size>` line
+  followed by its content and a line feed; a missing object, an object
+  that is not a blob, or output of any other form is a failed read,
+  because the IDs come from the clone's own trees. On 2026-12-09 the
+  largest record of `cvelistV5` was 2.4 MB, and a call for 1,000 of its
+  records took at most 0.11 seconds
 
 ### Show Operations
 
@@ -1172,10 +1206,11 @@ Every operation accesses the git object store directly:
 
 - **Commit/tree operations** (`get_head_sha`, `get_commit_date`,
   `is_clone_valid`, `check_sha_reachable`, `diff_names`,
-  `rev_list_before`): read commit and tree objects only.
-- **Blob operations** (`show_file`): read file content from the local
-  object store via `git show`. All blobs are present locally after
-  the initial clone and subsequent fetches.
+  `rev_list_before`, `list_tree`): read commit and tree objects only.
+- **Blob operations** (`show_file`, `read_blobs`): read file content from
+  the local object store via `git show` or `git cat-file --batch`. All
+  blobs are present locally after the initial clone and subsequent
+  fetches.
 - **Maintenance** (`maintain`): repacks the object store of the bare
   repository; it needs no working tree or index.
 
@@ -1281,8 +1316,15 @@ above.
    b. If clone IS valid: skip clone (reuse existing)
    c. Read HEAD SHA from the repository
    d. Read HEAD commit date via `get_commit_date(repo_path, "HEAD")`
-   e. Set cursor to `{"sha": head_sha, "committed_at": head_date}`
-   f. Return — first-run complete, no items processed
+   e. Call the first-run hook
+      `on_first_run(repo_path, head_sha, session)` (see "Hook Methods"),
+      then commit `session`. A `GitCorruptionError` from the hook is
+      handled like one from steps 3-7 (see "Infrastructure errors"
+      below); every other exception propagates to `BaseFetcher.run()`
+      without a commit. In both cases the run fails and the cursor is not
+      recorded, so the next run is again a first run
+   f. Set cursor to `{"sha": head_sha, "committed_at": head_date}`
+   g. Return — first-run complete, no delta items processed
 4. **Subsequent-run branch** — `cursor_sha` exists:
    a. If clone is NOT valid: log the bounded WARNING
       `git_clone_invalid_rebuilding` (`fetcher_name`; the clone is
@@ -1450,7 +1492,8 @@ ensures git-specific exceptions never leak beyond the
   failing call site (clone or fetch; see the table below). The clone is
   intact — next cycle retries.
 - **`GitCorruptionError`** (read-phase failures after retry
-  exhaustion, including the branch lookup inside `fetch_origin`):
+  exhaustion, including the branch lookup inside `fetch_origin` and the
+  reads of the first-run hook):
   `execute()` **catches** this exception, logs the bounded WARNING
   `git_clone_corruption_detected` (see "Recovery"), deletes the
   clone directory via `_delete_if_exists()`, then raises `FetcherError`
@@ -1489,6 +1532,7 @@ Infrastructure failures and their outcomes:
 | Fetch fails (network, or the local clone cannot be written) | `GitFetchError` | Catch → raise `FetcherError` (clone intact) | `External git repository unreachable — fetch failed` | `status = failure`, cursor not advanced |
 | HEAD or branch unreadable (corruption after retries) | `GitCorruptionError` | Delete clone → raise `FetcherError` | `Local git clone was damaged and has been removed — it will be re-cloned on the next run` | `status = failure`, cursor not advanced |
 | Reachability, delta, or recovery-boundary computation fails (corruption after retries) | `GitCorruptionError` | Delete clone → raise `FetcherError` | `Local git clone was damaged and has been removed — it will be re-cloned on the next run` | `status = failure`, cursor not advanced |
+| A read of the first-run hook fails (corruption after retries) | `GitCorruptionError` | Delete clone → raise `FetcherError` (the hook's writes are not committed) | `Local git clone was damaged and has been removed — it will be re-cloned on the next run` | `status = failure`, cursor not advanced |
 | Directory deletion fails (filesystem) | `OSError` | Log ERROR → raise `FetcherError` | `Local git clone directory could not be removed — manual intervention required` | `status = failure`, cursor not advanced. Requires operator filesystem intervention |
 | Clone maintenance fails (step 12) | `GitMaintenanceError` | Log WARNING `git_clone_maintenance_failed`, return normally (clone kept) | — (none set by the maintenance) | Outcome, metrics, and cursor as determined by the run's items |
 
@@ -1520,7 +1564,8 @@ mechanism — no additional logic is needed:
 
 | Scenario | Status | Cursor advances? |
 |----------|--------|-----------------|
-| First run (no processing) | `success` | Yes (step 3e) |
+| First run (no delta processing; the hook returned) | `success` | Yes (step 3f) |
+| First run whose hook raised | `failure` | No (propagates) |
 | Empty delta (HEAD unchanged) | `success` | Yes (step 11) |
 | All selected CVE units succeed, including unchanged or missing-at-HEAD units | `success` | Yes (step 11) |
 | Some selected CVE units fail and some succeed | `partial` | Yes (step 11) |
@@ -1547,6 +1592,7 @@ These are the extension points for concrete subclasses:
 | `process_item(path, content, session)` | **Yes** (abstract) | — | Process a single file from the delta and retain its `UpsertResult.action` for the template's post-commit effect mapping. It does not record FetcherRun metrics before commit |
 | `filter_delta_files(file_list)` | No | Return all | Filter raw delta output to relevant files (e.g., only `.json` in specific dirs) |
 | `deduplicate_items(file_list)` | No | No-op | Deduplicate items before processing (e.g., same CVE-ID in both `published/` and `rejected/`) |
+| `on_first_run(repo_path, head_sha, session)` | No | No-op | Prepare data from the new clone before the first cursor is recorded (e.g., the Initial Population of `sync_mitre_cves`) |
 
 **Hooks for `fetch_single()`**:
 
@@ -1617,6 +1663,32 @@ deduplicated list resolving conflicts (e.g., if same CVE appears in
 both `published/` and `rejected/`, keep only the `rejected/` entry).
 
 Default implementation returns the list unchanged.
+
+## `on_first_run(repo_path: Path, head_sha: str, session: AsyncSession) -> None`
+
+Optional override, called once per first run (step 3e of `execute()`),
+after the clone is in place and before the cursor is recorded. Receives
+the clone path, the `HEAD` commit that the run records as its cursor, and
+the run's session.
+
+Contract:
+
+- It reads the clone only through the Read operations of the Function
+  Catalog at `head_sha`, never through an operation that modifies the
+  clone (Concurrency Rules, rule 1).
+- It may write through services in `session` and never commits or rolls
+  back: the template commits after it returns. A run that fails in the
+  hook commits none of its writes; a run that fails after that commit,
+  before the cursor is recorded, keeps them.
+- It records no `FetcherRun` metric: the first run's metrics stay zero.
+- Because a failed first run is followed by another first run, which may
+  reuse the clone, it must be idempotent: a repeated call, on the same or
+  a later commit, adds no duplicate effect.
+- Every exception propagates (step 3e). Cancellation,
+  `SoftTimeLimitExceeded`, and `MemoryError` are whole-run signals.
+
+Default implementation does nothing, so a fetcher without an override
+behaves as if the hook did not exist.
 
 ## Default `fetch_single()` Implementation
 
@@ -1861,14 +1933,10 @@ branch, another clone flag, another command) is added to the catalog,
 under Module Invariants, before a fetcher uses it.
 
 **Note**: fetchers that need full tree enumeration (e.g., for initial
-population or full-scan strategies) can use
-`git ls-tree -r --name-only HEAD` on a bare clone to list all files in
-the repository without checkout. This operation is classified as a Read
-operation with a 30-second timeout and 3 retries per the timeout table.
-The `BaseGitFetcher` template method does not invoke `ls-tree`, and the
-Function Catalog has no `ls-tree` function today: the first non-template
-fetcher that needs one adds it to the catalog, under Module Invariants,
-before implementing it.
+population or full-scan strategies) use `list_tree` and `read_blobs` (see
+"Read Operations") on a bare clone, without checkout. The
+`BaseGitFetcher` template method does not invoke them itself; a subclass
+may call them from its `on_first_run()` hook.
 
 ## Security Considerations
 
