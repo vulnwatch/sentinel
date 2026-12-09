@@ -280,9 +280,9 @@ of 512 organizations, every one with a dated short name.
 ### Flag
 
 `CNA.auto_ignore` is `false` when a row is created. Only
-[Set CNA Auto-Ignore](#set-cna-auto-ignore) changes it: neither ingestion, the
-Initial Population, nor `sync_mitre_cnas` writes it. A change applies to the ingestions that read it
-after its commit and changes no existing Ticket.
+[Set CNA Auto-Ignore](#set-cna-auto-ignore) changes it: neither ingestion,
+the Initial Population, nor `sync_mitre_cnas` writes it. A change applies to
+the ingestions that read it after its commit and changes no existing Ticket.
 
 ### When the Policy Applies
 
@@ -405,9 +405,10 @@ revert of a rejection reopens only a Ticket ignored with `cve_rejected`
 - When the Initial Population and a CVE ingestion create the same row, the
   one that creates it second waits for the other's transaction and then
   uses the committed row, or creates the row when that transaction rolled
-  back. The Initial Population can also wait for a transaction that holds an
-  existing row of one of its `org_id`s, such as Set CNA Auto-Ignore, and
-  then leaves that row unchanged. No wait forms a cycle: the Initial
+  back. A row that already exists when the Initial Population creates its
+  rows is left unchanged and not waited for, also while another
+  transaction, such as Set CNA Auto-Ignore, holds it. No wait forms a
+  cycle: the Initial
   Population waits only for transactions that create or hold a CNA row of
   one of its `org_id`s, and none of them waits for a row that it creates,
   because an ingestion acquires at most one CNA row and `sync_mitre_cnas`

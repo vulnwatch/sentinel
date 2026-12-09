@@ -30,7 +30,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import CVESourceType, CveState
@@ -277,13 +277,18 @@ class TestInitialPopulationRaces:
     async def test_population_neither_waits_for_nor_writes_a_held_existing_row(
         self, world: IngestionWorld
     ) -> None:
-        """An existing row locked as Set CNA Auto-Ignore locks it
-        (`FOR NO KEY UPDATE`) is read without a lock and left unchanged."""
+        """An existing row that Set CNA Auto-Ignore holds, locked and updated
+        but not committed, is read without a lock and left unchanged: the
+        population does not wait for it. An uncommitted update would make a
+        bare conflict-aware insert of the same key wait."""
         org_id = await _seed_cna(world, "stored", OLD)
         holder = await world.open_session()
         population = await world.open_session()
         await holder.execute(
             select(CNA.id).where(CNA.org_id == org_id).with_for_update(key_share=True)
+        )
+        await holder.execute(
+            update(CNA).where(CNA.org_id == org_id).values(auto_ignore=True)
         )
 
         created = await asyncio.wait_for(

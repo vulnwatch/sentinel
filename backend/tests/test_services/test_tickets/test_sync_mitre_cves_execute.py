@@ -89,6 +89,7 @@ from app.services import cna_service, git_operations, reference_service
 from app.services.base_cve_fetcher import CVE_FETCH_ITEM_FAILED_EVENT
 from app.services.base_fetcher import FetcherError
 from app.services.base_git_fetcher import (
+    CLONE_COMPLETED_EVENT,
     CORRUPTION_MESSAGE,
     DELTA_FILE_MISSING_AT_HEAD_EVENT,
 )
@@ -690,6 +691,12 @@ class TestInitialPopulation:
         ]
         assert _counts_of(_population_log(logs)) == (15, 2, 6, 5)
         assert _problems(logs) == []
+        # Nothing is logged per record: besides the clone's completion, the
+        # population logs only its one event.
+        assert [entry["event"] for entry in logs] == [
+            CLONE_COMPLETED_EVENT,
+            CNA_POPULATION_COMPLETED_EVENT,
+        ]
         _bounded(logs, workspace, *POPULATION_NAMES, *OWNERS, OWNER_G)
 
     async def test_records_are_read_in_bounded_batches_before_any_write(

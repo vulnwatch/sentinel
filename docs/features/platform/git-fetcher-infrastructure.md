@@ -1079,8 +1079,9 @@ Semantics:
   standard input, one per line). An empty `object_ids` returns an empty
   list without invoking git. More than `READ_BLOBS_MAX_OBJECTS` (1,000)
   IDs, or an ID that is not 40 lowercase hexadecimal digits, raises
-  `ValueError` without invoking git: the bound limits the output and the
-  duration of one call under the Read timeout. Each requested object must
+  `ValueError` without invoking git: the bound limits the number of objects,
+  and with them the output and the duration of one call under the Read
+  timeout (see Security Considerations, Blob size). Each requested object must
   appear in the output, in order, as a `<object_id> blob <size>` line
   followed by its content and a line feed; a missing object, an object
   that is not a blob, or output of any other form is a failed read,
@@ -1947,11 +1948,15 @@ may call them from its `on_first_run()` hook.
   store (`docs/features/platform/networking.md`, Trust Store Layering,
   layer 1). Sentinel trusts the content as that host serves it, like the
   response of an HTTP source, and verifies no commit or tag signature.
-- **Blob size**: `show_file()` reads a blob whole, without a size limit, on
-  the same grounds as the unlimited response body of the shared HTTP client
-  (`docs/features/platform/networking.md`, HTTP Response Compression): an
-  oversized blob requires a compromised or faulty upstream repository. The
-  Show timeout bounds how long the read takes, not how much it reads.
+- **Blob size**: `show_file()` and `read_blobs()` read a blob whole,
+  without a size limit, on the same grounds as the unlimited response body
+  of the shared HTTP client (`docs/features/platform/networking.md`, HTTP
+  Response Compression): an oversized blob requires a compromised or faulty
+  upstream repository. `read_blobs()` holds the blobs of one call in memory
+  together: `READ_BLOBS_MAX_OBJECTS` bounds their number, not their size,
+  and the largest 1,000 consecutive records of `cvelistV5` took 17.6 MB on
+  2026-12-09. The Show and Read timeouts bound how long a read takes, not
+  how much it reads.
 - **Clone volume**: git runs the hooks and applies the configuration stored
   in a clone, so write access to the clone volume amounts to running code in
   the Git worker. The volume is therefore part of the Git worker's trust

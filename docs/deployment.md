@@ -2897,7 +2897,8 @@ After Product Catalog Initialization, without delay:
    run is in progress: take its `id` from the run list instead.
 2. Poll `GET /api/v1/fetchers/sync_mitre_cves/runs/{run_id}` until `status`
    is no longer `queued` or `running`; the run clones `cvelistV5`, which
-   takes 20 to 30 minutes (see [Git Worker Resources](#git-worker-resources)).
+   takes 20 to 30 minutes at 2 CPUs and about 16 at 4 (see
+   [Git Worker Resources](#git-worker-resources)).
    After `success`, `GET /api/v1/cnas` lists the CNAs. After any other
    outcome, read the run's `error_message` and `error_detail`, resolve the
    cause, and repeat from step 1: the next run creates the rows.
@@ -2915,9 +2916,9 @@ creates Tickets after its first successful run, which ingests no CVE. By
 default `sync_ghsa_advisories` and `sync_kernel_cves` run every 3 hours and
 `sync_nvd_cves` and `sync_mitre_cves` every 6 hours (`docs/data-sources.md`,
 Fetcher Registry); the run of `sync_mitre_cves` triggered in step 1 is its
-first, so its next scheduled run can follow within minutes. The policy applies to the Tickets that
-ingestion creates after a CNA is placed under it (`cna.md`, When the Policy
-Applies).
+first, so its next scheduled run can follow within minutes. The policy
+applies to the Tickets that ingestion creates after a CNA is placed under it
+(`cna.md`, When the Policy Applies).
 
 ### Redis Durability, Memory, and Persistence
 
