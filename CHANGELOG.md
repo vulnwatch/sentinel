@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.32.2](https://github.com/vulnwatch/sentinel/compare/v0.32.1...v0.32.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* load the profile of a user who assigned their own role ([#1459](https://github.com/vulnwatch/sentinel/issues/1459)) ([4cd7114](https://github.com/vulnwatch/sentinel/commit/4cd711430030bdd9d7bb26bdddb05cd8e6ba8ea0)), closes [#1458](https://github.com/vulnwatch/sentinel/issues/1458)
+
+
+### Dependencies
+
+* **deps:** Update dependency bcrypt to v5.1.0 ([#1450](https://github.com/vulnwatch/sentinel/issues/1450)) ([60d666a](https://github.com/vulnwatch/sentinel/commit/60d666a74210a83289de634f6d32bac4305c48de))
+* **deps:** Update dependency cryptography to v51 ([#1454](https://github.com/vulnwatch/sentinel/issues/1454)) ([a08b1aa](https://github.com/vulnwatch/sentinel/commit/a08b1aa5e93b21a5692bdd76bd24041f383bc843))
+
 ## [0.32.1](https://github.com/vulnwatch/sentinel/compare/v0.32.0...v0.32.1) (2026-12-09)
 
 
