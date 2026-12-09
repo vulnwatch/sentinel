@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.32.1](https://github.com/vulnwatch/sentinel/compare/v0.32.0...v0.32.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* drop link-only package aliases from the CPE mapping ([#1455](https://github.com/vulnwatch/sentinel/issues/1455)) ([54449e8](https://github.com/vulnwatch/sentinel/commit/54449e8e339ff86d1b1770f8f0d36b837f49be59)), closes [#953](https://github.com/vulnwatch/sentinel/issues/953)
+
+
+### Dependencies
+
+* **deps:** Lock file maintenance ([#1441](https://github.com/vulnwatch/sentinel/issues/1441)) ([e7b1ef4](https://github.com/vulnwatch/sentinel/commit/e7b1ef46ad447b3d820b78ea90f1659a1062d87a))
+* **deps:** Update dependency aiormq to v7.2.6 ([#1443](https://github.com/vulnwatch/sentinel/issues/1443)) ([0e393b9](https://github.com/vulnwatch/sentinel/commit/0e393b95f4020f76f0f2da97090402d030d584a3))
+* **deps:** Update python:3.15-slim Docker digest to 41ffdbb ([#1447](https://github.com/vulnwatch/sentinel/issues/1447)) ([0c47b51](https://github.com/vulnwatch/sentinel/commit/0c47b5115bd33477c17761f786a2dfac5ec7d818))
+
 ## [0.32.0](https://github.com/vulnwatch/sentinel/compare/v0.31.0...v0.32.0) (2026-12-06)
 
 
