@@ -1,10 +1,11 @@
 """Single-session tests for `cna_service` (backend/app/services/cna_service.py).
 
 Owning specification: docs/features/tickets/cna.md (The CNA Entity; Display
-Name; Short Name; Service: `cna_service` — Module-Level Defaults, Service
-Exceptions, `resolve_ingested_cna()`, `update_cna_metadata()`,
-`list_cnas()`, `get_cna()`; Fetcher: `sync_mitre_cnas`, Field Mapping bounds)
-and docs/api-spec.md (CNA Identifier Resolution). The independent-session
+Name; Short Name; Initial Population, step 3; Service: `cna_service` —
+Module-Level Defaults, Service Exceptions, `resolve_ingested_cna()`,
+`create_missing_cnas()`, `update_cna_metadata()`, `list_cnas()`,
+`get_cna()`; Fetcher: `sync_mitre_cnas`, Field Mapping bounds) and
+docs/api-spec.md (CNA Identifier Resolution). The independent-session
 races are in `tests/test_services/test_cna_atomicity.py`; the merge of
 `CVE.cna_id` through `upsert_cve()` in
 `tests/test_services/test_upsert_cve_cna.py`; the auto-ignore policy
@@ -19,9 +20,11 @@ names.
 from __future__ import annotations
 
 import inspect
+import itertools
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import reduce
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -32,16 +35,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums import CNASortField, SortOrder
 from app.core.exceptions import ServiceError
 from app.models.cna import CNA
+from app.models.cna_audit_event import CNAAuditEvent
 from app.models.cve import CVE
+from app.models.cve_source import CVESource
+from app.models.ticket import Ticket
 from app.models.ticket_audit_event import TicketAuditEvent
+from app.services import cna_service
 from app.services.cna_service import (
     CNAListResult,
     CNANotFoundError,
     CNAServiceError,
     cna_filter_condition,
+    create_missing_cnas,
     get_cna,
     list_cna_audit_events,
     list_cnas,
+    preferred_owner_entry,
     resolve_ingested_cna,
     set_cna_auto_ignore,
     update_cna_metadata,
@@ -49,6 +58,7 @@ from app.services.cna_service import (
 from app.services.cve_ingest import CNAEntry
 from tests.support.inadmissible import INADMISSIBLE_CHARACTERS, NUL, SURROGATE
 from tests.support.module_imports import APP_ROOT, imported_modules
+from tests.support.ticket_mutations import StatementRecorder
 
 CNAFactory = Callable[..., Awaitable[CNA]]
 CVEFactory = Callable[..., Awaitable[CVE]]
@@ -329,6 +339,285 @@ class TestShortNameRules:
         )
 
         assert cna.short_name == "NETGEAR"
+
+
+# ---------------------------------------------------------------------------
+# preferred_owner_entry() (Initial Population, step 3)
+# ---------------------------------------------------------------------------
+
+_ORG = uuid.UUID("00000000-0000-4000-8000-000000001401")
+MID = datetime(2024, 3, 1, tzinfo=UTC)
+
+
+def _owner(short_name: str | None = None, date: datetime | None = None) -> CNAEntry:
+    return CNAEntry(org_id=_ORG, short_name=short_name, short_name_observed_at=date)
+
+
+# (winner, loser): each pair differs in the first criterion that decides.
+_PREFERENCES: list[Any] = [
+    pytest.param(_owner("a"), _owner(), id="short-name-before-none"),
+    pytest.param(_owner("a", OLD), _owner(), id="dated-short-name-before-none"),
+    pytest.param(_owner("a", OLD), _owner("z"), id="dated-before-undated"),
+    pytest.param(_owner("a", NEW), _owner("z", OLD), id="later-date"),
+    pytest.param(_owner("b", NEW), _owner("a", NEW), id="equal-date-greater-name"),
+    pytest.param(_owner("a", NEW), _owner("Z", NEW), id="code-point-order"),
+    pytest.param(_owner("b"), _owner("a"), id="both-undated-greater-name"),
+]
+
+
+@pytest.mark.unit
+class TestPreferredOwnerEntry:
+    def test_first_owner_of_an_organization_is_kept(self) -> None:
+        candidate = _owner("example", OLD)
+
+        assert preferred_owner_entry(None, candidate) is candidate
+
+    @pytest.mark.parametrize(("winner", "loser"), _PREFERENCES)
+    def test_criterion_chooses_the_same_entry_in_either_argument_order(
+        self, winner: CNAEntry, loser: CNAEntry
+    ) -> None:
+        assert preferred_owner_entry(winner, loser) is winner
+        assert preferred_owner_entry(loser, winner) is winner
+
+    def test_equal_entries_yield_an_equal_entry(self) -> None:
+        assert preferred_owner_entry(_owner("a", OLD), _owner("a", OLD)) == _owner(
+            "a", OLD
+        )
+
+    def test_result_does_not_depend_on_the_order_of_the_owners(self) -> None:
+        owners = [
+            _owner(),
+            _owner("zz-undated"),
+            _owner("old", OLD),
+            _owner("a-latest", NEW),
+            _owner("b-latest", NEW),
+            _owner("mid", MID),
+        ]
+
+        chosen = {
+            reduce(preferred_owner_entry, permutation, None)
+            for permutation in itertools.permutations(owners)
+        }
+
+        assert chosen == {_owner("b-latest", NEW)}
+
+    def test_entries_of_different_organizations_raise_value_error(self) -> None:
+        other = CNAEntry(org_id=uuid.UUID("00000000-0000-4000-8000-000000001402"))
+
+        with pytest.raises(ValueError, match="different organizations"):
+            preferred_owner_entry(_owner("a"), other)
+
+
+# ---------------------------------------------------------------------------
+# create_missing_cnas()
+# ---------------------------------------------------------------------------
+
+
+async def _counts(db: AsyncSession) -> tuple[int, ...]:
+    """The rows of every table the Initial Population must not write."""
+    counts = []
+    for model in (CNAAuditEvent, CVE, CVESource, Ticket, TicketAuditEvent):
+        counts.append(
+            int(await db.scalar(select(func.count()).select_from(model)) or 0)
+        )
+    return tuple(counts)
+
+
+def _no_database(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> tuple[AsyncMock, ...]:
+    mocks = tuple(
+        AsyncMock(side_effect=AssertionError("no query expected")) for _ in range(4)
+    )
+    for name, mock in zip(
+        ("execute", "scalar", "scalars", "flush"), mocks, strict=True
+    ):
+        monkeypatch.setattr(db, name, mock)
+    return mocks
+
+
+@pytest.mark.integration
+class TestCreateMissingCnas:
+    async def test_creates_each_row_with_the_entry_and_the_defaults(
+        self, db_session: AsyncSession
+    ) -> None:
+        dated, undated, bare = _org_id(), _org_id(), _org_id()
+        before = await _counts(db_session)
+
+        created = await create_missing_cnas(
+            db_session,
+            [
+                CNAEntry(
+                    org_id=dated, short_name="example-one", short_name_observed_at=NEW
+                ),
+                CNAEntry(org_id=undated, short_name="example-two"),
+                CNAEntry(org_id=bare),
+            ],
+        )
+
+        assert created == 3
+        rows = {
+            org_id: await _row(db_session, org_id) for org_id in (dated, undated, bare)
+        }
+        assert {
+            org_id: (row.short_name, row.short_name_observed_at)
+            for org_id, row in rows.items()
+        } == {
+            dated: ("example-one", NEW),
+            undated: ("example-two", None),
+            bare: (None, None),
+        }
+        for row in rows.values():
+            assert (row.organization_name, row.types, row.scope) == (None, [], None)
+            assert row.auto_ignore is False
+            assert row.id.version == 7
+        # No CNA audit event, CVE, CVE source status, Ticket, or Ticket event.
+        assert await _counts(db_session) == before
+
+    async def test_existing_row_is_left_unchanged_and_not_counted(
+        self, db_session: AsyncSession, cna_factory: CNAFactory
+    ) -> None:
+        stored = await cna_factory(
+            org_id=_org_id(),
+            short_name="stored-name",
+            short_name_observed_at=OLD,
+            organization_name="Example Corporation",
+            types=["Vendor"],
+            scope="Example products.",
+            auto_ignore=True,
+        )
+        await db_session.execute(
+            update(CNA).where(CNA.id == stored.id).values(updated_at=STALE)
+        )
+        missing = _org_id()
+
+        created = await create_missing_cnas(
+            db_session,
+            [
+                CNAEntry(
+                    org_id=stored.org_id,
+                    short_name="newer-name",
+                    short_name_observed_at=NEW,
+                ),
+                CNAEntry(org_id=missing, short_name="example-missing"),
+            ],
+        )
+
+        assert created == 1
+        row = await _row(db_session, stored.org_id)
+        assert (
+            row.id,
+            row.short_name,
+            row.short_name_observed_at,
+            row.organization_name,
+            row.types,
+            row.scope,
+            row.auto_ignore,
+            row.updated_at,
+        ) == (
+            stored.id,
+            "stored-name",
+            OLD,
+            "Example Corporation",
+            ["Vendor"],
+            "Example products.",
+            True,
+            STALE,
+        )
+        assert (await _row(db_session, missing)).short_name == "example-missing"
+
+    async def test_repeated_call_creates_nothing_and_returns_zero(
+        self, db_session: AsyncSession
+    ) -> None:
+        entries = [
+            CNAEntry(
+                org_id=_org_id(), short_name="example", short_name_observed_at=OLD
+            ),
+            CNAEntry(org_id=_org_id()),
+        ]
+        assert await create_missing_cnas(db_session, entries) == 2
+        await db_session.execute(
+            update(CNA)
+            .where(CNA.org_id.in_([entry.org_id for entry in entries]))
+            .values(updated_at=STALE)
+        )
+
+        assert await create_missing_cnas(db_session, entries) == 0
+
+        for entry in entries:
+            assert await _cna_count(db_session, entry.org_id) == 1
+            assert (await _row(db_session, entry.org_id)).updated_at == STALE
+
+    async def test_inserts_in_ascending_org_id_order_after_one_unlocked_read(
+        self, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """cna.md (Concurrency): the creations acquire the rows in ascending
+        `org_id` order, also across insert statements, and no existing row
+        is locked. Five entries in descending order, two per statement."""
+        monkeypatch.setattr(cna_service, "_CREATE_BATCH_SIZE", 2)
+        org_ids = sorted((_org_id() for _ in range(5)), reverse=True)
+
+        with StatementRecorder(db_session) as recorder:
+            created = await create_missing_cnas(
+                db_session, [CNAEntry(org_id=org_id) for org_id in org_ids]
+            )
+
+        assert created == 5
+        inserts = [
+            (statement, parameters)
+            for statement, parameters in zip(
+                recorder.statements, recorder.parameters, strict=True
+            )
+            if statement.startswith("INSERT INTO cna ")
+        ]
+        assert len(inserts) == 3
+        assert all("ON CONFLICT (org_id) DO NOTHING" in s for s, _ in inserts)
+        # The bound values of every statement, in their positional order.
+        inserted = [
+            value
+            for _, parameters in inserts
+            for value in parameters
+            if value in set(org_ids)
+        ]
+        assert inserted == sorted(org_ids)
+        assert recorder.row_locks() == []
+        [read] = recorder.selects_from("cna")
+        assert recorder.statements.index(read) < recorder.statements.index(
+            inserts[0][0]
+        )
+
+    async def test_duplicate_org_id_raises_value_error_before_any_database_access(
+        self, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        org_id = _org_id()
+        mocks = _no_database(db_session, monkeypatch)
+
+        with pytest.raises(ValueError, match="distinct org_id"):
+            await create_missing_cnas(
+                db_session,
+                [
+                    CNAEntry(org_id=_org_id(), short_name="example-first"),
+                    CNAEntry(org_id=org_id, short_name="example"),
+                    CNAEntry(org_id=org_id, short_name="example-other"),
+                ],
+            )
+
+        for mock in mocks:
+            mock.assert_not_awaited()
+
+    @pytest.mark.parametrize("entries", [[], ()], ids=["list", "tuple"])
+    async def test_empty_entries_return_zero_without_database_access(
+        self,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+        entries: list[CNAEntry] | tuple[CNAEntry, ...],
+    ) -> None:
+        mocks = _no_database(db_session, monkeypatch)
+
+        assert await create_missing_cnas(db_session, entries) == 0
+
+        for mock in mocks:
+            mock.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -951,6 +1240,7 @@ class TestModuleContract:
     def test_public_functions_have_the_specified_async_shape(self) -> None:
         for function in (
             resolve_ingested_cna,
+            create_missing_cnas,
             update_cna_metadata,
             set_cna_auto_ignore,
             list_cnas,
@@ -959,6 +1249,7 @@ class TestModuleContract:
         ):
             assert inspect.iscoroutinefunction(function), function.__name__
         assert not inspect.iscoroutinefunction(cna_filter_condition)
+        assert not inspect.iscoroutinefunction(preferred_owner_entry)
 
     def test_module_never_commits_or_rolls_back(self) -> None:
         source = _MODULE.read_text(encoding="utf-8")

@@ -32,7 +32,8 @@ Provided here:
   `isolated_fetcher_registries`; the owned `CVESourceType` is popped from
   `_CVE_SOURCE_TYPE_MAP` first). Its `process_item()` runs a per-path or
   default `ItemStep` and records every call; its hooks record the raw delta
-  and apply optional overrides; its `commit_and_dispatch()` and
+  and apply optional overrides, including an optional `on_first_run()`
+  step (`FirstRunStep`); its `commit_and_dispatch()` and
   `_isolated_status_commit()` record, then delegate unchanged to the real
   implementations. The returned `GitFetcherProbe` holds the observations;
 - item steps: `token()`, `raises()`, `record_success()` (one committed
@@ -122,6 +123,10 @@ scripted."""
 PathHook = Callable[[list[str]], list[str]]
 SessionFactory = Callable[[], Awaitable[AsyncSession]]
 
+FirstRunStep = Callable[[BaseGitFetcher, Path, str, AsyncSession], Awaitable[None]]
+"""One scripted `on_first_run(repo_path, head_sha, session)` body; receives
+the fetcher instance first."""
+
 
 # ---------------------------------------------------------------------------
 # Test-only Git fetcher
@@ -142,7 +147,9 @@ class GitFetcherProbe:
     received; `results` every returned value; `isolated` every
     `_isolated_status_commit()` argument pair; `flushed_at_finalization`,
     per finalization, whether the session had no new, dirty, or deleted
-    instance left.
+    instance left. A probe defined with an `on_first_run` step records
+    every `(repo_path, head_sha, session)` of the hook in `first_runs` and
+    appends `on_first_run` to `events` before the step.
     """
 
     cls: type[BaseGitFetcher]
@@ -159,6 +166,7 @@ class GitFetcherProbe:
     results: list[Any] = field(default_factory=list)
     isolated: list[tuple[str, CVESourceFetchStatus]] = field(default_factory=list)
     flushed_at_finalization: list[bool] = field(default_factory=list)
+    first_runs: list[tuple[Path, str, AsyncSession]] = field(default_factory=list)
 
     @property
     def paths(self) -> list[str]:
@@ -201,12 +209,16 @@ def define_git_fetcher(
     deduplicate_items: PathHook | None = None,
     construct_candidate_paths: Callable[[str], list[str]] | None = None,
     events: list[str] | None = None,
+    on_first_run: FirstRunStep | None = None,
 ) -> GitFetcherProbe:
     """Register a concrete test-only `BaseGitFetcher` owning `source`.
 
     Call it under `isolated_fetcher_registries`: a production owner of
     `source`, if any, is restored at teardown. The name is a unique
     `test_git_fetcher_<hex>`, and the clone directory defaults to it.
+    Without `on_first_run` the class inherits the default first-run hook;
+    with it, the class overrides the hook to record the call and run the
+    step.
     """
     _CVE_SOURCE_TYPE_MAP.pop(source, None)
     probe_name = f"test_git_fetcher_{uuid.uuid4().hex[:12]}"
@@ -276,6 +288,19 @@ def define_git_fetcher(
         ) -> None:
             holder[0].isolated.append((cve_id, status))
             await super()._isolated_status_commit(cve_id, status)
+
+    if on_first_run is not None:
+        first_run_step = on_first_run
+
+        async def _on_first_run(
+            self: BaseGitFetcher, repo_path: Path, head_sha: str, session: AsyncSession
+        ) -> None:
+            probe = holder[0]
+            probe.first_runs.append((repo_path, head_sha, session))
+            probe.events.append("on_first_run")
+            await first_run_step(self, repo_path, head_sha, session)
+
+        _TestGitFetcher.on_first_run = _on_first_run  # type: ignore[method-assign]
 
     probe = GitFetcherProbe(
         cls=_TestGitFetcher,
@@ -613,6 +638,8 @@ class GitCalls:
         "show_file",
         "delete_clone",
         "maintain",
+        "list_tree",
+        "read_blobs",
     )
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:

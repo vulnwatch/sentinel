@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
@@ -66,6 +67,7 @@ from app.core.enums import (
     TicketAuditEventType,
     TicketStatus,
 )
+from app.models.cna import CNA
 from app.models.cve import CVE
 from app.services import reference_service
 from app.services.base_cve_fetcher import CVE_FETCH_ITEM_FAILED_EVENT
@@ -289,6 +291,8 @@ class TestFirstRun:
         assert result.row.status == "success"
         assert result.row.metrics == (0, 0, 0, 0)
         assert result.row.cursor == {"sha": head, "committed_at": D_BASE}
+        # The default first-run hook: no tree listing, blob read, or CNA row
+        # (cna.md, Initial Population, is `sync_mitre_cves` only).
         assert git_calls.names() == [
             "is_clone_valid",
             "delete_clone",
@@ -296,6 +300,10 @@ class TestFirstRun:
             "get_head_sha",
             "get_commit_date",
         ]
+        assert "on_first_run" not in vars(SyncKernelCves)
+        async with harness.factory() as session:
+            cnas = await session.scalar(select(func.count()).select_from(CNA))
+        assert cnas == harness.cna_baseline
         assert git_calls.of("clone") == [
             (
                 (workspace.upstream.url, workspace.clone_path(kernel)),

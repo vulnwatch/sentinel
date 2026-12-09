@@ -4,10 +4,12 @@ Implements docs/features/platform/git-fetcher-infrastructure.md (BaseGitFetcher
 Class: Class Attributes; Template Method: `execute()`; Hook Methods; Default
 `fetch_single()` Implementation; Inherited Utility Methods;
 `_compute_recovery_delta()`), on the First-Run Detection, Recovery, Cursor SHA
-Unreachable, and Error Classification contracts of the same document.
+Unreachable, and Error Classification contracts of the same document, and the
+`on_first_run()` hook (Hook Methods).
 
 `execute()` keeps a bare clone of `repo_url` under `GIT_CLONE_BASE_DIR`,
-records the HEAD commit on the first run, and afterwards processes the files
+records the HEAD commit on the first run after the optional `on_first_run()`
+hook, whose writes it commits, and afterwards processes the files
 added or modified since the stored cursor commit, one per-CVE transaction
 each, finalized by `BaseCVEFetcher.commit_and_dispatch()` outside the per-item
 catch. Concrete subclasses declare the configurable attributes and implement
@@ -172,6 +174,10 @@ class BaseGitFetcher(BaseCVEFetcher):
 
         try:
             prepared = await self._prepare(repo_path, cursor_sha)
+            if prepared.delta is None:
+                # Step 3e: the hook's writes commit before the cursor is set.
+                await self.on_first_run(repo_path, prepared.head_sha, session)
+                await session.commit()
         except GitCorruptionError as exc:
             logger.warning(
                 CLONE_CORRUPTION_DETECTED_EVENT,
@@ -365,6 +371,19 @@ class BaseGitFetcher(BaseCVEFetcher):
     def deduplicate_items(self, file_list: list[str]) -> list[str]:
         """Resolve paths that represent the same item. Default: unchanged."""
         return file_list
+
+    async def on_first_run(
+        self, repo_path: Path, head_sha: str, session: AsyncSession
+    ) -> None:
+        """Prepare data from the new clone before the first cursor is
+        recorded (step 3e). Default: nothing.
+
+        Reads the clone only through the Read operations at `head_sha`, may
+        write through services in `session`, and never commits, rolls back,
+        or records a metric; the template commits after it returns. It must
+        be idempotent, because a failed first run is followed by another.
+        Every exception propagates; a `GitCorruptionError` deletes the clone.
+        """
 
     def _construct_candidate_paths(self, item_id: str) -> list[str]:
         """Ordered candidate paths of `item_id`; required on subclasses.

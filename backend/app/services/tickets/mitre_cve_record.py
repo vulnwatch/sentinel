@@ -6,7 +6,9 @@ the owner of the record (`cna`, docs/features/tickets/cna.md, Payload), the
 CNA defensive and owner guards, ADP fields and the ADP defensive guard, CISA-ADP
 SSVC, KEV, and CWE, scoped affected-version operations, CVE-ID
 cross-validation, additive child retention, caller WARNING fields, External
-String Admissibility) for one `cves/YEAR/NNNxxx/CVE-YEAR-SEQ.json` file. The
+String Admissibility) for one `cves/YEAR/NNNxxx/CVE-YEAR-SEQ.json` file, and
+the owner of a record for the Initial Population of the CNA rows
+(docs/features/tickets/cna.md, Initial Population, step 2). The
 module performs no Git, database, or logging work; `SyncMitreCves` owns the
 delta, `upsert_cve()`, `upsert_references()`, the per-item failure outcome,
 and the WARNING events built from the facts reported here.
@@ -38,6 +40,7 @@ from app.services.cve_ingest import (
     AffectedVersionEntry,
     AffectedVersionOperation,
     AffectedVersionScopeOperation,
+    CNAEntry,
     CVEIngestPayload,
     CVSSAssessmentEntry,
     CWEEntry,
@@ -297,6 +300,24 @@ def map_record(path: str, content: bytes) -> MitreRecord:
         cna_owner_skipped=owner is None,
         ssvc_skips=ssvc_skips,
     )
+
+
+def record_owner(content: bytes) -> CNAEntry | None:
+    """The owner of one record's content (cna.md, Initial Population,
+    step 2): `parse_cna_owner()` of its `containers.cna`.
+
+    `None` when the content is not strict UTF-8 JSON whose root is an object,
+    when `containers` is not an object, or when `parse_cna_owner()` rejects
+    the owner. Pure; never raises.
+    """
+    try:
+        record = _decode(content)
+    except MitreRecordDecodeError:
+        return None
+    containers = record.get("containers")
+    if not isinstance(containers, dict):
+        return None
+    return parse_cna_owner(containers.get("cna"))
 
 
 def _decode(content: bytes) -> dict[str, Any]:

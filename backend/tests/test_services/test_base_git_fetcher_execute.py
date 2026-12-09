@@ -7,8 +7,8 @@ Owning specifications:
   Write Mechanism; Empty Delta; First-Run Detection; Recovery; Cursor SHA
   Unreachable; Error Classification; Template Method: `execute()` steps
   1-12, Infrastructure errors, Error Handling Strategy, Status
-  Determination; Hook Methods; `_compute_recovery_delta()`; Maintenance
-  Operations).
+  Determination; Hook Methods, including `on_first_run()`;
+  `_compute_recovery_delta()`; Maintenance Operations).
 - docs/features/platform/cve-fetcher-infrastructure.md (`CVEFetchResult`;
   Per-CVE Finalization; Batch Error Handling, the `cve_fetch_item_failed`
   event; Metric Definitions).
@@ -39,10 +39,12 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from celery.exceptions import OperationalError, SoftTimeLimitExceeded
@@ -51,8 +53,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.core.enums import CVESourceFetchStatus
+from app.models.cna import CNA
 from app.models.ticket import Ticket
-from app.services import base_git_fetcher, ticket_convergence_publication
+from app.services import base_git_fetcher, cna_service, ticket_convergence_publication
 from app.services.base_cve_fetcher import (
     CVE_FETCH_ITEM_FAILED_EVENT,
     HANDOFF_PUBLICATION_FAILED_EVENT,
@@ -79,7 +82,7 @@ from app.services.base_git_fetcher import (
     RECOVERY_BOUNDARY_NOT_FOUND_EVENT,
     BaseGitFetcher,
 )
-from app.services.cve_ingest import UpsertAction
+from app.services.cve_ingest import CNAEntry, UpsertAction
 from app.services.git_operations import (
     GitCorruptionError,
     GitFetchError,
@@ -90,6 +93,7 @@ from tests.support.cve_catch_up import RESOLVE, source_state
 from tests.support.git_fetchers import (
     RUN_CONFIG,
     SOURCE,
+    FirstRunStep,
     GitCalls,
     GitFetcherProbe,
     GitReplacement,
@@ -143,6 +147,10 @@ HEAD_CALLS = ["get_head_sha", "get_commit_date"]
 
 class _CommitFailureError(Exception):
     """An injected commit exception."""
+
+
+class _HookFailureError(Exception):
+    """An injected exception of the first-run hook."""
 
 
 # ---------------------------------------------------------------------------
@@ -413,6 +421,276 @@ class TestFirstRun:
         assert probe.calls == []
         # Rebuilding is only reported when a cursor exists.
         assert _warnings(logs) == []
+
+
+# ---------------------------------------------------------------------------
+# First-run hook (step 3e)
+# ---------------------------------------------------------------------------
+
+HOOK_SHORT_NAME = "example-hook"
+
+
+def _writes_cna(
+    org_id: uuid.UUID, *, failures: list[BaseException] | None = None
+) -> FirstRunStep:
+    """A hook that creates the CNA row of `org_id` in the run's session,
+    then raises the next of `failures`, if any is left."""
+    pending = list(failures or [])
+
+    async def step(
+        fetcher: BaseGitFetcher, repo_path: Path, head_sha: str, session: AsyncSession
+    ) -> None:
+        await cna_service.create_missing_cnas(
+            session, [CNAEntry(org_id=org_id, short_name=HOOK_SHORT_NAME)]
+        )
+        if pending:
+            raise pending.pop(0)
+
+    return step
+
+
+async def _committed_short_names(
+    harness: GitRunHarness, org_id: uuid.UUID
+) -> list[str | None]:
+    """The committed CNA rows of `org_id` (deleted at teardown, because no
+    CVE references them)."""
+    async with harness.factory() as session:
+        names = await session.scalars(
+            select(CNA.short_name).where(CNA.org_id == org_id)
+        )
+        return list(names.all())
+
+
+def _session_ops(events: list[str]) -> list[str]:
+    """The hook and the execution session's flush/commit/rollback."""
+    kept = {"on_first_run", "flush", "commit", "rollback"}
+    return [event for event in events if event in kept]
+
+
+class TestFirstRunHook:
+    @pytest.mark.parametrize("clone_state", ["absent", "valid"])
+    async def test_hook_receives_clone_head_and_session_and_its_writes_commit_first(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        git_calls: GitCalls,
+        clone_state: str,
+    ) -> None:
+        head = workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        org_id = uuid.uuid4()
+        write = _writes_cna(org_id)
+        observed: list[tuple[list[str], object]] = []
+
+        async def hook(
+            fetcher: BaseGitFetcher,
+            repo_path: Path,
+            head_sha: str,
+            session: AsyncSession,
+        ) -> None:
+            observed.append((git_calls.names(), fetcher._cursor))
+            await write(fetcher, repo_path, head_sha, session)
+
+        probe = await _fetcher(workspace, harness, on_first_run=hook)
+        clone = workspace.clone_path(probe)
+        if clone_state == "valid":
+            workspace.clone(probe)
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        expected_calls = (
+            [*FIRST_RUN_CALLS, *HEAD_CALLS]
+            if clone_state == "absent"
+            else ["is_clone_valid", *HEAD_CALLS]
+        )
+        # Called once, after HEAD and its date are read and before the
+        # cursor is set; it makes no Git call of its own here.
+        assert probe.first_runs == [(clone, head, harness.sessions.execution)]
+        assert observed == [(expected_calls, None)]
+        assert git_calls.names() == expected_calls
+        # The template commits the hook's writes before `run()` records the
+        # cursor in its finalization session.
+        assert _session_ops(harness.events) == ["on_first_run", "commit"]
+        assert harness.events.index("commit") < harness.events.index("finalize:commit")
+        assert await _committed_short_names(harness, org_id) == [HOOK_SHORT_NAME]
+        assert result.row.status == "success"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_BASE}
+        assert probe.calls == []
+        assert _warnings(logs) == []
+
+    async def test_hook_is_not_called_on_the_subsequent_run_branch(
+        self, workspace: GitWorkspace, harness: GitRunHarness, git_calls: GitCalls
+    ) -> None:
+        """Neither a normal subsequent run, nor one that rebuilds the clone,
+        nor one that treats an unusable cursor date as a first run calls
+        the hook (Hook Methods, `on_first_run()`)."""
+        workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        probe = await _fetcher(
+            workspace, harness, step=token(), on_first_run=_writes_cna(uuid.uuid4())
+        )
+        await _first_run(harness, probe)
+        assert len(probe.first_runs) == 1
+        clone = workspace.clone_path(probe)
+
+        workspace.upstream.commit({"README": b"two\n"}, date=D_CURSOR)
+        normal = await harness.run(probe)
+        shutil.rmtree(clone)
+        rebuilt = await harness.run(probe)
+        await harness.seed_run(probe, {"sha": UNREACHABLE, "committed_at": None})
+        head = workspace.upstream.commit({"README": b"three\n"}, date=D_LATER)
+        with capture_logs() as logs:
+            unusable = await harness.run(probe)
+
+        assert [normal.row.status, rebuilt.row.status, unusable.row.status] == [
+            "success"
+        ] * 3
+        assert "clone" in git_calls.names()
+        assert events_named(logs, CURSOR_COMMITTED_AT_UNUSABLE_EVENT) != []
+        assert unusable.row.cursor == {"sha": head, "committed_at": D_LATER}
+        assert len(probe.first_runs) == 1
+        assert harness.events.count("on_first_run") == 1
+
+    async def test_malformed_cursor_calls_the_hook_again(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        head = workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        org_id = uuid.uuid4()
+        probe = await _fetcher(workspace, harness, on_first_run=_writes_cna(org_id))
+        await _first_run(harness, probe)
+        await harness.seed_run(probe, ["not", "an", "object"])
+
+        result = await harness.run(probe)
+
+        clone = workspace.clone_path(probe)
+        assert [(path, sha) for path, sha, _ in probe.first_runs] == [
+            (clone, head),
+            (clone, head),
+        ]
+        assert result.row.status == "success"
+        assert result.row.cursor == {"sha": head, "committed_at": D_BASE}
+        # The idempotent hook adds no duplicate.
+        assert await _committed_short_names(harness, org_id) == [HOOK_SHORT_NAME]
+
+    async def test_hook_corruption_deletes_clone_and_fails_without_its_writes(
+        self, workspace: GitWorkspace, harness: GitRunHarness, git_calls: GitCalls
+    ) -> None:
+        head = workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        org_id = uuid.uuid4()
+        injected = f"git cat-file exited with 128: fatal: {SECRET}"
+        probe = await _fetcher(
+            workspace,
+            harness,
+            on_first_run=_writes_cna(org_id, failures=[GitCorruptionError(injected)]),
+        )
+        clone = workspace.clone_path(probe)
+
+        with capture_logs() as logs:
+            result = await harness.run(probe, raises=FetcherError)
+
+        assert result.raised is not None
+        assert isinstance(result.raised.__cause__, GitCorruptionError)
+        assert events_named(logs, CLONE_CORRUPTION_DETECTED_EVENT) == [
+            {
+                "event": CLONE_CORRUPTION_DETECTED_EVENT,
+                "log_level": "warning",
+                "fetcher_name": probe.name,
+                "cause": "GitCorruptionError",
+            }
+        ]
+        assert git_calls.names()[-1] == "delete_clone"
+        assert not clone.exists()
+        assert "commit" not in _session_ops(harness.events)
+        assert await _committed_short_names(harness, org_id) == []
+        assert result.row.status == "failure"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.cursor is None
+        assert result.row.error_message == CORRUPTION_MESSAGE
+        assert result.row.error_detail is not None
+        assert injected in result.row.error_detail
+        _bounded(logs, workspace)
+
+        _reset(harness, git_calls)
+        healed = await harness.run(probe)
+
+        assert git_calls.names() == [*FIRST_RUN_CALLS, *HEAD_CALLS]
+        assert len(probe.first_runs) == 2
+        assert healed.row.status == "success"
+        assert healed.row.cursor == {"sha": head, "committed_at": D_BASE}
+        assert await _committed_short_names(harness, org_id) == [HOOK_SHORT_NAME]
+
+    async def test_hook_other_exception_fails_run_and_keeps_clone_without_writes(
+        self, workspace: GitWorkspace, harness: GitRunHarness, git_calls: GitCalls
+    ) -> None:
+        head = workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        org_id = uuid.uuid4()
+        failure = _HookFailureError(SECRET)
+        probe = await _fetcher(
+            workspace,
+            harness,
+            on_first_run=_writes_cna(org_id, failures=[failure]),
+        )
+        clone = workspace.clone_path(probe)
+
+        with capture_logs() as logs:
+            result = await harness.run(probe, raises=_HookFailureError)
+
+        assert result.raised is failure
+        assert events_named(logs, CLONE_CORRUPTION_DETECTED_EVENT) == []
+        assert git_calls.names() == [*FIRST_RUN_CALLS, *HEAD_CALLS]
+        assert is_bare_clone(clone)
+        assert "commit" not in _session_ops(harness.events)
+        assert await _committed_short_names(harness, org_id) == []
+        assert result.row.status == "failure"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.cursor is None
+        assert result.row.error_message == "Unexpected error"
+        _bounded(logs, workspace)
+
+        _reset(harness, git_calls)
+        retried = await harness.run(probe)
+
+        # The next run is again a first run, on the kept clone.
+        assert git_calls.names() == ["is_clone_valid", *HEAD_CALLS]
+        assert len(probe.first_runs) == 2
+        assert retried.row.status == "success"
+        assert retried.row.cursor == {"sha": head, "committed_at": D_BASE}
+        assert await _committed_short_names(harness, org_id) == [HOOK_SHORT_NAME]
+
+    @pytest.mark.parametrize("ambiguous", [False, True], ids=["definite", "ambiguous"])
+    async def test_commit_failure_after_the_hook_fails_the_run_without_a_cursor(
+        self, workspace: GitWorkspace, harness: GitRunHarness, ambiguous: bool
+    ) -> None:
+        """A run that fails in the hook's commit keeps none of its writes; one
+        that fails after the commit keeps them. Neither records the cursor."""
+        workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        org_id = uuid.uuid4()
+        probe = await _fetcher(workspace, harness, on_first_run=_writes_cna(org_id))
+        failure = _CommitFailureError(SECRET)
+        harness.sessions.fail_once["commit"] = (failure, ambiguous)
+
+        result = await harness.run(probe, raises=_CommitFailureError)
+
+        assert result.raised is failure
+        assert _session_ops(harness.events)[:2] == ["on_first_run", "commit"]
+        assert result.row.status == "failure"
+        assert result.row.cursor is None
+        assert await _committed_short_names(harness, org_id) == (
+            [HOOK_SHORT_NAME] if ambiguous else []
+        )
+
+    async def test_default_hook_does_nothing(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        probe = await _fetcher(workspace, harness)
+        session = AsyncMock(spec=AsyncSession)
+
+        await probe.cls().on_first_run(
+            workspace.clone_path(probe), UNREACHABLE, session
+        )
+
+        assert "on_first_run" not in vars(probe.cls)
+        assert session.mock_calls == []
 
 
 # ---------------------------------------------------------------------------

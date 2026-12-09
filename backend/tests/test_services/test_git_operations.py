@@ -20,6 +20,7 @@ import os
 import shutil
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from structlog.testing import capture_logs
@@ -31,6 +32,7 @@ from app.services.git_operations import (
     CLONE_TIMEOUT_SECONDS,
     FETCH_TIMEOUT_SECONDS,
     MAINTENANCE_TIMEOUT_SECONDS,
+    READ_BLOBS_MAX_OBJECTS,
     READ_RETRY_DELAYS_SECONDS,
     READ_TIMEOUT_SECONDS,
     SHOW_TIMEOUT_SECONDS,
@@ -39,6 +41,7 @@ from app.services.git_operations import (
     GitFetchError,
     GitFileError,
     GitMaintenanceError,
+    TreeEntry,
     check_sha_reachable,
     clone,
     delete_clone,
@@ -47,7 +50,9 @@ from app.services.git_operations import (
     get_commit_date,
     get_head_sha,
     is_clone_valid,
+    list_tree,
     maintain,
+    read_blobs,
     rev_list_before,
     show_file,
 )
@@ -93,17 +98,28 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return delays
 
 
+class RecordedCalls(list[GitCall]):
+    """Every git command the module runs, with its timeout; `stdins` holds,
+    per command, what the module wrote to its standard input (`None` when
+    git's standard input was `/dev/null`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stdins: list[bytes | None] = []
+
+
 @pytest.fixture
-def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[GitCall]:
-    """Every git command the module runs, with its timeout."""
-    calls: list[GitCall] = []
+def git_calls(monkeypatch: pytest.MonkeyPatch) -> RecordedCalls:
+    """Every git command the module runs, with its timeout and input."""
+    calls = RecordedCalls()
     real_run = git_operations._run
 
     async def spy(
-        args: tuple[str, ...], *, limit_seconds: float
+        args: tuple[str, ...], *, limit_seconds: float, stdin: bytes | None = None
     ) -> git_operations._Completed:
         calls.append((args, limit_seconds))
-        return await real_run(args, limit_seconds=limit_seconds)
+        calls.stdins.append(stdin)
+        return await real_run(args, limit_seconds=limit_seconds, stdin=stdin)
 
     monkeypatch.setattr(git_operations, "_run", spy)
     return calls
@@ -150,6 +166,7 @@ def test_timeout_and_retry_constants_match_operation_categories() -> None:
         MAINTENANCE_TIMEOUT_SECONDS,
     ) == (3000, 300, 30, 30, 1200)
     assert READ_RETRY_DELAYS_SECONDS == (2, 4, 8)
+    assert READ_BLOBS_MAX_OBJECTS == 1000
 
 
 def test_default_run_timeout_soft_limit_contains_clone_timeout() -> None:
@@ -184,9 +201,10 @@ def test_clone_signature_without_bare_parameter_takes_keyword_only_flags() -> No
 
 
 async def test_operations_command_shapes_use_their_category_timeout(
-    bare: Path, upstream: Path, tmp_path: Path, git_calls: list[GitCall]
+    bare: Path, upstream: Path, tmp_path: Path, git_calls: RecordedCalls
 ) -> None:
     head = rev_parse(bare, "HEAD")
+    blob = rev_parse(bare, "HEAD:README")
     second = tmp_path / "second"
     git_dir = f"--git-dir={bare}"
 
@@ -198,6 +216,8 @@ async def test_operations_command_shapes_use_their_category_timeout(
     await check_sha_reachable(bare, head)
     await diff_names(bare, head, head, path_filter="cves/")
     await rev_list_before(bare, "2100-01-01T00:00:00+00:00")
+    await list_tree(bare, head)
+    await read_blobs(bare, [blob, blob])
     await show_file(bare, head, "README")
     await maintain(bare)
 
@@ -233,12 +253,21 @@ async def test_operations_command_shapes_use_their_category_timeout(
             read,
         ),
         ((git_dir, "rev-list", "-1", before, "--end-of-options", "HEAD"), read),
+        ((git_dir, "ls-tree", "-r", "-z", "--end-of-options", head), read),
+        ((git_dir, "cat-file", "--batch"), read),
         ((git_dir, "show", "--end-of-options", f"{head}:README"), SHOW_TIMEOUT_SECONDS),
         (
             (git_dir, "repack", "-d", "-n", "-q", "--geometric=2", "--threads=1"),
             MAINTENANCE_TIMEOUT_SECONDS,
         ),
     ]
+    # Only `cat-file --batch` reads its standard input: the object IDs, one
+    # per line (Module Invariants, Rule 2).
+    batch = len(git_calls) - 3
+    assert git_calls.stdins[batch] == f"{blob}\n{blob}\n".encode()
+    assert git_calls.stdins[:batch] + git_calls.stdins[batch + 1 :] == [None] * (
+        len(git_calls) - 1
+    )
 
 
 # --- Rule 3: subprocess environment -----------------------------------------
@@ -773,6 +802,296 @@ async def test_rev_list_before_returns_latest_commit_before_date_or_none(
     assert await rev_list_before(bare, "2025-12-01T00:00:00+00:00") is None
 
 
+# --- list_tree and read_blobs -----------------------------------------------
+
+_SHA_A = "0123456789abcdef" * 2 + "01234567"
+_SHA_B = "fedcba9876543210" * 2 + "fedcba98"
+
+
+def _git_tree_paths(git_dir: Path, ref: str) -> list[str]:
+    """Every file path of `ref`, in git's own order."""
+    listed = git(
+        None, f"--git-dir={git_dir}", "ls-tree", "-r", "-z", "--name-only", ref
+    )
+    return listed.stdout.split("\0")[:-1]
+
+
+async def test_list_tree_returns_every_blob_with_its_root_path_and_object_id(
+    upstream: Path, tmp_path: Path, git_calls: RecordedCalls
+) -> None:
+    head = commit_files(
+        upstream,
+        {
+            "cves/delta.json": b"{}\n",
+            "cves/2026/0xxx/CVE-2026-0001.json": b'{"a": 1}\n',
+            "cves/2026/0xxx/CVE-2026-0002.json": b'{"a": 2}\n',
+            "cves/2025/12xxx/CVE-2025-12345.json": b'{"a": 3}\n',
+            "deeply/nested/directory/file.txt": b"nested\n",
+        },
+    )
+    bare = _clone_bare(upstream, tmp_path / "clone")
+
+    entries = await list_tree(bare, head)
+
+    paths = _git_tree_paths(bare, head)
+    assert len(paths) == 6
+    assert entries == [
+        TreeEntry(path, rev_parse(bare, f"{head}:{path}")) for path in paths
+    ]
+    assert all(type(entry) is TreeEntry for entry in entries)
+    assert len(git_calls) == 1
+
+
+async def test_list_tree_unusual_path_returned_verbatim_and_readable_by_read_blobs(
+    upstream: Path, tmp_path: Path
+) -> None:
+    unusual = 'cves/ünïcödé "quoted"\tname\nnext line.json'
+    # A byte that is not UTF-8, decoded with the filesystem encoding.
+    undecodable = "cves/raw-\udcff.json"
+    head = commit_files(upstream, {unusual: b"unusual\n", undecodable: b"raw\n"})
+    bare = _clone_bare(upstream, tmp_path / "clone")
+
+    entries = await list_tree(bare, head)
+
+    by_path = {entry.path: entry.object_id for entry in entries}
+    assert set(by_path) == {"README", unusual, undecodable}
+    assert await read_blobs(bare, [by_path[unusual], by_path[undecodable]]) == [
+        b"unusual\n",
+        b"raw\n",
+    ]
+
+
+async def test_list_tree_submodule_entry_is_omitted(
+    upstream: Path, tmp_path: Path
+) -> None:
+    # A gitlink (mode 160000) names a commit of another repository; the
+    # bare clone has no such object, and `list_tree` omits the entry.
+    readme = rev_parse(upstream / ".git", "HEAD:README")
+    git(
+        upstream,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"160000,{_SHA_A},vendor/module",
+    )
+    git(upstream, "commit", "--quiet", "-m", "gitlink")
+    head = rev_parse(upstream / ".git", "HEAD")
+    bare = _clone_bare(upstream, tmp_path / "clone")
+    listed = git(None, f"--git-dir={bare}", "ls-tree", "-r", head).stdout
+    assert f"160000 commit {_SHA_A}\tvendor/module" in listed
+
+    assert await list_tree(bare, head) == [TreeEntry("README", readme)]
+
+
+async def test_list_tree_unknown_ref_retries_then_raises_corruption(
+    bare: Path, git_calls: RecordedCalls, sleeps: list[float]
+) -> None:
+    with pytest.raises(GitCorruptionError, match="git ls-tree exited with 128"):
+        await list_tree(bare, "refs/heads/nonexistent")
+
+    assert _subcommands(git_calls) == ["ls-tree"] * 4
+    assert sleeps == RETRY_DELAYS
+
+
+async def test_read_blobs_returns_contents_in_request_order_with_repeats(
+    upstream: Path, tmp_path: Path, git_calls: RecordedCalls, sleeps: list[float]
+) -> None:
+    binary = b"\x00first line\nsecond\r\n\xff\xfe not utf-8\n\n"
+    head = commit_files(
+        upstream, {"data/binary.bin": binary, "data/empty": b"", "data/text": b"t\n"}
+    )
+    bare = _clone_bare(upstream, tmp_path / "clone")
+    ids = {
+        path: rev_parse(bare, f"{head}:data/{path}")
+        for path in ("binary.bin", "empty", "text")
+    }
+
+    contents = await read_blobs(
+        bare, [ids["text"], ids["binary.bin"], ids["empty"], ids["binary.bin"]]
+    )
+
+    assert contents == [b"t\n", binary, b"", binary]
+    assert _subcommands(git_calls) == ["cat-file"]
+    assert sleeps == []
+
+
+@pytest.mark.parametrize("object_ids", [[], ()], ids=["list", "tuple"])
+async def test_read_blobs_empty_input_returns_empty_list_without_git(
+    bare: Path, git_calls: RecordedCalls, object_ids: list[str] | tuple[str, ...]
+) -> None:
+    assert await read_blobs(bare, object_ids) == []
+    assert git_calls == []
+
+
+@pytest.mark.parametrize(
+    "object_ids",
+    [
+        pytest.param([_SHA_A.upper()], id="uppercase"),
+        pytest.param([_SHA_A[:39]], id="short"),
+        pytest.param([_SHA_A + "0"], id="long"),
+        pytest.param([_SHA_A[:7]], id="abbreviated"),
+        pytest.param([f"{_SHA_A}\n{_SHA_B}"], id="embedded-newline"),
+        pytest.param([_SHA_A[:39] + "\0"], id="nul"),
+        pytest.param(["HEAD:README"], id="object-expression"),
+        pytest.param([_SHA_A, 7], id="integer"),
+        pytest.param([_SHA_A.encode()], id="bytes"),
+        pytest.param([None], id="none"),
+        pytest.param(_SHA_A, id="str-instead-of-sequence"),
+    ],
+)
+async def test_read_blobs_invalid_object_id_raises_value_error_without_git(
+    bare: Path, git_calls: RecordedCalls, sleeps: list[float], object_ids: Any
+) -> None:
+    with pytest.raises(ValueError, match="object"):
+        await read_blobs(bare, object_ids)
+
+    assert git_calls == []
+    assert sleeps == []
+
+
+async def test_read_blobs_more_than_the_bound_raises_value_error_without_git(
+    bare: Path, git_calls: RecordedCalls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The bound is read at call time, so a small one stands for the 1,000.
+    blob = rev_parse(bare, "HEAD:README")
+    monkeypatch.setattr(git_operations, "READ_BLOBS_MAX_OBJECTS", 2)
+
+    assert await read_blobs(bare, [blob, blob]) == [b"initial\n"] * 2
+    with pytest.raises(ValueError, match="at most 2"):
+        await read_blobs(bare, [blob] * 3)
+
+    assert len(git_calls) == 1
+
+
+async def test_read_blobs_default_bound_accepts_exactly_its_object_count(
+    bare: Path, git_calls: RecordedCalls
+) -> None:
+    blob = rev_parse(bare, "HEAD:README")
+
+    contents = await read_blobs(bare, [blob] * READ_BLOBS_MAX_OBJECTS)
+
+    assert contents == [b"initial\n"] * READ_BLOBS_MAX_OBJECTS
+    with pytest.raises(ValueError, match="at most 1000"):
+        await read_blobs(bare, [blob] * (READ_BLOBS_MAX_OBJECTS + 1))
+    assert len(git_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("other", "detail"),
+    [
+        pytest.param(lambda bare: _SHA_A, "missing or unexpected", id="missing"),
+        pytest.param(lambda bare: rev_parse(bare, "HEAD^{tree}"), "no blob", id="tree"),
+        pytest.param(lambda bare: rev_parse(bare, "HEAD"), "no blob", id="commit"),
+    ],
+)
+async def test_read_blobs_object_missing_or_not_a_blob_retries_then_raises_corruption(
+    bare: Path,
+    git_calls: RecordedCalls,
+    sleeps: list[float],
+    other: Callable[[Path], str],
+    detail: str,
+) -> None:
+    blob = rev_parse(bare, "HEAD:README")
+
+    with pytest.raises(GitCorruptionError, match=detail):
+        await read_blobs(bare, [blob, other(bare)])
+
+    assert _subcommands(git_calls) == ["cat-file"] * 4
+    assert sleeps == RETRY_DELAYS
+
+
+def _tree_entry(mode: str, kind: str, object_id: str, path: str) -> bytes:
+    return f"{mode} {kind} {object_id}\t{path}\0".encode()
+
+
+def test_parse_tree_keeps_blobs_and_omits_other_entry_types() -> None:
+    output = (
+        _tree_entry("100644", "blob", _SHA_A, "cves/a.json")
+        + _tree_entry("160000", "commit", _SHA_B, "vendor/module")
+        + _tree_entry("100755", "blob", _SHA_B, "tools/run")
+        + _tree_entry("120000", "blob", _SHA_A, "link")
+    )
+
+    assert git_operations._parse_tree(output) == [
+        TreeEntry("cves/a.json", _SHA_A),
+        TreeEntry("tools/run", _SHA_B),
+        TreeEntry("link", _SHA_A),
+    ]
+    assert git_operations._parse_tree(b"") == []
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        pytest.param(f"100644 blob {_SHA_A}\tpath".encode(), id="unterminated"),
+        pytest.param(b"\0", id="empty-entry"),
+        pytest.param(f"100644 blob {_SHA_A} path\0".encode(), id="no-tab"),
+        pytest.param(f"100644 blob {_SHA_A}\t\0".encode(), id="empty-path"),
+        pytest.param(f"100644 {_SHA_A}\tpath\0".encode(), id="two-fields"),
+        pytest.param(f"100644 blob {_SHA_A} 12\tpath\0".encode(), id="four-fields"),
+        pytest.param(f"100644  blob {_SHA_A}\tpath\0".encode(), id="double-space"),
+        pytest.param(f"10064 blob {_SHA_A}\tpath\0".encode(), id="short-mode"),
+        pytest.param(f"10064x blob {_SHA_A}\tpath\0".encode(), id="non-octal-mode"),
+        pytest.param(f"100644 blob {_SHA_A.upper()}\tpath\0".encode(), id="upper-id"),
+        pytest.param(f"100644 blob {_SHA_A[:39]}\tpath\0".encode(), id="short-id"),
+        pytest.param(
+            _tree_entry("100644", "blob", _SHA_A, "ok") + b"garbage\0", id="trailing"
+        ),
+    ],
+)
+def test_parse_tree_malformed_output_is_a_failed_attempt(output: bytes) -> None:
+    with pytest.raises(git_operations._AttemptFailedError):
+        git_operations._parse_tree(output)
+
+
+def test_parse_batch_returns_contents_in_order() -> None:
+    output = (
+        f"{_SHA_A} blob 4\n".encode()
+        + b"a\nb\n"
+        + b"\n"
+        + f"{_SHA_B} blob 0\n".encode()
+        + b"\n"
+        + f"{_SHA_A} blob 4\n".encode()
+        + b"a\nb\n"
+        + b"\n"
+    )
+
+    assert git_operations._parse_batch(output, [_SHA_A, _SHA_B, _SHA_A]) == [
+        b"a\nb\n",
+        b"",
+        b"a\nb\n",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("output", "object_ids"),
+    [
+        pytest.param(b"", [_SHA_A], id="empty-output"),
+        pytest.param(f"{_SHA_A} missing\n".encode(), [_SHA_A], id="missing"),
+        pytest.param(f"{_SHA_A} tree 3\nabc\n".encode(), [_SHA_A], id="tree"),
+        pytest.param(f"{_SHA_B} blob 3\nabc\n".encode(), [_SHA_A], id="id-mismatch"),
+        pytest.param(f"{_SHA_A} blob\nabc\n".encode(), [_SHA_A], id="no-size"),
+        pytest.param(f"{_SHA_A} blob -3\nabc\n".encode(), [_SHA_A], id="negative"),
+        pytest.param(f"{_SHA_A} blob 3 x\nabc\n".encode(), [_SHA_A], id="extra-field"),
+        pytest.param(f"{_SHA_A} blob 5\nabc\n".encode(), [_SHA_A], id="truncated"),
+        pytest.param(f"{_SHA_A} blob 3\nabc".encode(), [_SHA_A], id="no-final-lf"),
+        pytest.param(f"{_SHA_A} blob 2\nabc\n".encode(), [_SHA_A], id="longer"),
+        pytest.param(
+            f"{_SHA_A} blob 3\nabc\nextra".encode(), [_SHA_A], id="trailing-output"
+        ),
+        pytest.param(f"{_SHA_A} blob 3".encode(), [_SHA_A], id="unterminated-header"),
+        pytest.param(
+            f"{_SHA_A} blob 3\nabc\n".encode(), [_SHA_A, _SHA_B], id="too-few-objects"
+        ),
+    ],
+)
+def test_parse_batch_malformed_output_is_a_failed_attempt(
+    output: bytes, object_ids: list[str]
+) -> None:
+    with pytest.raises(git_operations._AttemptFailedError):
+        git_operations._parse_batch(output, object_ids)
+
+
 # --- is_clone_valid (K-g) ---------------------------------------------------
 
 
@@ -929,6 +1248,8 @@ _READS: dict[str, Callable[[Path], Awaitable[object]]] = {
     "check_sha_reachable": lambda repo: check_sha_reachable(repo, "a" * 40),
     "diff_names": lambda repo: diff_names(repo, "a" * 40, "b" * 40),
     "rev_list_before": lambda repo: rev_list_before(repo, "2026-01-01"),
+    "list_tree": lambda repo: list_tree(repo, "HEAD"),
+    "read_blobs": lambda repo: read_blobs(repo, ["a" * 40]),
 }
 
 
@@ -958,6 +1279,7 @@ _DASH_ARGUMENTS: dict[
         GitCorruptionError,
     ),
     "get_commit_date-ref": (get_commit_date, GitCorruptionError),
+    "list_tree-ref": (list_tree, GitCorruptionError),
     "show_file-ref": (
         lambda repo, value: show_file(repo, value, "README"),
         GitFileError,
@@ -989,6 +1311,7 @@ _NUL_ARGUMENTS: dict[str, Callable[[Path], Awaitable[object]]] = {
         repo, "a" * 40, "b" * 40, path_filter="cves\0/"
     ),
     "rev_list_before-date": lambda repo: rev_list_before(repo, "2026\0-01-01"),
+    "list_tree-ref": lambda repo: list_tree(repo, "HE\0AD"),
     "show_file-path": lambda repo: show_file(repo, "HEAD", "READ\0ME"),
 }
 
