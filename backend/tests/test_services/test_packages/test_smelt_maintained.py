@@ -471,12 +471,12 @@ class TestRequest:
     async def test_package_name_case_is_preserved(self) -> None:
         outcome = await _fetch(
             _json(404, load_maintained_fixture("case_variant")),
-            package_name="Kernel-Default",
+            package_name="Kernel-Source",
         )
 
         _assert_not_found(outcome)
         assert outcome.requests[0].url.raw_path == (
-            RAW_PATH_PREFIX + b"Kernel-Default?" + QUERY.encode()
+            RAW_PATH_PREFIX + b"Kernel-Source?" + QUERY.encode()
         )
 
     @pytest.mark.parametrize(

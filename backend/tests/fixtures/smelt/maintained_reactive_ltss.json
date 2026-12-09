@@ -3,14 +3,74 @@
   "data": [
     {
       "codestream": {
-        "name": "SUSE:SLE-11-SP4:Update",
+        "name": "SUSE:ALP:Source:Standard:Core:1.0",
         "url": "https://build.example.invalid/fictional/1",
+        "type": "SLFO"
+      },
+      "binary_packages": [
+        {
+          "name": "kernel-64kb-devel",
+          "source_package_name": "kernel-source",
+          "support_status": "UNKNOWN",
+          "divergence_by_product_id": {
+            "4394": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "UNKNOWN"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "aarch64",
+                "s390x",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "product": {
+            "id": 2697,
+            "friendly_name": "SUSE Linux Micro 6.0",
+            "cpe": "cpe:/o:suse:sl-micro:6.0",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro:6.0",
+          "product_definition": {
+            "name": "sle_micro",
+            "url": "https://build.example.invalid/fictional/2",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 4394,
+            "friendly_name": "SUSE Linux Micro Extras 6.0",
+            "cpe": "cpe:/o:suse:sl-micro-extras:6.0",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro-Extras:6.0",
+          "product_definition": {
+            "name": "sle_micro_extras",
+            "url": "https://build.example.invalid/fictional/3",
+            "type": "compose"
+          }
+        }
+      ],
+      "support_status": "General Support"
+    },
+    {
+      "codestream": {
+        "name": "SUSE:SLE-11-SP4:Update",
+        "url": "https://build.example.invalid/fictional/4",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "kernel-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "929": {
@@ -38,7 +98,7 @@
           "repository": "SUSE:Updates:SLE-SERVER:11-SP4-LTSS-EXTREME-CORE",
           "product_definition": {
             "name": "SLE-SERVER_11-SP4-LTSS-EXTREME-CORE",
-            "url": "https://build.example.invalid/fictional/2",
+            "url": "https://build.example.invalid/fictional/5",
             "type": "channel"
           }
         }
@@ -48,13 +108,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-12-SP3:Update:Products:Teradata:Update",
-        "url": "https://build.example.invalid/fictional/3",
+        "url": "https://build.example.invalid/fictional/6",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "kernel-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "517": {
@@ -82,7 +142,7 @@
           "repository": "SUSE:Updates:SLE-SERVER:12-SP3-TERADATA",
           "product_definition": {
             "name": "SLE-SERVER_12-SP3-TERADATA",
-            "url": "https://build.example.invalid/fictional/4",
+            "url": "https://build.example.invalid/fictional/7",
             "type": "channel"
           }
         }
@@ -92,13 +152,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-12-SP5:Update",
-        "url": "https://build.example.invalid/fictional/5",
+        "url": "https://build.example.invalid/fictional/8",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "cluster-md-kmp-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "2034": {
@@ -140,7 +200,7 @@
           "repository": "SUSE:Updates:SLE-Live-Patching:12-SP5",
           "product_definition": {
             "name": "SLE-Live-Patching_12-SP5",
-            "url": "https://build.example.invalid/fictional/6",
+            "url": "https://build.example.invalid/fictional/9",
             "type": "channel"
           }
         },
@@ -154,7 +214,7 @@
           "repository": "SUSE:Updates:SLE-SERVER:12-SP5-LTSS",
           "product_definition": {
             "name": "SLE-SERVER_12-SP5-LTSS",
-            "url": "https://build.example.invalid/fictional/7",
+            "url": "https://build.example.invalid/fictional/10",
             "type": "channel"
           }
         },
@@ -168,7 +228,7 @@
           "repository": "SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security",
           "product_definition": {
             "name": "SLE-SERVER_12-SP5-LTSS-EXTENDED-SECURITY",
-            "url": "https://build.example.invalid/fictional/8",
+            "url": "https://build.example.invalid/fictional/11",
             "type": "channel"
           }
         }
@@ -178,13 +238,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP1:Update",
-        "url": "https://build.example.invalid/fictional/9",
+        "url": "https://build.example.invalid/fictional/12",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "kernel-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "432": {
@@ -215,7 +275,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP1-LTSS",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP1-LTSS",
-            "url": "https://build.example.invalid/fictional/10",
+            "url": "https://build.example.invalid/fictional/13",
             "type": "channel"
           }
         }
@@ -225,13 +285,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP2:Update",
-        "url": "https://build.example.invalid/fictional/11",
+        "url": "https://build.example.invalid/fictional/14",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "kernel-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "423": {
@@ -262,7 +322,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP2-LTSS",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP2-LTSS",
-            "url": "https://build.example.invalid/fictional/12",
+            "url": "https://build.example.invalid/fictional/15",
             "type": "channel"
           }
         }
@@ -272,28 +332,29 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP3:Update",
-        "url": "https://build.example.invalid/fictional/13",
+        "url": "https://build.example.invalid/fictional/16",
         "type": "IBS"
       },
       "binary_packages": [
         {
-          "name": "kernel-default",
-          "source_package_name": "kernel-default",
-          "support_status": "L3",
+          "name": "kernel-64kb",
+          "source_package_name": "kernel-source",
+          "support_status": "UNSUPPORTED",
           "divergence_by_product_id": {
             "926": {
               "is_support_status_divergent": false,
               "support_statuses_observed": [
-                "L3"
+                "UNSUPPORTED"
               ],
-              "is_architecture_divergent": false,
+              "is_architecture_divergent": true,
               "architectures_observed": [
-                "aarch64",
+                "aarch64"
+              ],
+              "architectures_missing": [
                 "ppc64le",
                 "s390x",
                 "x86_64"
-              ],
-              "architectures_missing": []
+              ]
             }
           }
         }
@@ -309,7 +370,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP3-LTSS",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP3-LTSS",
-            "url": "https://build.example.invalid/fictional/14",
+            "url": "https://build.example.invalid/fictional/17",
             "type": "channel"
           }
         }
@@ -319,13 +380,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP4:Update",
-        "url": "https://build.example.invalid/fictional/15",
+        "url": "https://build.example.invalid/fictional/18",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "cluster-md-kmp-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "742": {
@@ -356,7 +417,7 @@
           "repository": "SUSE:Updates:SLE-Product-HA:15-SP4",
           "product_definition": {
             "name": "SLE-Product-HA_15-SP4",
-            "url": "https://build.example.invalid/fictional/16",
+            "url": "https://build.example.invalid/fictional/19",
             "type": "channel"
           }
         },
@@ -370,7 +431,7 @@
           "repository": "SUSE:Updates:SLE-Product-HPC:15-SP4-LTSS",
           "product_definition": {
             "name": "SLE-Product-HPC_15-SP4-LTSS",
-            "url": "https://build.example.invalid/fictional/17",
+            "url": "https://build.example.invalid/fictional/20",
             "type": "channel"
           }
         },
@@ -384,7 +445,7 @@
           "repository": "SUSE:Updates:SLE-Module-Live-Patching:15-SP4",
           "product_definition": {
             "name": "SLE-Module-Live-Patching_15-SP4",
-            "url": "https://build.example.invalid/fictional/18",
+            "url": "https://build.example.invalid/fictional/21",
             "type": "channel"
           }
         },
@@ -398,7 +459,7 @@
           "repository": "SUSE:Updates:SLE-Micro:5.4",
           "product_definition": {
             "name": "SLE-Micro_5.4",
-            "url": "https://build.example.invalid/fictional/19",
+            "url": "https://build.example.invalid/fictional/22",
             "type": "channel"
           }
         },
@@ -412,7 +473,7 @@
           "repository": "SUSE:Updates:SLE-Micro:5.3",
           "product_definition": {
             "name": "SLE-Micro_5.3",
-            "url": "https://build.example.invalid/fictional/20",
+            "url": "https://build.example.invalid/fictional/23",
             "type": "channel"
           }
         },
@@ -426,7 +487,7 @@
           "repository": "SUSE:Updates:SLE-Micro:5.4",
           "product_definition": {
             "name": "SLE-Micro_5.4",
-            "url": "https://build.example.invalid/fictional/21",
+            "url": "https://build.example.invalid/fictional/24",
             "type": "channel"
           }
         },
@@ -440,7 +501,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP4-LTSS",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP4-LTSS",
-            "url": "https://build.example.invalid/fictional/22",
+            "url": "https://build.example.invalid/fictional/25",
             "type": "channel"
           }
         },
@@ -454,7 +515,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP4-TERADATA",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP4-TERADATA",
-            "url": "https://build.example.invalid/fictional/23",
+            "url": "https://build.example.invalid/fictional/26",
             "type": "channel"
           }
         },
@@ -468,7 +529,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES_SAP:15-SP4",
           "product_definition": {
             "name": "SLE-Product-SLES_SAP_15-SP4",
-            "url": "https://build.example.invalid/fictional/24",
+            "url": "https://build.example.invalid/fictional/27",
             "type": "channel"
           }
         }
@@ -478,13 +539,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP5:Update",
-        "url": "https://build.example.invalid/fictional/25",
+        "url": "https://build.example.invalid/fictional/28",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "cluster-md-kmp-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "790": {
@@ -539,7 +600,7 @@
           "repository": "SUSE:Updates:SLE-Product-HPC:15-SP5-LTSS",
           "product_definition": {
             "name": "SLE-Product-HPC_15-SP5-LTSS",
-            "url": "https://build.example.invalid/fictional/26",
+            "url": "https://build.example.invalid/fictional/29",
             "type": "channel"
           }
         },
@@ -553,7 +614,7 @@
           "repository": "SUSE:Updates:SLE-Module-Live-Patching:15-SP5",
           "product_definition": {
             "name": "SLE-Module-Live-Patching_15-SP5",
-            "url": "https://build.example.invalid/fictional/27",
+            "url": "https://build.example.invalid/fictional/30",
             "type": "channel"
           }
         },
@@ -567,7 +628,7 @@
           "repository": "SUSE:Updates:SLE-Micro:5.5",
           "product_definition": {
             "name": "SLE-Micro_5.5",
-            "url": "https://build.example.invalid/fictional/28",
+            "url": "https://build.example.invalid/fictional/31",
             "type": "channel"
           }
         },
@@ -581,7 +642,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP5-LTSS",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP5-LTSS",
-            "url": "https://build.example.invalid/fictional/29",
+            "url": "https://build.example.invalid/fictional/32",
             "type": "channel"
           }
         },
@@ -595,7 +656,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES_SAP:15-SP5",
           "product_definition": {
             "name": "SLE-Product-SLES_SAP_15-SP5",
-            "url": "https://build.example.invalid/fictional/30",
+            "url": "https://build.example.invalid/fictional/33",
             "type": "channel"
           }
         }
@@ -605,13 +666,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP6:Update",
-        "url": "https://build.example.invalid/fictional/31",
+        "url": "https://build.example.invalid/fictional/34",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "cluster-md-kmp-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "1240": {
@@ -654,7 +715,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES:15-SP6-LTSS",
           "product_definition": {
             "name": "SLE-Product-SLES_15-SP6-LTSS",
-            "url": "https://build.example.invalid/fictional/32",
+            "url": "https://build.example.invalid/fictional/35",
             "type": "channel"
           }
         },
@@ -668,7 +729,7 @@
           "repository": "SUSE:Updates:SLE-Product-SLES_SAP:15-SP6",
           "product_definition": {
             "name": "SLE-Product-SLES_SAP_15-SP6",
-            "url": "https://build.example.invalid/fictional/33",
+            "url": "https://build.example.invalid/fictional/36",
             "type": "channel"
           }
         }
@@ -678,13 +739,13 @@
     {
       "codestream": {
         "name": "SUSE:SLE-15-SP7:Update",
-        "url": "https://build.example.invalid/fictional/34",
+        "url": "https://build.example.invalid/fictional/37",
         "type": "IBS"
       },
       "binary_packages": [
         {
           "name": "cluster-md-kmp-default",
-          "source_package_name": "kernel-default",
+          "source_package_name": "kernel-source",
           "support_status": "L3",
           "divergence_by_product_id": {
             "2270": {
@@ -715,7 +776,21 @@
           "repository": "SUSE:Updates:SLE-Module-Basesystem:15-SP7",
           "product_definition": {
             "name": "SLE-Module-Basesystem_15-SP7",
-            "url": "https://build.example.invalid/fictional/35",
+            "url": "https://build.example.invalid/fictional/38",
+            "type": "channel"
+          }
+        },
+        {
+          "product": {
+            "id": 2277,
+            "friendly_name": "Development Tools Module 15-SP7",
+            "cpe": "cpe:/o:suse:sle-module-development-tools:15:sp7",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Updates:SLE-Module-Development-Tools:15-SP7",
+          "product_definition": {
+            "name": "SLE-Module-Development-Tools_15-SP7",
+            "url": "https://build.example.invalid/fictional/39",
             "type": "channel"
           }
         },
@@ -729,7 +804,21 @@
           "repository": "SUSE:Updates:SLE-Module-Legacy:15-SP7",
           "product_definition": {
             "name": "SLE-Module-Legacy_15-SP7",
-            "url": "https://build.example.invalid/fictional/36",
+            "url": "https://build.example.invalid/fictional/40",
+            "type": "channel"
+          }
+        },
+        {
+          "product": {
+            "id": 2282,
+            "friendly_name": "Public Cloud Module 15-SP7",
+            "cpe": "cpe:/o:suse:sle-module-public-cloud:15:sp7",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Updates:SLE-Module-Public-Cloud:15-SP7",
+          "product_definition": {
+            "name": "SLE-Module-Public-Cloud_15-SP7",
+            "url": "https://build.example.invalid/fictional/41",
             "type": "channel"
           }
         },
@@ -743,7 +832,7 @@
           "repository": "SUSE:Updates:SLE-Product-HA:15-SP7",
           "product_definition": {
             "name": "SLE-Product-HA_15-SP7",
-            "url": "https://build.example.invalid/fictional/37",
+            "url": "https://build.example.invalid/fictional/42",
             "type": "channel"
           }
         },
@@ -757,7 +846,7 @@
           "repository": "SUSE:Updates:SLE-Module-Live-Patching:15-SP7",
           "product_definition": {
             "name": "SLE-Module-Live-Patching_15-SP7",
-            "url": "https://build.example.invalid/fictional/38",
+            "url": "https://build.example.invalid/fictional/43",
             "type": "channel"
           }
         },
@@ -771,8 +860,402 @@
           "repository": "SUSE:Updates:SLE-Product-WE:15-SP7",
           "product_definition": {
             "name": "SLE-Product-WE_15-SP7",
-            "url": "https://build.example.invalid/fictional/39",
+            "url": "https://build.example.invalid/fictional/44",
             "type": "channel"
+          }
+        }
+      ],
+      "support_status": "General Support"
+    },
+    {
+      "codestream": {
+        "name": "SUSE:SLFO:1.1",
+        "url": "https://build.example.invalid/fictional/45",
+        "type": "SLFO"
+      },
+      "binary_packages": [
+        {
+          "name": "kernel-64kb-devel",
+          "source_package_name": "kernel-source",
+          "support_status": "UNKNOWN",
+          "divergence_by_product_id": {
+            "2696": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "UNKNOWN"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "aarch64",
+                "ppc64le",
+                "s390x",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "product": {
+            "id": 2698,
+            "friendly_name": "SUSE Linux Micro 6.1",
+            "cpe": "cpe:/o:suse:sl-micro:6.1",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro:6.1",
+          "product_definition": {
+            "name": "sle_micro",
+            "url": "https://build.example.invalid/fictional/46",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 2696,
+            "friendly_name": "SUSE Linux Micro Extras 6.1",
+            "cpe": "cpe:/o:suse:sl-micro-extras:6.1",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro-Extras:6.1",
+          "product_definition": {
+            "name": "sle_micro_extras",
+            "url": "https://build.example.invalid/fictional/47",
+            "type": "compose"
+          }
+        }
+      ],
+      "support_status": "General Support"
+    },
+    {
+      "codestream": {
+        "name": "SUSE:SLFO:1.2",
+        "url": "https://build.example.invalid/fictional/48",
+        "type": "SLFO"
+      },
+      "binary_packages": [
+        {
+          "name": "cluster-md-kmp-default",
+          "source_package_name": "kernel-source",
+          "support_status": "L3",
+          "divergence_by_product_id": {
+            "3315": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "L3"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "ppc64le",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            },
+            "4398": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "L3"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "ppc64le",
+                "s390x",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "product": {
+            "id": 4396,
+            "friendly_name": "SUSE Linux Enterprise Server - BCI 16.0",
+            "cpe": "cpe:/o:suse:sle-bci:16:16.0",
+            "support_status": "Missing"
+          },
+          "repository": "SUSE:Products:SLE-BCI:16.0",
+          "product_definition": {
+            "name": "bci",
+            "url": "https://build.example.invalid/fictional/49",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 3779,
+            "friendly_name": "SUSE Linux Enterprise Server 16.0",
+            "cpe": "cpe:/o:suse:sles:16:16.0:server",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-SLES:16.0",
+          "product_definition": {
+            "name": "sles",
+            "url": "https://build.example.invalid/fictional/50",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 4398,
+            "friendly_name": "SUSE Linux Enterprise Server High Availability Extension 16.0",
+            "cpe": "cpe:/o:suse:sle-ha:16:16.0",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-HA:16.0",
+          "product_definition": {
+            "name": "sles_ha",
+            "url": "https://build.example.invalid/fictional/51",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 3315,
+            "friendly_name": "SUSE Linux Enterprise Server for SAP applications 16.0",
+            "cpe": "cpe:/o:suse:sles:16:16.0:server-sap",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-SLES_SAP:16.0",
+          "product_definition": {
+            "name": "sles_sap",
+            "url": "https://build.example.invalid/fictional/52",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 4395,
+            "friendly_name": "SUSE Linux Micro 6.2",
+            "cpe": "cpe:/o:suse:sl-micro:6.2",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro:6.2",
+          "product_definition": {
+            "name": "sle_micro",
+            "url": "https://build.example.invalid/fictional/53",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 3792,
+            "friendly_name": "SUSE Linux Micro Extras 6.2",
+            "cpe": "cpe:/o:suse:sl-micro-extras:6.2",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro-Extras:6.2",
+          "product_definition": {
+            "name": "sle_micro_extras",
+            "url": "https://build.example.invalid/fictional/54",
+            "type": "compose"
+          }
+        }
+      ],
+      "support_status": "General Support"
+    },
+    {
+      "codestream": {
+        "name": "SUSE:SLFO:1.3",
+        "url": "https://build.example.invalid/fictional/55",
+        "type": "SLFO"
+      },
+      "binary_packages": [
+        {
+          "name": "cluster-md-kmp-64kb",
+          "source_package_name": "kernel-source",
+          "support_status": "L3",
+          "divergence_by_product_id": {
+            "3898": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "L3"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "aarch64",
+                "ppc64le",
+                "s390x",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "product": {
+            "id": 4397,
+            "friendly_name": "SUSE Linux Enterprise Server - BCI 16.1",
+            "cpe": "cpe:/o:suse:sle-bci:16:16.1",
+            "support_status": "Missing"
+          },
+          "repository": "SUSE:Products:SLE-BCI:16.1",
+          "product_definition": {
+            "name": "bci",
+            "url": "https://build.example.invalid/fictional/56",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 3901,
+            "friendly_name": "SUSE Linux Enterprise Server 16.1",
+            "cpe": "cpe:/o:suse:sles:16:16.1:server",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-SLES:16.1",
+          "product_definition": {
+            "name": "sles",
+            "url": "https://build.example.invalid/fictional/57",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 3898,
+            "friendly_name": "SUSE Linux Enterprise Server High Availability Extension 16.1",
+            "cpe": "cpe:/o:suse:sle-ha:16:16.1",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-HA:16.1",
+          "product_definition": {
+            "name": "sles_ha",
+            "url": "https://build.example.invalid/fictional/58",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 5218,
+            "friendly_name": "SUSE Linux Enterprise Server for NVIDIA 16.1",
+            "cpe": "cpe:/o:suse:sles:16:16.1:server-nvidia",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-SLES_NVIDIA:16.1",
+          "product_definition": {
+            "name": "sles_nvidia",
+            "url": "https://build.example.invalid/fictional/59",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 3902,
+            "friendly_name": "SUSE Linux Enterprise Server for SAP Applications 16.1",
+            "cpe": "cpe:/o:suse:sles:16:16.1:server-sap",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SLE-Product-SLES_SAP:16.1",
+          "product_definition": {
+            "name": "sles_sap",
+            "url": "https://build.example.invalid/fictional/60",
+            "type": "compose"
+          }
+        }
+      ],
+      "support_status": "General Support"
+    },
+    {
+      "codestream": {
+        "name": "SUSE:SLFO:Kernel:1.0",
+        "url": "https://build.example.invalid/fictional/61",
+        "type": "SLFO"
+      },
+      "binary_packages": [
+        {
+          "name": "kernel-64kb-devel",
+          "source_package_name": "kernel-source",
+          "support_status": "UNKNOWN",
+          "divergence_by_product_id": {
+            "2696": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "UNKNOWN"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "aarch64",
+                "ppc64le",
+                "s390x",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            },
+            "4394": {
+              "is_support_status_divergent": false,
+              "support_statuses_observed": [
+                "UNKNOWN"
+              ],
+              "is_architecture_divergent": false,
+              "architectures_observed": [
+                "aarch64",
+                "s390x",
+                "x86_64"
+              ],
+              "architectures_missing": []
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "product": {
+            "id": 2697,
+            "friendly_name": "SUSE Linux Micro 6.0",
+            "cpe": "cpe:/o:suse:sl-micro:6.0",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro:6.0",
+          "product_definition": {
+            "name": "sle_micro",
+            "url": "https://build.example.invalid/fictional/62",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 2698,
+            "friendly_name": "SUSE Linux Micro 6.1",
+            "cpe": "cpe:/o:suse:sl-micro:6.1",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro:6.1",
+          "product_definition": {
+            "name": "sle_micro",
+            "url": "https://build.example.invalid/fictional/63",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 4394,
+            "friendly_name": "SUSE Linux Micro Extras 6.0",
+            "cpe": "cpe:/o:suse:sl-micro-extras:6.0",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro-Extras:6.0",
+          "product_definition": {
+            "name": "sle_micro_extras",
+            "url": "https://build.example.invalid/fictional/64",
+            "type": "compose"
+          }
+        },
+        {
+          "product": {
+            "id": 2696,
+            "friendly_name": "SUSE Linux Micro Extras 6.1",
+            "cpe": "cpe:/o:suse:sl-micro-extras:6.1",
+            "support_status": "General Support"
+          },
+          "repository": "SUSE:Products:SL-Micro-Extras:6.1",
+          "product_definition": {
+            "name": "sle_micro_extras",
+            "url": "https://build.example.invalid/fictional/65",
+            "type": "compose"
           }
         }
       ],

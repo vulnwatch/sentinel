@@ -22,8 +22,14 @@ maintenance process type `SLE_15` to `IBS` (#1318). They keep the
 properties established by #780 after `tools/smelt#1465`: every SLFO
 codestream is typed `SLFO` and resolved only through compose. Compared
 with the 2026-10-12 captures, `ibs_only` (formerly `sle15_only`) differs
-only in that rename, `not_found` and `case_variant` are identical, and the
-other captures also reflect upstream catalog changes. Every URL-valued
+only in that rename, `not_found` is identical, and the other captures
+also reflect upstream catalog changes. `reactive_ltss` (`kernel-source`),
+`case_variant` (`Kernel-Source`), and `link_only` (`kernel-default`) were
+captured on 2026-12-09 (SMELT v3.102.0), after `tools/smelt#1483` and
+`tools/smelt#1523` resolved every link-only IBS package to its source
+package (#953): a link-only name is no longer a maintained source package,
+and `kernel-default` was answered with HTTP 200 and an empty `data`
+array. Every URL-valued
 string (`codestream.url`, `product_definition.url`) was replaced with a
 fictional `build.example.invalid` URL, and the unconsumed `binary_packages`
 array was trimmed to its first element per entry. Codestream names, Product CPEs,
@@ -125,7 +131,11 @@ MAINTAINED_SUCCESS_FIXTURES = ("ibs_only", "slfo_only", "mixed", "reactive_ltss"
 
 MAINTAINED_NOT_FOUND_FIXTURES = ("not_found", "case_variant")
 """Sanitized live HTTP 404 responses: an unknown package and a case
-variant (`Kernel-Default`) of a known one."""
+variant (`Kernel-Source`) of a known one."""
+
+MAINTAINED_EMPTY_FIXTURE = "link_only"
+"""The live HTTP 200 response with an empty `data` array for a link-only
+IBS package (`kernel-default`) that SMELT resolves to its source package."""
 
 
 def load_maintained_fixture(name: str) -> Any:
