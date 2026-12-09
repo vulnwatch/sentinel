@@ -47,7 +47,6 @@ from pydantic import MISSING
 from redis.exceptions import RedisError
 from sqlalchemy import (
     ColumnElement,
-    Select,
     and_,
     delete,
     exists,
@@ -56,7 +55,7 @@ from sqlalchemy import (
     or_,
     select,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.interfaces import LoaderOption
@@ -902,20 +901,29 @@ def _profile_relationship_options() -> tuple[LoaderOption, ...]:
     )
 
 
-def _user_profile_query(user_id: UUID) -> Select[User]:
+async def _find_user_profile(session: AsyncSession, user_id: UUID) -> User | None:
     """Select one `User` with the complete profile's relationships eagerly
-    populated.
+    populated, or `None` when no User has `user_id`.
 
-    `populate_existing` refreshes an identity-map copy and its loaded
-    collections, so a profile read after a flushed role mutation never
-    serves a stale `roles` collection. Callers flush before loading.
+    An identity-map copy of the User first has only `roles` and `manager`
+    expired, so the eager loaders repopulate them from the database and a
+    profile read after a flushed mutation never serves a stale collection
+    or manager. Callers flush before loading.
+
+    The statement deliberately does not use `populate_existing`: the nested
+    load of the role assigners inherits it, and a role assigned by the
+    profile's own User (an administrator changing their own roles) would
+    then repopulate the root User from that nested load and reset its
+    just-loaded `roles` and `manager` to unloaded, so serialization would
+    attempt a lazy load (issue #1458).
     """
-    return (
-        select(User)
-        .where(User.id == user_id)
-        .options(*_profile_relationship_options())
-        .execution_options(populate_existing=True)
+    cached = session.identity_map.get(session.identity_key(User, user_id))
+    if cached is not None:
+        session.expire(cached, ["roles", "manager"])
+    statement = (
+        select(User).where(User.id == user_id).options(*_profile_relationship_options())
     )
+    return (await session.execute(statement)).scalar_one_or_none()
 
 
 async def _load_user_profile(session: AsyncSession, user_id: UUID) -> User:
@@ -923,7 +931,10 @@ async def _load_user_profile(session: AsyncSession, user_id: UUID) -> User:
     `manager` eagerly populated, for API profile serialization after a
     lifecycle mutation (see `docs/features/identity/user-service.md`,
     Mutation Result Types)."""
-    return (await session.execute(_user_profile_query(user_id))).scalar_one()
+    user = await _find_user_profile(session, user_id)
+    if user is None:
+        raise NoResultFound(f"No User with id {user_id}")
+    return user
 
 
 async def create_user(
@@ -1635,9 +1646,7 @@ async def update_roles(
     resolved_remove = remove_set - add_set
 
     if not resolved_add and not resolved_remove:
-        profile = (
-            await session.execute(_user_profile_query(user_id))
-        ).scalar_one_or_none()
+        profile = await _find_user_profile(session, user_id)
         if profile is None:
             raise UserNotFoundError()
         return RoleUpdateResult(user=profile, added_roles=[], removed_roles=[])

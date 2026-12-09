@@ -1628,6 +1628,52 @@ def test_show_renders_roles_manager_and_absent_values(
     assert f"Manager:      {manager_username}" in output
 
 
+@pytest.mark.integration
+def test_show_renders_a_user_holding_a_self_assigned_role(
+    monkeypatch: pytest.MonkeyPatch,
+    cli_session_factory: async_sessionmaker[AsyncSession],
+    cleanup_users_by_username: Callable[..., None],
+) -> None:
+    """Regression (issue #1458): a role whose `assigned_by` is the user
+    itself, as an administrator adding a role to their own account through
+    the API records, leaves the rendered profile complete."""
+    _inject_session_factory(monkeypatch, cli_session_factory)
+    manager_username = "clishowselfmanager"
+    username = "clishowselfassigned"
+    cleanup_users_by_username(manager_username, username)
+    manager = asyncio.run(
+        _create_user_directly(cli_session_factory, username=manager_username)
+    )
+    user = asyncio.run(
+        _create_user_directly(
+            cli_session_factory,
+            username=username,
+            manager_id=manager.id,
+            roles=[(Role.ADMIN, "_manual")],
+        )
+    )
+
+    async def _self_assign() -> None:
+        async with cli_session_factory() as db:
+            db.add(
+                UserRole(
+                    user_id=user.id,
+                    role=Role.VULNERABILITY_ANALYST.value,
+                    assigned_by=user.id,
+                )
+            )
+            await db.commit()
+
+    asyncio.run(_self_assign())
+
+    result = _invoke(["manage-user", "show", "--username", username])
+    assert result.exit_code == 0, result.output
+    assert "Roles:        admin (manual), vulnerability_analyst (manual)" in (
+        result.stdout
+    )
+    assert f"Manager:      {manager_username}" in result.stdout
+
+
 # ---------------------------------------------------------------------------
 # Integration: set-password
 # ---------------------------------------------------------------------------

@@ -727,6 +727,27 @@ class TestGetUser:
         assert response.status_code == 200
         assert response.json()["data"]["bot"] is True
 
+    async def test_entry_of_a_user_holding_a_self_assigned_role(
+        self,
+        authenticated_client: AsyncClient,
+        user_factory: Callable[..., Awaitable[User]],
+        user_role_factory: Callable[..., Awaitable[UserRole]],
+    ) -> None:
+        """Regression (issue #1458): a role whose `assigned_by` is the user
+        itself, as an administrator adding a role to their own account
+        records, does not break the profile load."""
+        user = await user_factory(username="selfassigneddirectory")
+        await user_role_factory(
+            user_id=user.id,
+            role=Role.VULNERABILITY_ANALYST.value,
+            assigned_by=user.id,
+        )
+
+        response = await authenticated_client.get(f"/api/v1/users/{user.username}")
+
+        assert response.status_code == 200
+        assert response.json()["data"]["roles"] == ["vulnerability_analyst"]
+
     async def test_resolves_by_exact_username(
         self,
         authenticated_client: AsyncClient,
@@ -1245,6 +1266,48 @@ class TestGetUserAdmin:
         response = await admin_client.get("/api/v1/admin/users/no-such-user")
         assert response.status_code == 404
         assert response.json()["code"] == "USER_NOT_FOUND"
+
+    async def test_role_assigned_by_the_user_itself_is_rendered(
+        self,
+        admin_client: AsyncClient,
+        user_factory: Callable[..., Awaitable[User]],
+        user_role_factory: Callable[..., Awaitable[UserRole]],
+    ) -> None:
+        """Regression (issue #1458): `roles[].assigned_by` may reference the
+        profile's own user, as for a role an administrator assigned to
+        their own account."""
+        manager = await user_factory(username="selfassignedmanager")
+        user = await user_factory(
+            username="selfassignedprofile",
+            full_name="Self Assigned",
+            manager_id=manager.id,
+        )
+        await user_role_factory(user_id=user.id, role=Role.ADMIN.value)
+        await user_role_factory(
+            user_id=user.id,
+            role=Role.VULNERABILITY_ANALYST.value,
+            assigned_by=user.id,
+        )
+
+        response = await admin_client.get(f"/api/v1/admin/users/{user.id}")
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["manager"]["id"] == str(manager.id)
+        assert [(entry["role"], entry["assigned_by"]) for entry in data["roles"]] == [
+            ("admin", None),
+            (
+                "vulnerability_analyst",
+                {
+                    "id": str(user.id),
+                    "username": "selfassignedprofile",
+                    "full_name": "Self Assigned",
+                    "active": True,
+                    "bot": False,
+                    "avatar_url": None,
+                },
+            ),
+        ]
 
     async def test_manager_and_roles_are_fully_rendered(
         self,
@@ -2137,6 +2200,33 @@ class TestUpdateUserAdmin:
         )
         assert response.status_code == 404
         assert response.json()["code"] == "USER_NOT_FOUND"
+
+    async def test_target_holding_a_self_assigned_role_is_updated(
+        self,
+        admin_user_and_client: tuple[User, AsyncClient],
+        user_factory: Callable[..., Awaitable[User]],
+        user_role_factory: Callable[..., Awaitable[UserRole]],
+    ) -> None:
+        """Regression (issue #1458): the profile of another user that holds
+        a role they assigned themself loads after the mutation."""
+        _admin, client = admin_user_and_client
+        target = await user_factory(username="patchselfassigned")
+        await user_role_factory(
+            user_id=target.id,
+            role=Role.VULNERABILITY_ANALYST.value,
+            assigned_by=target.id,
+        )
+
+        response = await client.patch(
+            f"/api/v1/admin/users/{target.id}", json={"full_name": "Renamed Example"}
+        )
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["full_name"] == "Renamed Example"
+        assert [
+            (entry["role"], entry["assigned_by"]["id"]) for entry in data["roles"]
+        ] == [("vulnerability_analyst", str(target.id))]
 
     async def test_resolves_by_uuid_and_username_to_same_target(
         self,
