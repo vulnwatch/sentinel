@@ -1126,7 +1126,14 @@ attribute it exposes.
     `<binaries>` group that ships it (SMELT source). A package that later
     codestreams inherit through a project link is therefore reported in its
     origin codestream, which is also the codestream named by the package's IBS
-    maintenance requests (verified live on 2026-10-14). With Reactive LTSS
+    maintenance requests (verified live on 2026-10-14). The package that a
+    channel names is resolved to the package that holds its sources: a
+    link-only package, whose only file is a `_link` to another package of
+    the same project (for example the kernel flavor `kernel-default`, linked
+    to `kernel-source`), is reported under that source package and is not a
+    maintained source package itself; links to another project are not
+    followed (SMELT source, `tools/smelt#1483`; verified live on 2026-12-09
+    for every IBS codestream of the maintained sweep). With Reactive LTSS
     explicitly requested
     (`include_reactive_ltss=true`), SMELT also exposes selected records
     located in `SUSE:Channels:EOL`, but only when the linked Product has an

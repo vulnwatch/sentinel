@@ -1381,7 +1381,14 @@ non-paginated JSend envelope.
   of codestream entries.
 - A successful response with an empty `data` array (`{"status": "success",
   "data": []}`) is treated as package-not-found. This covers packages known
-  to SMELT but currently maintained in zero codestreams.
+  to SMELT but currently maintained in zero codestreams, including a
+  link-only IBS package (one whose only file is a `_link` to another
+  package of the same project, such as the kernel flavor `kernel-default`,
+  which returned an empty `data` array on 2026-12-09): SMELT attributes its
+  binaries and Products to the source package that holds its sources
+  (`kernel-source`) and does not resolve the alias at query time. A
+  link-only name that SMELT does not know at all returns the HTTP 404
+  response below.
 - A package-not-found response arrives with HTTP status 404 and body
   `{"status": "error", "data": "Package X not found"}`.
 - Both package-not-found cases map to `PackageNotFoundInSmeltError`.
@@ -1400,7 +1407,7 @@ non-paginated JSend envelope.
   any body that cannot be parsed as JSON, any unrecognized `status` field, or
   any entry-validation failure maps to `SmeltUnavailableError`.
 - Live verification confirmed that the package-name path segment is
-  case-sensitive: canonical `kernel-default` returned results, while case
+  case-sensitive: canonical `kernel-source` returned results, while case
   variants returned the error envelope. Sentinel does not normalize
   package-name case before constructing the request.
 

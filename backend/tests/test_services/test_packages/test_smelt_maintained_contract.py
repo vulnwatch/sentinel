@@ -6,17 +6,20 @@ Consumed fields, Single authoritative representation) and
 docs/data-sources.md (SMELT, Contract characteristics, Source semantics),
 verified against sanitized live responses captured anonymously from the
 default `SMELT_API_URL` on 2026-11-16, after `tools/smelt#1465` and the
-`tools/smelt#1499` rename of `SLE_15` to `IBS` (docs/conventions.md,
-External Integration Contract Verification). Every field the client
-validates or consumes is asserted for name, nesting, type, and nullability.
+`tools/smelt#1499` rename of `SLE_15` to `IBS`, and on 2026-12-09, after
+`tools/smelt#1483` and `tools/smelt#1523` resolved link-only IBS packages
+to their source packages (docs/conventions.md, External Integration
+Contract Verification). Every field the client validates or consumes is
+asserted for name, nesting, type, and nullability.
 
 The fixtures cover an IBS-only package, an SLFO-only package, a package
 with both maintenance processes, a package with Reactive LTSS targets
-(proving `include_reactive_ltss=true`), an unknown package, and a case
-variant of a known package (both HTTP 404). Not observable live, and
-therefore covered by the client unit tests only: the `SLFO_IBS` and
-`UNKNOWN` maintenance processes, HTTP 200 with an empty `data`, and an
-absent, null, or empty `product.friendly_name`.
+(`kernel-source`, proving `include_reactive_ltss=true`), an unknown
+package, a case variant of a known package (both HTTP 404), and a
+link-only package (`kernel-default`, HTTP 200 with an empty `data`). Not
+observable live, and therefore covered by the client unit tests only: the
+`SLFO_IBS` and `UNKNOWN` maintenance processes, and an absent, null, or
+empty `product.friendly_name`.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from typing import Any
 import pytest
 
 from tests.support.smelt import (
+    MAINTAINED_EMPTY_FIXTURE,
     MAINTAINED_NOT_FOUND_FIXTURES,
     MAINTAINED_SUCCESS_FIXTURES,
     load_maintained_fixture,
@@ -207,9 +211,24 @@ class TestNotFoundEnvelope:
 
 
 @pytest.mark.unit
+class TestEmptySuccessEnvelope:
+    def test_link_only_package_is_jsend_success_with_empty_array_data(
+        self,
+    ) -> None:
+        body = load_maintained_fixture(MAINTAINED_EMPTY_FIXTURE)
+
+        assert body == {"status": "success", "data": []}
+
+
+@pytest.mark.unit
 class TestSanitization:
     @pytest.mark.parametrize(
-        "name", [*MAINTAINED_SUCCESS_FIXTURES, *MAINTAINED_NOT_FOUND_FIXTURES]
+        "name",
+        [
+            *MAINTAINED_SUCCESS_FIXTURES,
+            *MAINTAINED_NOT_FOUND_FIXTURES,
+            MAINTAINED_EMPTY_FIXTURE,
+        ],
     )
     def test_fixture_retains_no_real_url_or_email(self, name: str) -> None:
         for value in _strings(load_maintained_fixture(name)):
