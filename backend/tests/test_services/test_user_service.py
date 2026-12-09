@@ -3978,6 +3978,57 @@ class TestGetUser:
 
         _assert_role_assigners_loaded(result, assigner.id)
 
+    async def test_self_assigned_role_keeps_the_profile_loaded(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        user_role_factory: Callable[..., Awaitable[UserRole]],
+    ) -> None:
+        """Regression (issue #1458): loading the assigner of a role whose
+        `assigned_by` is the profile's own user must not unload that
+        user's `roles` or `manager` (user-service.md, Mutation Result
+        Types). Identifier resolution places the user in the session
+        first; `get_user_by_username()` covers a user that is not."""
+        manager = await user_factory()
+        user = await user_factory(manager_id=manager.id)
+        await user_role_factory(user_id=user.id, assigned_by=user.id)
+
+        result = await get_user(db_session, str(user.id))
+
+        _assert_self_assigned_profile_loaded(result, manager.id)
+
+    async def test_reloads_roles_and_manager_changed_after_they_were_loaded(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        user_role_factory: Callable[..., Awaitable[UserRole]],
+    ) -> None:
+        """A profile read after a flushed change never serves the `roles`
+        and `manager` already loaded in the session (user-service.md,
+        Mutation Result Types): here a role row and
+        `manager_id` change through foreign keys only, leaving the loaded
+        relationships stale until the read."""
+        first_manager = await user_factory()
+        second_manager = await user_factory()
+        user = await user_factory(manager_id=first_manager.id)
+        await user_role_factory(user_id=user.id, role=Role.ADMIN.value)
+        loaded = await get_user(db_session, str(user.id))
+        assert loaded.manager is first_manager
+        assert len(loaded.roles) == 1
+
+        db_session.add(UserRole(user_id=user.id, role=Role.VULNERABILITY_ANALYST.value))
+        loaded.manager_id = second_manager.id
+        await db_session.flush()
+
+        result = await get_user(db_session, str(user.id))
+
+        assert result is loaded
+        assert result.manager is second_manager
+        assert sorted(user_role.role for user_role in result.roles) == [
+            Role.ADMIN.value,
+            Role.VULNERABILITY_ANALYST.value,
+        ]
+
     async def test_unknown_uuid_raises_not_found(
         self, db_session: AsyncSession
     ) -> None:
@@ -4000,6 +4051,20 @@ def _assert_role_assigners_loaded(user: User, assigner_id: uuid.UUID) -> None:
     (user_role,) = user.roles
     assert user_role.assigning_user is not None
     assert user_role.assigning_user.id == assigner_id
+
+
+def _assert_self_assigned_profile_loaded(user: User, manager_id: uuid.UUID) -> None:
+    """The complete profile of a user whose only role it assigned itself:
+    `roles` and `manager` loaded, and the role's assigning user is the
+    profile's own `User` (issue #1458)."""
+    unloaded = inspect(user).unloaded
+    assert "roles" not in unloaded
+    assert "manager" not in unloaded
+    (user_role,) = user.roles
+    assert "assigning_user" not in inspect(user_role).unloaded
+    assert user_role.assigning_user is user
+    assert user.manager is not None
+    assert user.manager.id == manager_id
 
 
 def _letter_leading_uuid() -> uuid.UUID:
@@ -4029,6 +4094,24 @@ class TestGetUserByUsername:
         assert result.manager is not None
         assert result.manager.id == manager.id
         assert len(result.roles) == 1
+
+    async def test_self_assigned_role_keeps_the_profile_loaded(
+        self,
+        db_session: AsyncSession,
+        user_factory: Callable[..., Awaitable[User]],
+        user_role_factory: Callable[..., Awaitable[UserRole]],
+    ) -> None:
+        """Regression (issue #1458): the lookup selects only the user's id,
+        so with an empty session the profile query loads the user for the
+        first time, the state in which `manage-user show` reads it."""
+        manager = await user_factory()
+        user = await user_factory(username="byname.selfassigned", manager_id=manager.id)
+        await user_role_factory(user_id=user.id, assigned_by=user.id)
+        db_session.expunge_all()
+
+        result = await get_user_by_username(db_session, "byname.selfassigned")
+
+        _assert_self_assigned_profile_loaded(result, manager.id)
 
     @pytest.mark.parametrize("letter_leading_id", [True, False])
     async def test_existing_user_uuid_raises_not_found(

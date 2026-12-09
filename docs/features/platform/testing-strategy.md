@@ -4242,8 +4242,9 @@ or identity audit validation are affected, tests MUST cover:
 - every response that returns the complete user profile, the list and detail
   reads and the administrator mutation responses alike, renders
   `roles[].assigned_by` as the complete user reference of the administrator
-  who assigned a role through the API and as `null` for a role assigned
-  through the CLI
+  who assigned a role through the API, including a role that an
+  administrator assigned to their own account, and as `null` for a role
+  assigned through the CLI
 - every API accepting a user identifier exercises both UUID and username, and
   route handlers delegate user reads to `user_service` rather than executing
   ORM queries directly

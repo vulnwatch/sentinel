@@ -1399,3 +1399,38 @@ class TestUpdateRolesTransactionality:
         }
         assert result.user.manager is not None
         assert result.user.manager.id == manager.id
+
+    async def test_self_actor_result_user_has_roles_and_manager_loaded(
+        self,
+        db_session: AsyncSession,
+        user_factory: UserFactory,
+        user_role_factory: UserRoleFactory,
+    ) -> None:
+        """Regression (issue #1458): an actor adding a role to their own
+        account records themself as `assigned_by` (Business Rule 1); the
+        returned profile still has `roles`, each assigner, and `manager`
+        loaded."""
+        manager = await user_factory(username="dave.manager")
+        admin = await user_factory(username="alice.admin", manager_id=manager.id)
+        await user_role_factory(user_id=admin.id, role=_ADMIN)
+
+        result = await update_roles(
+            db_session,
+            admin.id,
+            add=[Role.VULNERABILITY_ANALYST],
+            acting_user_id=admin.id,
+        )
+
+        assert result.added_roles == [Role.VULNERABILITY_ANALYST]
+        unloaded = inspect(result.user).unloaded
+        assert "roles" not in unloaded
+        assert "manager" not in unloaded
+        assigners = {
+            user_role.role: user_role.assigning_user for user_role in result.user.roles
+        }
+        assert assigners == {_ADMIN: None, _VA: result.user}
+        assert result.user.manager is not None
+        assert result.user.manager.id == manager.id
+        assert await _identity_events(db_session, admin.id) == [
+            _added(admin.id, admin.id, "vulnerability_analyst")
+        ]

@@ -581,6 +581,72 @@ class TestSelfAdminGuard:
 
 
 # ---------------------------------------------------------------------------
+# Own account (regression: issue #1458)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.e2e
+class TestOwnAccount:
+    """An administrator changing their own manual roles records themself
+    as `assigned_by` (user-service.md, `update_roles()`, Business Rule 1),
+    so the returned profile contains a role assigned by its own user."""
+
+    async def test_adding_a_role_to_oneself_returns_the_profile_and_persists(
+        self,
+        admin_user_and_client: tuple[User, AsyncClient],
+        db_session: AsyncSession,
+    ) -> None:
+        admin, client = admin_user_and_client
+
+        response = await client.post(
+            _url(admin.username), json={"add": ["vulnerability_analyst"]}
+        )
+
+        assert response.status_code == 200
+        assert _profile_roles(response.json()) == [
+            ("admin", "_manual", None),
+            ("vulnerability_analyst", "_manual", str(admin.id)),
+        ]
+        assert response.json()["data"]["roles"][1]["assigned_by"] == {
+            "id": str(admin.id),
+            "username": admin.username,
+            "full_name": admin.full_name,
+            "active": True,
+            "bot": False,
+            "avatar_url": None,
+        }
+        assert await _origins(db_session, admin.id) == {
+            (Role.ADMIN.value, "_manual", None),
+            (Role.VULNERABILITY_ANALYST.value, "_manual", admin.id),
+        }
+        assert await _identity_events(db_session, admin.id) == [
+            ("role_added", admin.id, None, "vulnerability_analyst", None)
+        ]
+
+    async def test_no_op_on_own_profile_with_a_self_assigned_role(
+        self,
+        admin_user_and_client: tuple[User, AsyncClient],
+        user_role_factory: Factory,
+        db_session: AsyncSession,
+    ) -> None:
+        admin, client = admin_user_and_client
+        await user_role_factory(
+            user_id=admin.id,
+            role=Role.VULNERABILITY_ANALYST.value,
+            assigned_by=admin.id,
+        )
+
+        response = await client.post(_url(admin.id), json={})
+
+        assert response.status_code == 200
+        assert _profile_roles(response.json()) == [
+            ("admin", "_manual", None),
+            ("vulnerability_analyst", "_manual", str(admin.id)),
+        ]
+        assert await _identity_events(db_session, admin.id) == []
+
+
+# ---------------------------------------------------------------------------
 # Complete, deterministically ordered profile
 # ---------------------------------------------------------------------------
 
