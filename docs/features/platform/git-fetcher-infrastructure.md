@@ -1469,7 +1469,8 @@ above.
     Rules). It never runs on the first-run branch, whose clone has
     ingested no CVE. A CVE whose delta item step 10 processed has a row of
     this source when the hook runs, so a correct hook does not return it,
-    with two exceptions that change no data: a delta file missing at `HEAD`
+    with two harmless exceptions, in which the same record is read again
+    idempotently: a delta file missing at `HEAD`
     (step 10b) writes no row, so the same run may select its CVE again and
     record it as `missing`, a second selected unit of the run; and a failed
     isolated status write of step 10e leaves no row. The step has no time
@@ -1765,7 +1766,8 @@ Contract:
   that the step fits a run beside its delta.
 - A CVE that has a `CVESource` row of this fetcher's source must not be
   returned: every backfilled CVE gets one (step 11b), so each CVE is
-  backfilled at most once unless its row disappears, and the delta, the
+  backfilled at most once unless its status write failed (step 11b), and
+  the delta, the
   failure retry (`docs/features/platform/cve-source-failure-retry.md`), and
   on-demand fetches own the CVEs that have one.
 - It records no `FetcherRun` metric; the template records the outcome of
