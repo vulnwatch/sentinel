@@ -91,7 +91,7 @@ awareness of new vulnerabilities.
   `shortName` of its CNA container) identifies its CNA; the first run of
   `sync_mitre_cves` reads it from every record of the repository to create
   the CNA rows (`cna.md`, Initial Population), and later runs read the
-  record of every CVE with a Ticket that it never ingested
+  record of every CVE with a Ticket that has no `mitre` source status
   (`cve-sync-mitre.md`, Record Backfill)
 - **Access**: `cvelistV5` GitHub repository
   (`https://github.com/CVEProject/cvelistV5.git`, bare clone + fetch).
@@ -1538,7 +1538,7 @@ feature documentation (not its implementation status):
 | Fetcher | Source | Schedule | Auth | Rate Limits | Data Ingested | Spec | Spec Status |
 |---------|--------|----------|------|-------------|---------------|------|-------------|
 | `sync_nvd_cves` | NVD | Every 6 hours | API key (free, optional) | Without key: 5 req/30s; with key: 50 req/30s | CVE records, CVSS (NVD's own and CNA/ADP assessments), CWE, CPE applicability statements, references | [cve-sync-nvd.md](features/tickets/cve-sync-nvd.md#fetcher-definition) | Complete |
-| `sync_mitre_cves` | MITRE cvelistV5 (Git) | Every hour at minute 5 (`5 * * * *`) | None | None (bare clone + fetch) | CVE records, the CNA owner of each record, all ADP data (affected versions, CVSS), CISA-specific (SSVC, KEV, CWE), references; on its first run, the CNA rows of every record owner; on later runs, also the records of the CVEs with a Ticket that it never ingested (Record Backfill) | [cve-sync-mitre.md](features/tickets/cve-sync-mitre.md#fetcher-definition) | Complete |
+| `sync_mitre_cves` | MITRE cvelistV5 (Git) | Every hour at minute 5 (`5 * * * *`) | None | None (bare clone + fetch) | CVE records, the CNA owner of each record, all ADP data (affected versions, CVSS), CISA-specific (SSVC, KEV, CWE), references; on its first run, the CNA rows of every record owner; on later runs, also the records of the CVEs with a Ticket that have no `mitre` source status (Record Backfill) | [cve-sync-mitre.md](features/tickets/cve-sync-mitre.md#fetcher-definition) | Complete |
 | `sync_mitre_cnas` | CVE Program CNA List | Daily at 07:00 UTC (`0 7 * * *`) | None | Unpublished GitHub limits for unauthenticated requests; one request per run | Organization names, CNA types, and plain-text scopes of the existing CNA rows, matched by short name | [cna.md](features/tickets/cna.md#fetcher-sync_mitre_cnas) | Complete |
 | `sync_redhat_cves` | Red Hat Security Data | Daily at 03:00 UTC | None | Undocumented; Sentinel uses 2s delay between requests | CVSS Red Hat, CWE, references, package-name candidates | [cve-sync-redhat.md](features/tickets/cve-sync-redhat.md#fetcher-definition) | Complete |
 | `sync_smelt_products` | SMELT | Daily at 01:00 UTC | None | N/A (internal) | Product catalog and repository mappings; dispatches active-ticket Product catalog backfill when Products become newly current | [product-catalog.md](features/packages/product-catalog.md#fetcher-sync_smelt_products) | Complete |

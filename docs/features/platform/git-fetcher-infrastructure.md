@@ -162,8 +162,9 @@ with how `run()` already manages metrics (`items_succeeded`,
 ## Empty Delta
 
 If `git fetch` succeeds but the delta contains zero files matching
-the fetcher's filter (no CVE files changed), the run completes with
-`status = success`, zero metrics, and the cursor advances to the new
+the fetcher's filter (no CVE files changed), and the record backfill
+(Template Method: `execute()`, step 11) selects no CVE, the run completes
+with `status = success`, zero metrics, and the cursor advances to the new
 HEAD SHA. This is the normal case during low-activity periods.
 
 ## First-Run Detection
@@ -1432,13 +1433,13 @@ above.
     the loop of step 10, which has committed the outcome of every delta
     item:
     a. **Selection**: call `select_backfill_cve_ids(session)` (see "Hook
-       Methods"). The default returns an empty list, and the step then does
-       nothing else. Otherwise end the read transaction of the hook with
-       `session.rollback()` before the first item; the hook writes nothing.
-    b. **Items**: for each returned CVE-ID, in the returned order, while the
-       time budget of step 11c allows, call `fetch_single(cve_id, session)`
-       (Default `fetch_single()` Implementation), then `await
-       session.flush()`, inside the per-item error boundary of step 10:
+       Methods"), then end its read transaction with `session.rollback()`,
+       whatever it returned; the hook writes nothing. When it returned an
+       empty list, as the default does, the step does nothing else.
+    b. **Items**: for each returned CVE-ID, in the returned order, call
+       `fetch_single(cve_id, session)` (Default `fetch_single()`
+       Implementation), then `await session.flush()`, inside the per-item
+       error boundary of step 10:
        - cancellation, `SoftTimeLimitExceeded`, and `MemoryError` are
          re-raised as in step 10d;
        - `CVENotInSource` (no candidate path exists at `HEAD`): call
@@ -1454,32 +1455,30 @@ above.
        Each returned CVE-ID is one selected work unit, with the outcome and
        effect metrics of a delta unit, and it reaches exactly one terminal
        outcome. After it, the CVE has a `CVESource` row of this source
-       (`success`, `missing`, or `failure`); a commit failure of step 10f
-       leaves none and propagates as in step 10f.
-    c. **Time budget**: when `self.config` is not `None`, an item starts
-       only when the soft time limit minus the time elapsed since the start
-       of `execute()`, computed as in step 13a, is at least the Maintenance
-       timeout plus the margin of step 13a. Otherwise the backfill stops, and
-       the bounded WARNING `git_record_backfill_stopped` (`fetcher_name`,
-       `remaining_items`, the returned CVE-IDs not started) is logged. The
-       backfill therefore never prevents the cursor of step 12 or the
-       maintenance of step 13, and a CVE that it did not start keeps no row
-       of this source, so a later run selects it again.
-    d. **Log**: when the hook returned at least one CVE-ID, log the INFO
+       (`success`, `missing`, or `failure`), except when the isolated status
+       write itself fails, which `_isolated_status_commit()` logs and
+       suppresses; a later run then selects the CVE again. A commit failure of
+       step 10f propagates as in step 10f.
+    c. **Log**: when the hook returned at least one CVE-ID, log the INFO
        `git_record_backfill_completed` with `fetcher_name`, `selected` (the
-       CVE-IDs returned), `processed` (those that reached a terminal
-       outcome), and `duration_seconds` of the step. It carries no CVE-ID
-       and no upstream value.
+       number of CVE-IDs returned), and `duration_seconds` of the step. It
+       carries no CVE-ID and no upstream value.
 
     The step reads the clone only through `fetch_single()`, which reads
     `HEAD` with `show_file()` and never modifies the clone (Concurrency
     Rules). It never runs on the first-run branch, whose clone has
-    ingested no CVE. A CVE whose delta item step 10 processed already has a
-    row of this source when the hook runs, so a correct hook does not
-    return it. An exception of the hook itself propagates to
-    `BaseFetcher.run()`: the run fails and its cursor does not advance,
-    while the delta items stay committed and are processed again,
-    idempotently, by the next run.
+    ingested no CVE. A CVE whose delta item step 10 processed has a row of
+    this source when the hook runs, so a correct hook does not return it,
+    with two exceptions that change no data: a delta file missing at `HEAD`
+    (step 10b) writes no row, so the same run may select its CVE again and
+    record it as `missing`, a second selected unit of the run; and a failed
+    isolated status write of step 10e leaves no row. The step has no time
+    budget of its own: the override bounds the number of CVE-IDs, and a soft
+    time limit that fires during it ends the run as during step 10, whose
+    committed items the next run processes again, idempotently (Operational:
+    large delta convergence). An exception of the hook itself propagates to
+    `BaseFetcher.run()` in the same way: the run fails and its cursor does
+    not advance.
 12. Set cursor to `{"sha": head_sha, "committed_at": head_date}`
 13. **Clone maintenance** — only when step 4b fetched (a run that did not
     fetch added no pack):
@@ -1530,8 +1529,7 @@ stale/inapplicable and therefore permits cursor advancement. The CVE-IDs of the
 record backfill (step 11) are selected units of the same run: a backfilled CVE
 without a record at HEAD succeeds as `missing`, and one whose processing fails
 counts as failed. An empty selected set also succeeds and advances. Filtered
-paths, deduplication losers, and backfill CVE-IDs that the time budget did not
-start never enter this decision.
+paths and deduplication losers never enter this decision.
 
 **Infrastructure errors**: the template method catches all known
 infrastructure exceptions and wraps them in `FetcherError` with a
@@ -1595,7 +1593,8 @@ deletion row applies: its message replaces the corruption message.
 the next scheduled run's re-clone, this source's `fetch_single()` finds the
 clone absent and raises `RuntimeError`. Its independently dispatched task fails
 without affecting other source tasks. This window lasts at most one
-scheduling interval (typically hours). The trade-off is accepted:
+scheduling interval (one hour by default for both Git fetchers). The
+trade-off is accepted:
 immediate self-healing of corruption outweighs temporary
 `fetch_single()` unavailability for one source.
 
@@ -1762,8 +1761,8 @@ Contract:
   nothing, acquires no lock, and never commits; the template ends its read
   transaction (step 11a).
 - Every returned value is a canonical CVE-ID of a CVE that exists in
-  Sentinel, each at most once. The override bounds the number of values; the
-  time budget of step 11c may stop the template before the last one.
+  Sentinel, each at most once. The override bounds the number of values, so
+  that the step fits a run beside its delta.
 - A CVE that has a `CVESource` row of this fetcher's source must not be
   returned: every backfilled CVE gets one (step 11b), so each CVE is
   backfilled at most once unless its row disappears, and the delta, the
@@ -1779,9 +1778,10 @@ override backfills nothing. It is never called on the first-run branch.
 Tests of the template cover: no call on the first-run branch; the default,
 which leaves the run unchanged; each outcome of step 11b and its metrics,
 including the status written for `missing` and `failure` and a commit
-failure; whole-run signals; the time budget of step 11c and its WARNING; the
-INFO of step 11d; an exception of the hook; and the run status and cursor of
-a run whose only selected units are backfill CVE-IDs.
+failure; the end of the read transaction after an empty and a non-empty
+selection; whole-run signals; the INFO of step 11c; an exception of the hook;
+and the run status and cursor of a run whose only selected units are backfill
+CVE-IDs.
 
 ## Default `fetch_single()` Implementation
 
@@ -1808,7 +1808,9 @@ Concrete subclasses inherit it automatically (no override needed).
       `cve_id` (as in step 3), and `cause` (the exception class name;
       never the path or git's stderr), retain only local candidate
       failure state, and continue to the next candidate path. Do not call
-      `record_failed()`; single-item invocation has no `FetcherRun`
+      `record_failed()`: an on-demand or catch-up invocation has no
+      `FetcherRun`, and in the record backfill (`execute()` step 11) the
+      template records the outcome of the whole item
    c. If content is not `None` (file found): return the result of
        `process_item(path, content, session)` (`CVEFetchResult`)
 5. After all candidate paths exhausted:
@@ -1848,10 +1850,11 @@ which is idempotent (no-op if data unchanged, update if changed).
 
 The two exception types serve different purposes for the real callers of
 `fetch_single()` — the `fetch_single_cve` task wrapper
-(`docs/features/tickets/cve-service.md`, On-Demand Fetch: fetch_single_cve)
-and the default `BaseCVEFetcher.catch_up()` implementation
+(`docs/features/tickets/cve-service.md`, On-Demand Fetch: fetch_single_cve),
+the default `BaseCVEFetcher.catch_up()` implementation
 (`docs/features/platform/cve-fetcher-infrastructure.md`, Default catch_up
-Implementation):
+Implementation), and the record backfill of `execute()` (step 11b), which
+records `missing` for `CVENotInSource` and `failure` for `RuntimeError`:
 
 - **`RuntimeError`** — "source not queryable right now" (clone missing,
   not yet created by the first periodic run, deleted after corruption
@@ -1863,7 +1866,7 @@ Implementation):
   **Degradation window**: after a corruption-triggered deletion (see
   "Error Handling Strategy"), the clone is absent until the next
   scheduled periodic run re-creates it. During this window (at most one
-  scheduling interval — typically hours), all `fetch_single()` calls for
+  scheduling interval — one hour by default), all `fetch_single()` calls for
   this source degrade to `RuntimeError`. This is an accepted trade-off:
   other CVE sources remain available via the dispatch fan-out, and the
   specific item can be retried after the next sync restores the clone.

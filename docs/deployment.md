@@ -2095,7 +2095,11 @@ Successful completion of the external Alembic migration job is a hard
 prerequisite for every runtime process. A failed or incomplete migration MUST
 prevent runtime startup. After migrations complete, all runtime processes
 (API server, Celery worker, Git worker, Celery Beat, IBS RabbitMQ consumer)
-MAY start in any order. No inter-process startup dependency exists.
+MAY start in any order. No inter-process startup dependency exists. The
+later start of Celery Beat on the first deployment of an environment
+([First Deployment Without Beat](#first-deployment-without-beat)) is an
+operational step, not a dependency: Beat may start at any time, and only the
+initialization steps benefit from its absence.
 
 This property is guaranteed by the following mechanisms:
 
@@ -2546,7 +2550,7 @@ Deployment-agnostic packaging).
 | API server | Deployment | 1 or more | Rolling update | Liveness probe `/health`, readiness probe `/ready`, `timeoutSeconds` of at least 5 (see [Health Checks](#health-checks)) |
 | Celery worker | Deployment | 1 or more | Rolling update | Explicit `--concurrency` (see Worker concurrency below); no probe (see Worker recovery and probes below) |
 | Git worker | Deployment | Exactly 1 | `Recreate` | ReadWriteOnce volume at `GIT_CLONE_BASE_DIR` with `fsGroup: 1000` (see [Git Worker Volume](#git-worker-volume)); `--concurrency=1` with the CPU and memory of [Git Worker Resources](#git-worker-resources); no probe (see Worker recovery and probes below) |
-| Celery Beat | Deployment | Exactly 1 | Any | A replacement waits for the redbeat distributed lock until the previous instance stops (`docs/features/platform/fetcher-infrastructure.md`, Lock Acquisition) |
+| Celery Beat | Deployment | Exactly 1; 0 until the initialization steps of a first deployment are complete ([First Deployment Without Beat](#first-deployment-without-beat)) | Any | A replacement waits for the redbeat distributed lock until the previous instance stops (`docs/features/platform/fetcher-infrastructure.md`, Lock Acquisition) |
 | IBS RabbitMQ consumer | Deployment | Exactly 1 | `Recreate` | `terminationGracePeriodSeconds` of at least 60 (see [Singleton Processes](#singleton-processes)). Not deployed when `IBS_RABBITMQ_ENABLED=false`, because a Deployment restarts a successful exit |
 | Alembic migration | Job | — | — | Completes before any runtime workload starts (see [Database Migrations](#database-migrations)) |
 
@@ -2823,8 +2827,9 @@ triggers its fetchers manually, which needs no Beat: the API server and the
 workers create the fetcher configurations at their start, and a manual
 trigger publishes its run directly
 (`docs/features/platform/fetcher-operations.md`, `trigger_fetcher`). The
-only periodic task besides the fetchers, the cleanup of expired sessions,
-runs once Beat starts.
+periodic tasks besides the fetchers
+(`docs/features/platform/fetcher-infrastructure.md`, Non-Fetcher Periodic
+Tasks, Current Inventory) run once Beat starts.
 
 A later deployment, which finds the environment initialized, starts Beat with
 the other processes.
