@@ -372,7 +372,9 @@ database that holds data, including a partially loaded dataset.
    ```
 4. **Start all runtime processes** defined in
    [Container Images](#container-images) — each as a separate
-   container/process
+   container/process. On the first deployment of an environment, start
+   Celery Beat only in step 11 (see
+   [First Deployment Without Beat](#first-deployment-without-beat))
 5. **Serve the host**: deploy the UI image and route the Sentinel host (see
    [Sentinel Host](#sentinel-host))
 6. **Verify health** on the API container, not through the host, where
@@ -389,6 +391,7 @@ database that holds data, including a partially loaded dataset.
 10. **Place the curated CNAs under the auto-ignore policy** (first
     deployment only, recommended): see
     [CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)
+11. **Start Celery Beat** (first deployment only), after steps 8 to 10
 
 #### Staging-Specific Notes
 
@@ -423,7 +426,9 @@ Same as staging, with these differences:
    application containers. Never run migrations automatically on API
    startup (multiple replicas could conflict).
 2. **Deploy all runtime processes** defined in
-   [Container Images](#container-images)
+   [Container Images](#container-images). On the first deployment of an
+   environment, start Celery Beat only in step 9 (see
+   [First Deployment Without Beat](#first-deployment-without-beat))
 3. **Serve the host**: deploy the UI image and route the Sentinel host (see
    [Sentinel Host](#sentinel-host))
 4. **Health checks**: configure orchestrator to use `/health` (liveness)
@@ -437,6 +442,7 @@ Same as staging, with these differences:
 8. **Place the curated CNAs under the auto-ignore policy** (first
    deployment only, recommended): see
    [CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)
+9. **Start Celery Beat** (first deployment only), after steps 6 to 8
 
 #### Pre-Production Checklist
 
@@ -2089,7 +2095,11 @@ Successful completion of the external Alembic migration job is a hard
 prerequisite for every runtime process. A failed or incomplete migration MUST
 prevent runtime startup. After migrations complete, all runtime processes
 (API server, Celery worker, Git worker, Celery Beat, IBS RabbitMQ consumer)
-MAY start in any order. No inter-process startup dependency exists.
+MAY start in any order. No inter-process startup dependency exists. The
+later start of Celery Beat on the first deployment of an environment
+([First Deployment Without Beat](#first-deployment-without-beat)) is an
+operational step, not a dependency: Beat may start at any time, and only the
+initialization steps benefit from its absence.
 
 This property is guaranteed by the following mechanisms:
 
@@ -2540,7 +2550,7 @@ Deployment-agnostic packaging).
 | API server | Deployment | 1 or more | Rolling update | Liveness probe `/health`, readiness probe `/ready`, `timeoutSeconds` of at least 5 (see [Health Checks](#health-checks)) |
 | Celery worker | Deployment | 1 or more | Rolling update | Explicit `--concurrency` (see Worker concurrency below); no probe (see Worker recovery and probes below) |
 | Git worker | Deployment | Exactly 1 | `Recreate` | ReadWriteOnce volume at `GIT_CLONE_BASE_DIR` with `fsGroup: 1000` (see [Git Worker Volume](#git-worker-volume)); `--concurrency=1` with the CPU and memory of [Git Worker Resources](#git-worker-resources); no probe (see Worker recovery and probes below) |
-| Celery Beat | Deployment | Exactly 1 | Any | A replacement waits for the redbeat distributed lock until the previous instance stops (`docs/features/platform/fetcher-infrastructure.md`, Lock Acquisition) |
+| Celery Beat | Deployment | Exactly 1; 0 until the initialization steps of a first deployment are complete ([First Deployment Without Beat](#first-deployment-without-beat)) | Any | A replacement waits for the redbeat distributed lock until the previous instance stops (`docs/features/platform/fetcher-infrastructure.md`, Lock Acquisition) |
 | IBS RabbitMQ consumer | Deployment | Exactly 1 | `Recreate` | `terminationGracePeriodSeconds` of at least 60 (see [Singleton Processes](#singleton-processes)). Not deployed when `IBS_RABBITMQ_ENABLED=false`, because a Deployment restarts a successful exit |
 | Alembic migration | Job | — | — | Completes before any runtime workload starts (see [Database Migrations](#database-migrations)) |
 
@@ -2806,6 +2816,24 @@ are HTTP 200 operational observations.
 The Celery worker and the Git worker have no probe (see
 [Kubernetes Workloads](#kubernetes-workloads), Worker recovery and probes).
 
+### First Deployment Without Beat
+
+On the first deployment of an environment, Celery Beat starts only after the
+initialization steps below (Product Catalog, Package Name, and CNA Auto-Ignore
+Initialization). Without Beat no fetcher runs on its schedule, so ingestion
+creates no Ticket before the Product catalog is ready and the curated CNAs are
+under the auto-ignore policy, however long the steps take. Every step
+triggers its fetchers manually, which needs no Beat: the API server and the
+workers create the fetcher configurations at their start, and a manual
+trigger publishes its run directly
+(`docs/features/platform/fetcher-operations.md`, `trigger_fetcher`). The
+periodic tasks besides the fetchers
+(`docs/features/platform/fetcher-infrastructure.md`, Non-Fetcher Periodic
+Tasks, Current Inventory) run once Beat starts.
+
+A later deployment, which finds the environment initialized, starts Beat with
+the other processes.
+
 ### Product Catalog Initialization
 
 Automatic package resolution requires a ready Product catalog, which the first
@@ -2828,11 +2856,13 @@ capability:
 3. Only then trigger other fetchers manually, create Tickets, or associate or
    refetch CVEs.
 
-The schedules leave time for this step: the discovery fetchers
-`sync_nvd_cves`, `sync_ghsa_advisories`, `sync_mitre_cves`, and
-`sync_kernel_cves` only record their cursor on their first successful run, so
-their scheduled runs ingest no CVE before their second successful run. The
-first run of `sync_mitre_cves` also creates the CNA rows (see
+Until Beat starts (see
+[First Deployment Without Beat](#first-deployment-without-beat)), no
+fetcher runs on its schedule. The discovery fetchers `sync_nvd_cves`,
+`sync_ghsa_advisories`, `sync_mitre_cves`, and `sync_kernel_cves` also only
+record their cursor on their first successful run, so they ingest no CVE
+before their second successful run. The first run of `sync_mitre_cves` also
+creates the CNA rows (see
 [CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)).
 
 If the step fails or is skipped, Sentinel keeps operating, and the catalog
@@ -2887,14 +2917,15 @@ applies only to the first deployment of an environment and is recommended,
 not required: a CNA can be placed under the policy at any time, but its
 Tickets created before then stay `New`.
 
-After Product Catalog Initialization, without delay:
+After Product Catalog Initialization, and before Celery Beat starts (see
+[First Deployment Without Beat](#first-deployment-without-beat)):
 
 1. As a user with the `manage_fetchers` capability, unless a
    `sync_mitre_cves` run has already succeeded
    (`GET /api/v1/fetchers/sync_mitre_cves/runs`), trigger one:
    `POST /api/v1/fetchers/sync_mitre_cves/trigger` returns the `run_id` of
-   the queued run. If it returns `409 FETCHER_ALREADY_RUNNING`, a scheduled
-   run is in progress: take its `id` from the run list instead.
+   the queued run. If it returns `409 FETCHER_ALREADY_RUNNING`, a run is
+   already in progress: take its `id` from the run list instead.
 2. Poll `GET /api/v1/fetchers/sync_mitre_cves/runs/{run_id}` until `status`
    is no longer `queued` or `running`; the run clones `cvelistV5`, which
    takes 20 to 30 minutes at 2 CPUs and about 16 at 4 (see
@@ -2911,14 +2942,12 @@ After Product Catalog Initialization, without delay:
    `PATCH /api/v1/admin/cnas/{org_id}` with `{"auto_ignore": true}`. Choose
    a CNA by its `short_name`, which comes from its CVE Records.
 
-Complete the step before the next scheduled run of each fetcher that
-creates Tickets after its first successful run, which ingests no CVE. By
-default `sync_ghsa_advisories` and `sync_kernel_cves` run every 3 hours and
-`sync_nvd_cves` and `sync_mitre_cves` every 6 hours (`docs/data-sources.md`,
-Fetcher Registry); the run of `sync_mitre_cves` triggered in step 1 is its
-first, so its next scheduled run can follow within minutes. The policy
-applies to the Tickets that ingestion creates after a CNA is placed under it
-(`cna.md`, When the Policy Applies).
+Because Beat starts only after this step, no fetcher creates a Ticket while
+it is in progress, and it has no deadline. Do not trigger `sync_nvd_cves`,
+`sync_ghsa_advisories`, `sync_kernel_cves`, or a second `sync_mitre_cves` run
+manually before step 4 is complete: after their first successful run, their
+next run creates Tickets. The policy applies to the Tickets that ingestion
+creates after a CNA is placed under it (`cna.md`, When the Policy Applies).
 
 ### Redis Durability, Memory, and Persistence
 

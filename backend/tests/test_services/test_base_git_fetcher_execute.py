@@ -6,8 +6,9 @@ Owning specifications:
 - docs/features/platform/git-fetcher-infrastructure.md (Cursor Persistence;
   Write Mechanism; Empty Delta; First-Run Detection; Recovery; Cursor SHA
   Unreachable; Error Classification; Template Method: `execute()` steps
-  1-12, Infrastructure errors, Error Handling Strategy, Status
-  Determination; Hook Methods, including `on_first_run()`;
+  1-13, Infrastructure errors, Error Handling Strategy, Status
+  Determination; Hook Methods, including `on_first_run()` and
+  `select_backfill_cve_ids()`; Default `fetch_single()` Implementation;
   `_compute_recovery_delta()`; Maintenance Operations).
 - docs/features/platform/cve-fetcher-infrastructure.md (`CVEFetchResult`;
   Per-CVE Finalization; Batch Error Handling, the `cve_fetch_item_failed`
@@ -48,12 +49,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from celery.exceptions import OperationalError, SoftTimeLimitExceeded
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.core.enums import CVESourceFetchStatus
 from app.models.cna import CNA
+from app.models.cve import CVE
 from app.models.ticket import Ticket
 from app.services import base_git_fetcher, cna_service, ticket_convergence_publication
 from app.services.base_cve_fetcher import (
@@ -63,6 +65,7 @@ from app.services.base_cve_fetcher import (
 )
 from app.services.base_fetcher import FetcherError, FetcherRunConfig
 from app.services.base_git_fetcher import (
+    CANDIDATE_READ_FAILED_EVENT,
     CLONE_COMPLETED_EVENT,
     CLONE_CORRUPTION_DETECTED_EVENT,
     CLONE_DELETE_FAILED_EVENT,
@@ -79,6 +82,7 @@ from app.services.base_git_fetcher import (
     MAINTENANCE_COMPLETED_EVENT,
     MAINTENANCE_FAILED_EVENT,
     MAINTENANCE_SKIPPED_EVENT,
+    RECORD_BACKFILL_COMPLETED_EVENT,
     RECOVERY_BOUNDARY_NOT_FOUND_EVENT,
     BaseGitFetcher,
 )
@@ -93,6 +97,7 @@ from tests.support.cve_catch_up import RESOLVE, source_state
 from tests.support.git_fetchers import (
     RUN_CONFIG,
     SOURCE,
+    BackfillStep,
     FirstRunStep,
     GitCalls,
     GitFetcherProbe,
@@ -755,7 +760,8 @@ class TestSubsequentRun:
 
         assert probe.deltas == [[]]
         assert probe.calls == []
-        assert _execution_ops(harness.events) == []
+        # Only step 11a's rollback after the default backfill selection.
+        assert _execution_ops(harness.events) == ["rollback"]
         assert result.row.status == "success"
         assert result.row.metrics == (0, 0, 0, 0)
         assert result.row.cursor == {"sha": head, "committed_at": D_CURSOR}
@@ -1208,11 +1214,13 @@ class TestPerItemLoop:
             expected["cve_id"] = logged_id
         assert events_named(logs, DELTA_FILE_MISSING_AT_HEAD_EVENT) == [expected]
         assert _warnings(logs) == [DELTA_FILE_MISSING_AT_HEAD_EVENT]
-        # The stale unit adds no flush, commit, or finalization of its own.
+        # The stale unit adds no flush, commit, or finalization of its own;
+        # the last rollback ends the backfill selection (step 11a).
         assert _execution_ops(harness.events) == [
             "flush",
             "commit_and_dispatch",
             "commit",
+            "rollback",
         ]
         assert probe.isolated == []
         assert harness.status.opened == []
@@ -1238,12 +1246,16 @@ class TestPerItemLoop:
         result = await harness.run(probe)
 
         assert sorted(probe.paths) == sorted(paths)
-        for path in probe.paths:
+        for index, path in enumerate(probe.paths):
+            # The last item is followed by the rollback that ends the
+            # backfill selection (step 11a).
+            tail = ["rollback"] if index == len(probe.paths) - 1 else []
             assert _after(harness.events, f"process_item_returned:{path}") == [
                 "flush",
                 "commit_and_dispatch",
                 "commit",
                 "drain",
+                *tail,
             ]
         assert probe.flushed_at_finalization == [True, True]
         assert all(type(value) is CVEFetchResult for value in probe.results)
@@ -1385,9 +1397,9 @@ class TestPerItemLoop:
         assert _warnings(logs) == [CVE_FETCH_ITEM_FAILED_EVENT]
         assert probe.paths == ([] if case == "show-file-failure" else [path])
         # Rolled back first, then the independent failure status; never
-        # finalized.
+        # finalized. The last rollback ends the backfill selection (11a).
         ops = [e for e in harness.events if e in ("rollback", "status:commit")]
-        assert ops == ["rollback", "status:commit"]
+        assert ops == ["rollback", "status:commit", "rollback"]
         assert "commit_and_dispatch" not in harness.events
         assert probe.isolated == [(cve.cve_id, CVESourceFetchStatus.FAILURE)]
         state = await source_state(harness.factory, cve.id, SOURCE)
@@ -1978,7 +1990,626 @@ class TestPublishedTasks:
 
 
 # ---------------------------------------------------------------------------
-# Clone maintenance (step 12)
+# Record backfill (step 11)
+# ---------------------------------------------------------------------------
+
+
+def _selects(
+    *cve_ids: str, failures: list[BaseException] | None = None
+) -> BackfillStep:
+    """A selection that reads in the run's session, which opens its read
+    transaction, then raises the next of `failures`, if any is left, or
+    returns `cve_ids`."""
+    pending = list(failures or [])
+
+    async def step(fetcher: BaseGitFetcher, session: AsyncSession) -> list[str]:
+        await session.scalar(select(func.count()).select_from(CVE))
+        if pending:
+            raise pending.pop(0)
+        return list(cve_ids)
+
+    return step
+
+
+def _observing(step: ItemStep, seen: list[bool]) -> ItemStep:
+    """`step`, after recording whether the session is in a transaction at
+    the start of `process_item()`."""
+
+    async def observed(
+        fetcher: BaseGitFetcher, path: str, content: bytes, session: AsyncSession
+    ) -> Any:
+        seen.append(session.in_transaction())
+        return await step(fetcher, path, content, session)
+
+    return observed
+
+
+async def _backfill_fetcher(
+    workspace: GitWorkspace,
+    harness: GitRunHarness,
+    selection: BackfillStep,
+    *,
+    files: dict[str, bytes] | None = None,
+    step: ItemStep | None = None,
+) -> tuple[GitFetcherProbe, dict[str, Any], str]:
+    """A fetcher after its first run over an upstream that already holds
+    `files`, so no later delta selects them, and one more upstream commit
+    outside the delta prefix. Returns the probe, the first cursor, and the
+    new HEAD."""
+    workspace.upstream.commit({"README": b"one\n", **(files or {})}, date=D_BASE)
+    probe = await _fetcher(
+        workspace,
+        harness,
+        step=step or token(),
+        select_backfill_cve_ids=selection,
+    )
+    cursor = (await _first_run(harness, probe)).row.cursor
+    head = workspace.upstream.commit({"README": b"two\n"}, date=D_CURSOR)
+    harness.events.clear()
+    return probe, cursor, head
+
+
+def _assert_backfill_completed(
+    logs: list[Any], probe: GitFetcherProbe, selected: int
+) -> None:
+    """Exactly one bounded INFO `git_record_backfill_completed` (step 11c)."""
+    [entry] = events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT)
+    duration = entry["duration_seconds"]
+    assert entry == {
+        "event": RECORD_BACKFILL_COMPLETED_EVENT,
+        "log_level": "info",
+        "fetcher_name": probe.name,
+        "selected": selected,
+        "duration_seconds": duration,
+    }
+    assert isinstance(duration, float)
+    assert duration >= 0
+
+
+def _unit_ops(events: list[str]) -> list[str]:
+    """The execution session's rollbacks, the isolated status commits, and
+    the finalizer."""
+    kept = {"rollback", "status:commit", "commit_and_dispatch"}
+    return [event for event in events if event in kept]
+
+
+class TestRecordBackfill:
+    async def test_hook_is_never_called_on_the_first_run_branch(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        """Neither the first run nor a later one that a malformed cursor
+        sends to the first-run branch calls the hook; the next normal run
+        does."""
+        cve = await harness.cve()
+        workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        probe = await _fetcher(
+            workspace,
+            harness,
+            step=token(),
+            select_backfill_cve_ids=_selects(cve.cve_id),
+        )
+        await _first_run(harness, probe)
+        await harness.seed_run(probe, ["not", "an", "object"])
+        again = await harness.run(probe)
+
+        assert again.row.status == "success"
+        assert probe.backfill_selections == []
+        assert probe.isolated == []
+
+        normal = await harness.run(probe)
+
+        assert len(probe.backfill_selections) == 1
+        assert probe.isolated == [(cve.cve_id, CVESourceFetchStatus.MISSING)]
+        assert normal.row.metrics == (1, 0, 0, 0)
+
+    async def test_default_hook_selects_nothing_and_leaves_the_run_unchanged(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        workspace.upstream.commit({"README": b"one\n"}, date=D_BASE)
+        probe = await _fetcher(workspace, harness, step=token())
+        session = AsyncMock(spec=AsyncSession)
+
+        assert await probe.cls().select_backfill_cve_ids(session) == []
+        assert "select_backfill_cve_ids" not in vars(probe.cls)
+        assert session.mock_calls == []
+
+        await _first_run(harness, probe)
+        path = cve_path("CVE-2024-0001")
+        head = workspace.upstream.commit({path: b"{}"}, date=D_CURSOR)
+        harness.events.clear()
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        assert probe.paths == [path]
+        # The delta unit's own operations, then only the rollback of 11a,
+        # which has no transaction to end.
+        assert _execution_ops(harness.events) == [
+            "flush",
+            "commit_and_dispatch",
+            "commit",
+            "rollback",
+        ]
+        assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        assert _warnings(logs) == []
+        assert probe.isolated == []
+        assert result.row.status == "success"
+        assert result.row.metrics == (1, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_CURSOR}
+
+    @pytest.mark.parametrize("selected", [False, True], ids=["empty", "non-empty"])
+    async def test_selection_read_transaction_ends_before_any_item(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        git_calls: GitCalls,
+        selected: bool,
+    ) -> None:
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        seen: list[bool] = []
+        probe, _, _ = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(*([cve.cve_id] if selected else [])),
+            files={path: b"{}"},
+            step=_observing(token(), seen),
+        )
+        at_maintenance: list[bool] = []
+
+        async def maintain(real: GitReplacement, repo_path: Path) -> None:
+            at_maintenance.append(harness.sessions.execution.in_transaction())
+            await real(repo_path)
+
+        git_calls.replacements["maintain"] = maintain
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        # The hook left its read transaction open; step 11a ended it at once.
+        assert probe.backfill_left_open == [True]
+        assert _after(harness.events, "select_backfill_cve_ids") == ["rollback"]
+        assert at_maintenance == [False]
+        assert seen == ([False] if selected else [])
+        assert probe.paths == ([path] if selected else [])
+        assert result.row.status == "success"
+        assert result.row.metrics == ((1, 0, 0, 0) if selected else (0, 0, 0, 0))
+        if selected:
+            _assert_backfill_completed(logs, probe, 1)
+        else:
+            assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+
+    async def test_selection_follows_the_committed_delta_items(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        """The hook runs once, after every delta item is final, and a
+        backfilled CVE is a second selected unit of the same run."""
+        backfilled = await harness.cve()
+        backfilled_path = cve_path(backfilled.cve_id)
+        probe, _, _ = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(backfilled.cve_id),
+            files={backfilled_path: b"{}"},
+        )
+        delta_path = cve_path("CVE-2024-0001")
+        head = workspace.upstream.commit({delta_path: b"{}"}, date=D_LATER)
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        assert probe.deltas[-1] == [delta_path]
+        assert probe.paths == [delta_path, backfilled_path]
+        events = harness.events
+        assert events.index("commit_and_dispatch") < events.index(
+            "select_backfill_cve_ids"
+        )
+        assert events.count("select_backfill_cve_ids") == 1
+        assert events.count("commit_and_dispatch") == 2
+        assert result.row.status == "success"
+        assert result.row.metrics == (2, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_LATER}
+        _assert_backfill_completed(logs, probe, 1)
+
+    @pytest.mark.parametrize(
+        ("action", "metrics"),
+        [
+            pytest.param(UpsertAction.CREATED, (1, 1, 0, 0), id="created"),
+            pytest.param(UpsertAction.UPDATED, (1, 0, 1, 0), id="updated"),
+            pytest.param(UpsertAction.UNCHANGED, (1, 0, 0, 0), id="unchanged"),
+        ],
+    )
+    async def test_ingested_record_is_finalized_and_counted_as_one_unit(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        git_calls: GitCalls,
+        action: UpsertAction,
+        metrics: tuple[int, int, int, int],
+    ) -> None:
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        probe, _, head = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(cve.cve_id),
+            files={path: b'{"title": "example"}'},
+            step=record_success(action),
+        )
+        git_calls.clear()
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        # `fetch_single()` reads the record at HEAD of the existing clone.
+        clone = workspace.clone_path(probe)
+        assert git_calls.of("show_file") == [((clone, "HEAD", path), {})]
+        assert probe.calls == [(path, b'{"title": "example"}')]
+        assert _after(harness.events, f"process_item_returned:{path}") == [
+            "flush",
+            "commit_and_dispatch",
+            "commit",
+            "drain",
+        ]
+        assert probe.flushed_at_finalization == [True]
+        assert probe.counters_after_step == [(0, 0, 0, 0)]
+        assert probe.isolated == []
+        assert harness.status.opened == []
+        state = await source_state(harness.factory, cve.id, SOURCE)
+        assert state is not None
+        assert state.status == CVESourceFetchStatus.SUCCESS
+        assert result.row.status == "success"
+        assert result.row.metrics == metrics
+        assert result.row.cursor == {"sha": head, "committed_at": D_CURSOR}
+        assert _warnings(logs) == []
+        _assert_backfill_completed(logs, probe, 1)
+        _bounded(logs, workspace)
+
+    async def test_cve_without_a_record_at_head_succeeds_as_missing(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        cve = await harness.cve()
+        probe, _, head = await _backfill_fetcher(
+            workspace, harness, _selects(cve.cve_id)
+        )
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        assert probe.calls == []
+        # 11a's rollback, the unit's rollback, then the independent status.
+        assert _unit_ops(harness.events) == ["rollback", "rollback", "status:commit"]
+        assert probe.isolated == [(cve.cve_id, CVESourceFetchStatus.MISSING)]
+        state = await source_state(harness.factory, cve.id, SOURCE)
+        assert state is not None
+        assert state.status == CVESourceFetchStatus.MISSING
+        assert _warnings(logs) == []
+        assert result.row.status == "success"
+        assert result.row.metrics == (1, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_CURSOR}
+        _assert_backfill_completed(logs, probe, 1)
+        _bounded(logs, workspace)
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "process-item-raises",
+            "ingest-then-raise",
+            "flush-failure",
+            "non-token-return",
+            "candidate-read-failure",
+            "clone-unavailable",
+        ],
+    )
+    async def test_pre_finalization_failure_is_an_isolated_failure(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        git_calls: GitCalls,
+        case: str,
+    ) -> None:
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        step = {
+            "process-item-raises": raises(ValueError(SECRET)),
+            "ingest-then-raise": ingest(fail_after=RuntimeError(SECRET)),
+            "flush-failure": duplicate_cve(),
+            "non-token-return": returns(None),
+            "candidate-read-failure": token(),
+            "clone-unavailable": token(),
+        }[case]
+        probe, cursor, _ = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(cve.cve_id),
+            files={path: cve_file("Example title")},
+            step=step,
+        )
+        clone = workspace.clone_path(probe)
+        cause = {
+            "process-item-raises": "ValueError",
+            "ingest-then-raise": "RuntimeError",
+            "flush-failure": "IntegrityError",
+            "non-token-return": "TypeError",
+            "candidate-read-failure": "RuntimeError",
+            "clone-unavailable": "RuntimeError",
+        }[case]
+        warnings = [CVE_FETCH_ITEM_FAILED_EVENT]
+        if case == "candidate-read-failure":
+            git_calls.replacements["show_file"] = show_failing(
+                GitFileError(f"git show exited with 128: fatal: {clone} {SECRET}"),
+                path,
+            )
+            warnings.insert(0, CANDIDATE_READ_FAILED_EVENT)
+        elif case == "clone-unavailable":
+            # Valid for the run's fetch, gone for the single-item lookup.
+            validity_checks: list[Path] = []
+
+            async def flaky(real: GitReplacement, repo_path: Path) -> bool:
+                validity_checks.append(repo_path)
+                if len(validity_checks) > 1:
+                    return False
+                valid: bool = await real(repo_path)
+                return valid
+
+            git_calls.replacements["is_clone_valid"] = flaky
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        unread = case in ("candidate-read-failure", "clone-unavailable")
+        assert probe.paths == ([] if unread else [path])
+        assert events_named(logs, CVE_FETCH_ITEM_FAILED_EVENT) == [
+            {
+                "event": CVE_FETCH_ITEM_FAILED_EVENT,
+                "log_level": "warning",
+                "cve_id": cve.cve_id,
+                "fetcher_name": probe.name,
+                "cause": cause,
+            }
+        ]
+        assert _warnings(logs) == warnings
+        # 11a's rollback, the unit's rollback, then the independent status;
+        # never finalized.
+        assert _unit_ops(harness.events) == ["rollback", "rollback", "status:commit"]
+        assert probe.isolated == [(cve.cve_id, CVESourceFetchStatus.FAILURE)]
+        state = await source_state(harness.factory, cve.id, SOURCE)
+        assert state is not None
+        assert state.status == CVESourceFetchStatus.FAILURE
+        stored = await harness.cve_named(cve.cve_id)
+        assert stored is not None
+        assert stored.title is None
+        assert harness.published.calls == []
+        assert result.row.status == "failure"
+        assert result.row.metrics == (0, 0, 0, 1)
+        assert result.row.error_message == "All 1 items failed"
+        assert result.row.cursor is None
+        _assert_backfill_completed(logs, probe, 1)
+        _bounded(logs, workspace)
+        git_calls.replacements.clear()
+        assert (await harness.run(probe)).fetcher.previous_cursor == cursor
+
+    @pytest.mark.parametrize("ambiguous", [False, True], ids=["definite", "ambiguous"])
+    async def test_commit_failure_terminates_run_without_item_handling(
+        self, workspace: GitWorkspace, harness: GitRunHarness, ambiguous: bool
+    ) -> None:
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        probe, _, _ = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(cve.cve_id),
+            files={path: b"{}"},
+            step=record_success(UpsertAction.UPDATED),
+        )
+        failure = _CommitFailureError(SECRET)
+        harness.sessions.fail_once["commit"] = (failure, ambiguous)
+
+        with capture_logs() as logs:
+            result = await harness.run(probe, raises=_CommitFailureError)
+
+        assert result.raised is failure
+        assert probe.paths == [path]
+        assert events_named(logs, CVE_FETCH_ITEM_FAILED_EVENT) == []
+        assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        assert probe.isolated == []
+        assert harness.status.opened == []
+        assert result.row.status == "failure"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.error_message == "Unexpected error"
+        assert result.row.cursor is None
+        state = await source_state(harness.factory, cve.id, SOURCE)
+        if ambiguous:
+            assert state is not None
+            assert state.status == CVESourceFetchStatus.SUCCESS
+        else:
+            assert state is None
+        _bounded(logs, workspace)
+
+    @pytest.mark.parametrize(
+        "signal",
+        [SoftTimeLimitExceeded(), MemoryError()],
+        ids=lambda signal: type(signal).__name__,
+    )
+    async def test_whole_run_signal_propagates_without_item_handling(
+        self, workspace: GitWorkspace, harness: GitRunHarness, signal: Exception
+    ) -> None:
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        probe, _, _ = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(cve.cve_id),
+            files={path: b"{}"},
+            step=raises(signal),
+        )
+
+        with capture_logs() as logs:
+            result = await harness.run(probe, raises=type(signal))
+
+        assert result.raised is signal
+        # Only `run()`'s own rollback of the execution session.
+        assert _after(harness.events, f"process_item:{path}") == ["rollback"]
+        assert probe.isolated == []
+        assert harness.status.opened == []
+        assert events_named(logs, CVE_FETCH_ITEM_FAILED_EVENT) == []
+        assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        assert result.row.status == "failure"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.cursor is None
+        assert await source_state(harness.factory, cve.id, SOURCE) is None
+
+    async def test_cancellation_propagates_without_item_handling(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        cancelled = asyncio.CancelledError()
+        probe, _, _ = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(cve.cve_id),
+            files={path: b"{}"},
+            step=raises(cancelled),
+        )
+        fetcher, run_id = await harness.start(probe)
+
+        with capture_logs() as logs, pytest.raises(asyncio.CancelledError) as raised:
+            await fetcher.run(run_id=run_id, config=RUN_CONFIG)
+
+        assert raised.value is cancelled
+        assert _after(harness.events, f"process_item:{path}") == []
+        assert probe.isolated == []
+        assert harness.status.opened == []
+        assert events_named(logs, CVE_FETCH_ITEM_FAILED_EVENT) == []
+        assert (await harness.row(run_id)).status == "running"
+
+    @pytest.mark.parametrize(
+        "error",
+        [_HookFailureError(SECRET), GitCorruptionError(SECRET)],
+        ids=lambda error: type(error).__name__,
+    )
+    async def test_hook_exception_fails_the_run_without_a_cursor(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        git_calls: GitCalls,
+        error: Exception,
+    ) -> None:
+        """Not an infrastructure error of the template: the exception
+        propagates as is, and the clone is kept and not maintained."""
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        probe, cursor, head = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(cve.cve_id, failures=[error]),
+            files={path: b"{}"},
+        )
+        git_calls.clear()
+
+        with capture_logs() as logs:
+            result = await harness.run(probe, raises=type(error))
+
+        assert result.raised is error
+        assert probe.calls == []
+        assert probe.isolated == []
+        assert events_named(logs, CLONE_CORRUPTION_DETECTED_EVENT) == []
+        assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        assert "delete_clone" not in git_calls.names()
+        assert "maintain" not in git_calls.names()
+        assert is_bare_clone(workspace.clone_path(probe))
+        assert result.row.status == "failure"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.error_message == "Unexpected error"
+        assert result.row.cursor is None
+        _bounded(logs, workspace)
+
+        retried = await harness.run(probe)
+
+        assert retried.fetcher.previous_cursor == cursor
+        assert probe.paths == [path]
+        assert retried.row.status == "success"
+        assert retried.row.cursor == {"sha": head, "committed_at": D_CURSOR}
+
+    @pytest.mark.parametrize(
+        ("outcome", "status", "metrics"),
+        [
+            pytest.param("all-succeed", "success", (2, 0, 0, 0), id="all-succeed"),
+            pytest.param("all-fail", "failure", (0, 0, 0, 2), id="all-fail"),
+            pytest.param("mixed", "partial", (1, 0, 0, 1), id="mixed"),
+        ],
+    )
+    async def test_run_of_only_backfill_units_sets_status_and_cursor(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        outcome: str,
+        status: str,
+        metrics: tuple[int, int, int, int],
+    ) -> None:
+        """The delta is empty; the two backfill CVE-IDs are the only
+        selected units. In the mixed run one has no record at HEAD
+        (`missing`, a success) and the other fails."""
+        first, second = await harness.cve(), await harness.cve()
+        files = {cve_path(first.cve_id): b"{}"}
+        if outcome != "mixed":
+            files[cve_path(second.cve_id)] = b"{}"
+        step = token() if outcome == "all-succeed" else raises(ValueError(SECRET))
+        probe, cursor, head = await _backfill_fetcher(
+            workspace,
+            harness,
+            _selects(first.cve_id, second.cve_id),
+            files=files,
+            step=step,
+        )
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        assert probe.deltas[-1] == []
+        assert result.row.status == status
+        assert result.row.metrics == metrics
+        _assert_backfill_completed(logs, probe, 2)
+        if outcome == "all-fail":
+            assert result.row.error_message == "All 2 items failed"
+            assert result.row.cursor is None
+            assert (await harness.run(probe)).fetcher.previous_cursor == cursor
+        else:
+            assert result.row.cursor == {"sha": head, "committed_at": D_CURSOR}
+        if outcome == "mixed":
+            assert probe.isolated == [
+                (first.cve_id, CVESourceFetchStatus.FAILURE),
+                (second.cve_id, CVESourceFetchStatus.MISSING),
+            ]
+
+    async def test_subsequent_run_treated_as_first_run_backfills(
+        self, workspace: GitWorkspace, harness: GitRunHarness
+    ) -> None:
+        """An unusable cursor date records HEAD without a delta on the
+        subsequent-run branch (step 7a), whose backfill still runs."""
+        cve = await harness.cve()
+        path = cve_path(cve.cve_id)
+        probe, _, head = await _backfill_fetcher(
+            workspace, harness, _selects(cve.cve_id), files={path: b"{}"}
+        )
+        await harness.seed_run(probe, {"sha": UNREACHABLE, "committed_at": None})
+
+        with capture_logs() as logs:
+            result = await harness.run(probe)
+
+        assert events_named(logs, CURSOR_COMMITTED_AT_UNUSABLE_EVENT) != []
+        assert probe.deltas[-1] == []
+        assert len(probe.backfill_selections) == 1
+        assert probe.paths == [path]
+        assert result.row.status == "success"
+        assert result.row.metrics == (1, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_CURSOR}
+        _assert_backfill_completed(logs, probe, 1)
+
+
+# ---------------------------------------------------------------------------
+# Clone maintenance (step 13)
 # ---------------------------------------------------------------------------
 
 
@@ -2154,7 +2785,7 @@ class TestCloneMaintenance:
         self, workspace: GitWorkspace, harness: GitRunHarness, git_calls: GitCalls
     ) -> None:
         # `run()` always passes a snapshot; without one, no soft time limit
-        # is known and step 12 maintains the clone (Template Method, 12a).
+        # is known and step 13 maintains the clone (Template Method, 13a).
         probe = await _fetcher(workspace, harness, step=token())
         fetcher = probe.cls()
         assert fetcher.config is None

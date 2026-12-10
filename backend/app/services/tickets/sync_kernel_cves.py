@@ -18,7 +18,9 @@ docs/features/platform/git-fetcher-infrastructure.md:
   then ingests it through `cve_service.upsert_cve()` and
   `reference_service.upsert_references()` in the caller's per-CVE
   transaction. Every failure propagates to the template's per-item
-  boundary.
+  boundary;
+- `select_backfill_cve_ids()` is the inherited default, so the fetcher has
+  no record backfill of its own (Why a Dedicated Fetcher).
 
 `cve_service` and `reference_service` are imported as module objects and
 dereferenced at call time: `cve_service` belongs to the import cycle of
@@ -46,7 +48,7 @@ class SyncKernelCves(BaseGitFetcher):
     name = "sync_kernel_cves"
     cve_source_type = CVESourceType.KERNEL
     description = "Sync CVE data from the Linux Kernel CNA vulnerability repository"
-    default_schedule = "0 */3 * * *"
+    default_schedule = "0 * * * *"
     default_request_delay = 0
 
     source_reference_url_pattern = None  # constructed from the record path

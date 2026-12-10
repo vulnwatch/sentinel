@@ -33,10 +33,11 @@ import enum
 import inspect
 import textwrap
 from types import ModuleType
-from typing import Final
+from typing import Final, cast
 
 import pytest
 from celery.app.task import Task
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 
 import app.services.fetcher_discovery as fetcher_discovery
@@ -407,7 +408,7 @@ class TestRegistrationAndCapability:
         assert SyncKernelCves.description == (
             "Sync CVE data from the Linux Kernel CNA vulnerability repository"
         )
-        assert SyncKernelCves.default_schedule == "0 */3 * * *"
+        assert SyncKernelCves.default_schedule == "0 * * * *"
         assert SyncKernelCves.default_request_delay == 0
         assert SyncKernelCves.source_reference_url_pattern is None
 
@@ -504,6 +505,20 @@ class TestConcreteCompliance:
             "run",
         ):
             assert inherited not in SyncKernelCves.__dict__, inherited
+
+    async def test_backfill_selection_is_the_inherited_default(self) -> None:
+        """Why a Dedicated Fetcher: no record backfill of its own; the
+        default hook selects nothing and never touches the session."""
+        assert "select_backfill_cve_ids" not in SyncKernelCves.__dict__
+        assert (
+            SyncKernelCves.select_backfill_cve_ids
+            is BaseGitFetcher.select_backfill_cve_ids
+        )
+
+        assert (
+            await SyncKernelCves().select_backfill_cve_ids(cast(AsyncSession, object()))
+            == []
+        )
 
     def test_process_item_is_async_and_returns_the_typed_token(self) -> None:
         assert inspect.iscoroutinefunction(SyncKernelCves.process_item)

@@ -33,7 +33,8 @@ Provided here:
   `_CVE_SOURCE_TYPE_MAP` first). Its `process_item()` runs a per-path or
   default `ItemStep` and records every call; its hooks record the raw delta
   and apply optional overrides, including an optional `on_first_run()`
-  step (`FirstRunStep`); its `commit_and_dispatch()` and
+  step (`FirstRunStep`) and `select_backfill_cve_ids()` step
+  (`BackfillStep`); its `commit_and_dispatch()` and
   `_isolated_status_commit()` record, then delegate unchanged to the real
   implementations. The returned `GitFetcherProbe` holds the observations;
 - item steps: `token()`, `raises()`, `record_success()` (one committed
@@ -127,6 +128,10 @@ FirstRunStep = Callable[[BaseGitFetcher, Path, str, AsyncSession], Awaitable[Non
 """One scripted `on_first_run(repo_path, head_sha, session)` body; receives
 the fetcher instance first."""
 
+BackfillStep = Callable[[BaseGitFetcher, AsyncSession], Awaitable[list[str]]]
+"""One scripted `select_backfill_cve_ids(session)` body; receives the
+fetcher instance first."""
+
 
 # ---------------------------------------------------------------------------
 # Test-only Git fetcher
@@ -149,7 +154,11 @@ class GitFetcherProbe:
     per finalization, whether the session had no new, dirty, or deleted
     instance left. A probe defined with an `on_first_run` step records
     every `(repo_path, head_sha, session)` of the hook in `first_runs` and
-    appends `on_first_run` to `events` before the step.
+    appends `on_first_run` to `events` before the step. A probe defined
+    with a `select_backfill_cve_ids` step records every session of the hook
+    in `backfill_selections`, appends `select_backfill_cve_ids` to `events`
+    before the step, and records in `backfill_left_open` whether the session
+    was still in a transaction when the step returned.
     """
 
     cls: type[BaseGitFetcher]
@@ -167,6 +176,8 @@ class GitFetcherProbe:
     isolated: list[tuple[str, CVESourceFetchStatus]] = field(default_factory=list)
     flushed_at_finalization: list[bool] = field(default_factory=list)
     first_runs: list[tuple[Path, str, AsyncSession]] = field(default_factory=list)
+    backfill_selections: list[AsyncSession] = field(default_factory=list)
+    backfill_left_open: list[bool] = field(default_factory=list)
 
     @property
     def paths(self) -> list[str]:
@@ -210,6 +221,7 @@ def define_git_fetcher(
     construct_candidate_paths: Callable[[str], list[str]] | None = None,
     events: list[str] | None = None,
     on_first_run: FirstRunStep | None = None,
+    select_backfill_cve_ids: BackfillStep | None = None,
 ) -> GitFetcherProbe:
     """Register a concrete test-only `BaseGitFetcher` owning `source`.
 
@@ -218,7 +230,8 @@ def define_git_fetcher(
     `test_git_fetcher_<hex>`, and the clone directory defaults to it.
     Without `on_first_run` the class inherits the default first-run hook;
     with it, the class overrides the hook to record the call and run the
-    step.
+    step. `select_backfill_cve_ids` works the same way for the backfill
+    selection hook.
     """
     _CVE_SOURCE_TYPE_MAP.pop(source, None)
     probe_name = f"test_git_fetcher_{uuid.uuid4().hex[:12]}"
@@ -301,6 +314,23 @@ def define_git_fetcher(
             await first_run_step(self, repo_path, head_sha, session)
 
         _TestGitFetcher.on_first_run = _on_first_run  # type: ignore[method-assign]
+
+    if select_backfill_cve_ids is not None:
+        backfill_step = select_backfill_cve_ids
+
+        async def _select_backfill_cve_ids(
+            self: BaseGitFetcher, session: AsyncSession
+        ) -> list[str]:
+            probe = holder[0]
+            probe.backfill_selections.append(session)
+            probe.events.append("select_backfill_cve_ids")
+            selected = await backfill_step(self, session)
+            probe.backfill_left_open.append(session.in_transaction())
+            return selected
+
+        _TestGitFetcher.select_backfill_cve_ids = (  # type: ignore[method-assign]
+            _select_backfill_cve_ids
+        )
 
     probe = GitFetcherProbe(
         cls=_TestGitFetcher,
