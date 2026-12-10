@@ -50,7 +50,8 @@ The owner is part of the CVE Record, so the fetchers that ingest CVE Records
 write it: `sync_mitre_cves` (cvelistV5) and `sync_kernel_cves` (the Linux
 kernel CNA). No other source writes it, NVD included, although NVD reports the
 owner. When NVD or GHSA creates a Ticket first, `sync_mitre_cves` ingests the
-record of its CVE in its next run, through its delta when the record changed
+record of its CVE in a later run, usually the next one, through its delta when
+the record changed
 after its cursor and through its Record Backfill otherwise
 (`cve-sync-mitre.md`, Record Backfill), usually a few minutes after theirs
 (`cve-sync-mitre.md`, Schedule). The policy then applies to the Ticket if it

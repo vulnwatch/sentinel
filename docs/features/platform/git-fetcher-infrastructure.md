@@ -1592,10 +1592,9 @@ deletion row applies: its message replaces the corruption message.
 **Clone availability window**: between the corruption-triggered deletion and
 the next scheduled run's re-clone, this source's `fetch_single()` finds the
 clone absent and raises `RuntimeError`. Its independently dispatched task fails
-without affecting other source tasks. This window lasts at most one
-scheduling interval (one hour by default for both Git fetchers). The
-trade-off is accepted:
-immediate self-healing of corruption outweighs temporary
+without affecting other source tasks. This window lasts at most one scheduling
+interval (one hour by default for both Git fetchers). The trade-off is
+accepted: immediate self-healing of corruption outweighs temporary
 `fetch_single()` unavailability for one source.
 
 The **all-selected-units-failed outcome check** is handled by
@@ -1764,9 +1763,8 @@ Contract:
   Sentinel, each at most once. The override bounds the number of values, so
   that the step fits a run beside its delta.
 - A CVE that has a `CVESource` row of this fetcher's source must not be
-  returned: every backfilled CVE gets one (step 11b), so each CVE is
-  backfilled at most once unless its status write failed (step 11b), and
-  the delta, the
+  returned: every backfilled CVE gets one (step 11b), so each CVE is backfilled
+  at most once unless its status write failed (step 11b), and the delta, the
   failure retry (`docs/features/platform/cve-source-failure-retry.md`), and
   on-demand fetches own the CVEs that have one.
 - It records no `FetcherRun` metric; the template records the outcome of
