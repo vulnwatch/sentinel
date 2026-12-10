@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.33.0](https://github.com/vulnwatch/sentinel/compare/v0.32.2...v0.33.0) (2026-12-10)
+
+
+### Features
+
+* create the CNA rows before their first CVE ([#1463](https://github.com/vulnwatch/sentinel/issues/1463)) ([b2f08f5](https://github.com/vulnwatch/sentinel/commit/b2f08f5c4b2bd349c2743db84e0f4d0c8a080082))
+
+
+### Bug Fixes
+
+* backfill the MITRE record of CVEs that other sources create ([#1466](https://github.com/vulnwatch/sentinel/issues/1466)) ([9f12e32](https://github.com/vulnwatch/sentinel/commit/9f12e325bc066aeb7daa901a0569f93056b43502))
+
 ## [0.32.2](https://github.com/vulnwatch/sentinel/compare/v0.32.1...v0.32.2) (2026-12-09)
 
 
