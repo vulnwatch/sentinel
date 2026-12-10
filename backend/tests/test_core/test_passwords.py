@@ -39,7 +39,7 @@ _VALID_PASSWORD = "a-valid-password-16"
 # normalization (U+2460 changes under NFKC) and of case folding (uppercase
 # F). Its pre-hash contains both `+` and `/`, so the vector also pins the
 # standard base64 alphabet. Never regenerate the vector to make a failing
-# test pass: a failure means that every stored `password_hash` stops
+# test pass: a failure means that stored `password_hash` values stop
 # verifying.
 _KAT_PLAINTEXT = "Fictional KAT vector \u00fc\u2460"
 _KAT_HASH = "$2b$12$1ctKJKLv5g8vjxyzXcRXoO49WKVUTLlcPsFFQ8Zj3q4obyb9M9NVW"
@@ -122,10 +122,10 @@ class TestKnownAnswerVector:
     """Pins the stored hash format to a committed vector. The round-trip
     tests above hash and verify with the same installed bcrypt, so they
     stay green if a dependency update or a pipeline change alters the hash
-    of a given input while every stored `password_hash` stops verifying.
-    `test_correct_password_verifies` binds `hash_password()` to the
-    pre-hash of `verify_password()`, so the first test below also pins the
-    pipeline of `hash_password()`."""
+    of a given input while stored `password_hash` values stop verifying.
+    `hash_password()` and `verify_password()` share `_prehash()`, and
+    `test_correct_password_verifies` checks that they agree, so the first
+    test below also covers the pre-hash that `hash_password()` stores."""
 
     def test_verify_password_known_vector_returns_true(self) -> None:
         assert verify_password(_KAT_PLAINTEXT, _KAT_HASH) is True
