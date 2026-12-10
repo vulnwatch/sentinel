@@ -4,9 +4,10 @@ reads.
 
 Implements docs/features/tickets/cna.md (Service: `cna_service` — Module
 Location, Ownership, Module-Level Defaults, Service Exceptions,
-`resolve_ingested_cna()`, `update_cna_metadata()`, `set_cna_auto_ignore()`,
-`list_cnas()`, `get_cna()`, `list_cna_audit_events()`; CNA of a CVE; Short
-Name; Auto-Ignore Policy, Flag; Concurrency; CNA Audit Log) and the CNA
+`resolve_ingested_cna()`, `create_missing_cnas()`, `update_cna_metadata()`,
+`set_cna_auto_ignore()`, `list_cnas()`, `get_cna()`,
+`list_cna_audit_events()`; CNA of a CVE; Short Name; Initial Population;
+Auto-Ignore Policy, Flag; Concurrency; CNA Audit Log) and the CNA
 locator of `docs/api-spec.md` (CNA Identifier Resolution).
 
 This module owns the `CNA` rows, the CNA audit trail (`CNAAuditLog`), and
@@ -17,9 +18,9 @@ function receives the caller-owned `AsyncSession`, flushes only through its
 own statements, and never commits or rolls back (`docs/conventions.md`,
 Caller-Owned Service Transactions); database and programming exceptions
 propagate unchanged. No function performs HTTP, Redis, or Celery I/O. Only
-`set_cna_auto_ignore()` creates an audit event: ingestion and CNA list
-writes are source-owned data without an audit trail (cna.md, CNA Audit
-Log).
+`set_cna_auto_ignore()` creates an audit event: ingestion, Initial
+Population, and CNA list writes are source-owned data without an audit
+trail (cna.md, CNA Audit Log).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final
 
 from pydantic import MISSING
@@ -65,6 +66,12 @@ from app.services.cve_projection import (
 from app.services.sql_patterns import LIKE_ESCAPE, escape_like
 
 MAX_PER_PAGE: Final = 100
+
+_CREATE_BATCH_SIZE: Final = 1000
+"""Rows per `INSERT` of `create_missing_cnas()`, well below PostgreSQL's
+limit of bind parameters per statement."""
+
+_UNDATED: Final = datetime.min.replace(tzinfo=UTC)
 
 ORGANIZATION_NAME_MAX_LENGTH: Final = 256
 """`CNA.organization_name` is `VARCHAR(256)` (cna.md, Field Mapping)."""
@@ -193,6 +200,100 @@ async def resolve_ingested_cna(db: AsyncSession, entry: CNAEntry) -> CNA:
     refreshed = await _cna_by_org_id(db, entry.org_id)
     assert refreshed is not None, "CNA rows are never deleted"
     return refreshed
+
+
+# ---------------------------------------------------------------------------
+# Initial Population (cna.md, Initial Population; `create_missing_cnas()`)
+# ---------------------------------------------------------------------------
+
+
+def _owner_rank(entry: CNAEntry) -> tuple[bool, bool, datetime, str]:
+    observed_at = entry.short_name_observed_at
+    return (
+        entry.short_name is not None,
+        observed_at is not None,
+        _UNDATED if observed_at is None else observed_at,
+        entry.short_name or "",
+    )
+
+
+def preferred_owner_entry(current: CNAEntry | None, candidate: CNAEntry) -> CNAEntry:
+    """The entry that the Initial Population keeps of two owners with the
+    same `org_id` (cna.md, Initial Population, step 3). Pure.
+
+    Q1: `current` is the entry kept so far (`None` for the first owner of
+    the organization), `candidate` the next owner read.
+
+    Q3: the entry with a short name before one without, a dated short name
+    before an undated one, the later `short_name_observed_at`, then the
+    greater short name in code-point order; `current` on a complete tie.
+    The result does not depend on the order of the calls.
+
+    Q6: `ValueError` when both are given and their `org_id`s differ.
+    """
+    if current is None:
+        return candidate
+    if current.org_id != candidate.org_id:
+        raise ValueError("entries of different organizations")
+    return candidate if _owner_rank(candidate) > _owner_rank(current) else current
+
+
+async def create_missing_cnas(db: AsyncSession, entries: Sequence[CNAEntry]) -> int:
+    """Create the `CNA` row of each entry whose `org_id` has none.
+
+    System operation (cna.md, `create_missing_cnas()`) that only
+    `sync_mitre_cves` calls for the Initial Population.
+
+    Q1: `entries` holds at most one entry per `org_id`.
+
+    Q2: two entries with the same `org_id` raise `ValueError` before any
+    database access; an empty `entries` returns `0` without one.
+
+    Q3: (1) A plain read selects which `org_id`s already have a row, so that
+    an existing row is not waited for. (2) The others are inserted in
+    ascending `org_id` order with `INSERT ... ON CONFLICT (org_id) DO
+    NOTHING`, with the entry's short name and date, `types = []`, and
+    `auto_ignore = false`: a concurrent uncommitted creation of the same
+    row is waited for and, when it commits, left unchanged, without a unique
+    violation. (3) Returns the number of rows that the inserts created. No
+    existing row, CVE, or Ticket is written.
+
+    Q4: none. Q5: idempotent; a repeated call returns `0`. Q6: `ValueError`.
+    Locking: the created rows stay locked until the caller commits.
+    """
+    by_org_id: dict[uuid.UUID, CNAEntry] = {}
+    for entry in entries:
+        if entry.org_id in by_org_id:
+            raise ValueError("entries must have distinct org_id values")
+        by_org_id[entry.org_id] = entry
+    if not by_org_id:
+        return 0
+    existing = set(
+        (
+            await db.execute(select(CNA.org_id).where(CNA.org_id.in_(by_org_id)))
+        ).scalars()
+    )
+    missing = [by_org_id[org_id] for org_id in sorted(by_org_id.keys() - existing)]
+    created = 0
+    for start in range(0, len(missing), _CREATE_BATCH_SIZE):
+        batch = missing[start : start + _CREATE_BATCH_SIZE]
+        result = await db.execute(
+            pg_insert(CNA)
+            .values(
+                [
+                    {
+                        "org_id": entry.org_id,
+                        "short_name": entry.short_name,
+                        "short_name_observed_at": entry.short_name_observed_at,
+                    }
+                    for entry in batch
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=[CNA.org_id])
+            .returning(CNA.id)
+        )
+        created += len(result.scalars().all())
+    return created
 
 
 async def _cna_by_org_id(db: AsyncSession, org_id: uuid.UUID) -> CNA | None:

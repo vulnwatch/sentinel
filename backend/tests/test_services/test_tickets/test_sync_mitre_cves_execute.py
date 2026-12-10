@@ -4,7 +4,8 @@ sync_mitre_cves.py).
 
 Owning specifications:
 
-- docs/features/tickets/cve-sync-mitre.md (Algorithm steps 1-3; CVE JSON 5.x
+- docs/features/tickets/cve-sync-mitre.md (Algorithm steps 1-3; First Run:
+  Initial Population; CVE JSON 5.x
   Field Path Mapping: global fields and the `PUBLISHED` + `dateRejected`
   failure, CNA fields and the CNA defensive guard, ADP fields and the ADP
   defensive guard, CISA-ADP SSVC, KEV, and CWE, scoped affected-version
@@ -12,8 +13,11 @@ Owning specifications:
   fields; External String Admissibility; Error Handling; Work unit and
   metric mapping).
 - docs/features/platform/git-fetcher-infrastructure.md (First-Run
-  Detection; Template Method: `execute()` steps 8-11, Status
-  Determination; Hook Methods; `process_item`).
+  Detection; Template Method: `execute()` steps 3e and 8-11, Status
+  Determination; Hook Methods; `process_item`; `on_first_run()`).
+- docs/features/tickets/cna.md (Initial Population; Testing Requirements,
+  item 8). The concurrent creations are in
+  `tests/test_services/test_cna_atomicity.py`.
 - docs/features/platform/cve-fetcher-infrastructure.md (Automatic Reference
   Caller Contract; `CVEFetchResult`; Per-CVE Finalization; Batch Error
   Handling, the `cve_fetch_item_failed` event; First Run Behavior; Metric
@@ -37,15 +41,18 @@ sanitized fixtures of `tests/support/mitre.py` at their real repository
 paths, or fixtures re-keyed to fictional `CVE-2099-*` IDs. The
 `git_operations` spy records every Git call; one case replaces `show_file`
 to reach the missing-at-HEAD branch, which a real `--diff-filter=AM` delta
-cannot produce.
+cannot produce, and the Initial Population failure cases make `list_tree`
+or `read_blobs` raise a corruption, or wrap
+`cna_service.create_missing_cnas()` to raise after its writes.
 
 Runs use the real database through `open_git_run_harness()`
 (`tests/support/git_fetchers.py`): the run, execution, finalization, and
 isolated status sessions over `real_session_factory`, the publication spy
 over `task_publication.publish_task`, and teardown deleting every committed
 `FetcherRun`, `FetcherConfig`, CVE, and Ticket row (CVE children,
-`CVESource` rows, and references follow by `ON DELETE CASCADE`) and
-asserting no CVE leaked. Before seeding, no committed run or configuration
+`CVESource` rows, and references follow by `ON DELETE CASCADE`) and every
+CNA row that no CVE references, and asserting that no CVE or CNA row
+leaked. Before seeding, no committed run or configuration
 of `sync_mitre_cves` may exist, because the cursor is read from every
 committed run of that name.
 """
@@ -54,12 +61,14 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import AsyncIterator, Callable
+import uuid
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
@@ -72,11 +81,24 @@ from app.core.enums import (
     TicketStatus,
 )
 from app.models.cna import CNA
+from app.models.cna_audit_event import CNAAuditEvent
 from app.models.cve import CVE
-from app.services import reference_service
+from app.models.cve_source import CVESource
+from app.models.ticket import Ticket
+from app.services import cna_service, git_operations, reference_service
 from app.services.base_cve_fetcher import CVE_FETCH_ITEM_FAILED_EVENT
-from app.services.base_git_fetcher import DELTA_FILE_MISSING_AT_HEAD_EVENT
-from app.services.tickets.sync_mitre_cves import SyncMitreCves
+from app.services.base_fetcher import FetcherError
+from app.services.base_git_fetcher import (
+    CLONE_COMPLETED_EVENT,
+    CORRUPTION_MESSAGE,
+    DELTA_FILE_MISSING_AT_HEAD_EVENT,
+)
+from app.services.cve_ingest import CNAEntry
+from app.services.git_operations import GitCorruptionError
+from app.services.tickets.sync_mitre_cves import (
+    CNA_POPULATION_COMPLETED_EVENT,
+    SyncMitreCves,
+)
 from tests.support.cve_catch_up import RESOLVE, source_state
 from tests.support.git_fetcher_state import (
     AssessmentRow,
@@ -101,6 +123,7 @@ from tests.support.git_fetchers import (
     open_git_run_harness,
     show_missing,
 )
+from tests.support.git_repos import rev_parse
 from tests.support.inadmissible import (
     INADMISSIBLE_CHARACTERS,
     NUL,
@@ -350,6 +373,85 @@ async def _children(harness: GitRunHarness, cve: CVE) -> Children:
 # ---------------------------------------------------------------------------
 
 
+FIRST_RUN_CALLS: Final = [
+    "is_clone_valid",
+    "delete_clone",
+    "clone",
+    "get_head_sha",
+    "get_commit_date",
+]
+POPULATION_CALLS: Final = ["list_tree", "read_blobs"]
+
+
+class CnaRow(NamedTuple):
+    short_name: str | None
+    short_name_observed_at: datetime | None
+    organization_name: str | None
+    types: list[str]
+    auto_ignore: bool
+    updated_at: datetime
+
+
+async def _cna_rows(harness: GitRunHarness, *org_ids: str) -> dict[str, CnaRow]:
+    """The committed CNA row of each of `org_ids` that has one."""
+    async with harness.factory() as session:
+        rows = await session.execute(
+            select(
+                CNA.org_id,
+                CNA.short_name,
+                CNA.short_name_observed_at,
+                CNA.organization_name,
+                CNA.types,
+                CNA.auto_ignore,
+                CNA.updated_at,
+            ).where(CNA.org_id.in_([uuid.UUID(org_id) for org_id in org_ids]))
+        )
+        return {str(row[0]): CnaRow(*row[1:]) for row in rows.all()}
+
+
+async def _untouched_counts(harness: GitRunHarness) -> tuple[int, ...]:
+    """The committed rows of every table that the Initial Population must
+    not write: CNA audit events, CVEs, CVE source statuses, Tickets."""
+    counts = []
+    async with harness.factory() as session:
+        for model in (CNAAuditEvent, CVE, CVESource, Ticket):
+            counts.append(
+                int(await session.scalar(select(func.count()).select_from(model)) or 0)
+            )
+    return tuple(counts)
+
+
+def _population_log(logs: list[Any]) -> dict[str, Any]:
+    """The one bounded INFO `mitre_cna_population_completed`, with exactly
+    its specified fields."""
+    [entry] = events_named(logs, CNA_POPULATION_COMPLETED_EVENT)
+    duration = entry["duration_seconds"]
+    assert isinstance(duration, float)
+    assert duration >= 0
+    assert set(entry) == {
+        "event",
+        "log_level",
+        "fetcher_name",
+        "records",
+        "records_without_owner",
+        "owners",
+        "created",
+        "duration_seconds",
+    }
+    assert (entry["log_level"], entry["fetcher_name"]) == ("info", NAME)
+    return entry
+
+
+def _counts_of(entry: dict[str, Any]) -> tuple[int, int, int, int]:
+    """(records, records_without_owner, owners, created)."""
+    return (
+        entry["records"],
+        entry["records_without_owner"],
+        entry["owners"],
+        entry["created"],
+    )
+
+
 class TestFirstRun:
     async def test_first_run_clones_records_head_and_processes_no_record(
         self,
@@ -359,7 +461,8 @@ class TestFirstRun:
         git_calls: GitCalls,
     ) -> None:
         """First Run Behavior (Git-based): the existing record files are
-        not ingested; only HEAD is recorded."""
+        not ingested; HEAD is recorded after the Initial Population created
+        the row of every owner of the records."""
         for cve_path in RECORD_SOURCES.values():
             await _claim(harness, Path(cve_path).stem)
         files = {
@@ -367,6 +470,10 @@ class TestFirstRun:
             **{path: load_raw_record(name) for name, path in RECORD_SOURCES.items()},
         }
         head = commit(workspace.upstream, files, date=D_BASE)
+        owners = {
+            load_record(name)["containers"]["cna"]["providerMetadata"]["orgId"]
+            for name in RECORD_SOURCES
+        }
 
         with capture_logs() as logs:
             result = await harness.run(mitre)
@@ -375,13 +482,7 @@ class TestFirstRun:
         assert result.row.status == "success"
         assert result.row.metrics == (0, 0, 0, 0)
         assert result.row.cursor == {"sha": head, "committed_at": D_BASE}
-        assert git_calls.names() == [
-            "is_clone_valid",
-            "delete_clone",
-            "clone",
-            "get_head_sha",
-            "get_commit_date",
-        ]
+        assert git_calls.names() == [*FIRST_RUN_CALLS, *POPULATION_CALLS]
         assert git_calls.of("clone") == [
             (
                 (workspace.upstream.url, workspace.clone_base / "cvelistV5"),
@@ -392,8 +493,372 @@ class TestFirstRun:
         for cve_path in RECORD_SOURCES.values():
             assert await harness.cve_named(Path(cve_path).stem) is None
         assert harness.published.calls == []
+        # One row per owner; the two records of one organization yield the
+        # short name of the later one (cna.md, Short Name).
+        rows = await _cna_rows(harness, *owners)
+        assert set(rows) == owners
+        assert rows["c09c270a-b464-47c1-9133-acb35b22c19a"][:2] == (
+            "@huntr_ai",
+            datetime(2026, 7, 16, 15, 37, 19, 664000, tzinfo=UTC),
+        )
+        assert all(row.auto_ignore is False for row in rows.values())
+        assert _counts_of(_population_log(logs)) == (11, 0, 10, 10)
         assert _problems(logs) == []
         _bounded(logs, workspace)
+
+
+# ---------------------------------------------------------------------------
+# First run: Initial Population of the CNA rows
+# ---------------------------------------------------------------------------
+
+
+class _PopulationFailureError(Exception):
+    """An injected database failure of the Initial Population."""
+
+
+OWNER_A: Final = "00000000-0000-4000-8000-000000001401"
+OWNER_B: Final = "00000000-0000-4000-8000-000000001402"
+OWNER_C: Final = "00000000-0000-4000-8000-000000001403"
+OWNER_D: Final = "00000000-0000-4000-8000-000000001404"
+OWNER_E: Final = "00000000-0000-4000-8000-000000001405"
+OWNER_F: Final = "00000000-0000-4000-8000-000000001406"
+OWNER_G: Final = "00000000-0000-4000-8000-000000001407"
+"""The owner named only outside the record paths."""
+OWNERS: Final = (OWNER_A, OWNER_B, OWNER_C, OWNER_D, OWNER_E, OWNER_F)
+
+POPULATION_NAMES: Final = (
+    "example-a-undated",
+    "example-a-new",
+    "example-a-old",
+    "example-a-mid",
+    "example-b",
+    "example-c-beta",
+    "example-c-alpha",
+    "example-d-two",
+    "example-d-one",
+    "example-f",
+    "example-g",
+)
+"""Every short name of the population records; no log may carry one."""
+
+STORED_F: Final = CnaRow(
+    "stored-f",
+    datetime(2025, 2, 1, tzinfo=UTC),
+    "Example F Corporation",
+    ["Vendor"],
+    True,
+    datetime(2026, 1, 1, tzinfo=UTC),
+)
+"""The committed row of `OWNER_F` before the population: under the policy,
+with CNA list metadata and an older short name."""
+
+
+def _provider(
+    org_id: str, short_name: str | None = None, updated: str | None = None
+) -> dict[str, str]:
+    provider = {"orgId": org_id}
+    if short_name is not None:
+        provider["shortName"] = short_name
+    if updated is not None:
+        provider["dateUpdated"] = updated
+    return provider
+
+
+def _owned(
+    cve_id: str, provider: dict[str, str], fixture: str = "cisa_kev_cwe_tags"
+) -> bytes:
+    """A record fixture re-keyed to `cve_id` whose CNA container has
+    `provider` as its `providerMetadata`."""
+
+    def edit(record: dict[str, Any]) -> None:
+        cna(record)["providerMetadata"] = provider
+
+    return derived_record(fixture, cve_id, edit)
+
+
+def _population_records() -> dict[str, bytes]:
+    """15 records at their paths, in git's (path) order, which differs from
+    the order of their dates: 13 with an owner (one `REJECTED`), one with
+    an invalid owner, and one that is not JSON. Of the six owners, A has
+    dated, undated, and unnamed records with the latest date neither first
+    nor last; C has two names of equal date, the greater one first; D has
+    two undated names, the greater one first, and an unnamed record; E has
+    only an unnamed record."""
+    owned = [
+        _provider(OWNER_A, "example-a-undated"),
+        _provider(OWNER_A, "example-a-new", "2026-06-01T00:00:00.000Z"),
+        _provider(OWNER_A),
+        _provider(OWNER_A, "example-a-old", "2024-01-01T00:00:00.000Z"),
+        _provider(OWNER_A, "example-a-mid", "2025-01-01T00:00:00.000Z"),
+        _provider(OWNER_B, "example-b", "2026-04-01T00:00:00.000Z"),
+        _provider(OWNER_C, "example-c-beta", "2026-03-01T00:00:00.000Z"),
+        _provider(OWNER_C, "example-c-alpha", "2026-03-01T00:00:00.000Z"),
+        _provider(OWNER_D, "example-d-two"),
+        _provider(OWNER_D, "example-d-one"),
+        _provider(OWNER_D),
+        _provider(OWNER_E),
+        _provider(OWNER_F, "example-f", "2026-05-01T00:00:00.000Z"),
+        _provider(NON_UUID_ORG_ID, "example-g", "2026-05-01T00:00:00.000Z"),
+    ]
+    records: dict[str, bytes] = {}
+    for number, provider in enumerate(owned, start=1001):
+        cve_id = f"CVE-2099-{number}"
+        # `OWNER_B` owns only a `REJECTED` record.
+        fixture = "cvelistv5_5_2_rejected" if number == 1006 else "cisa_kev_cwe_tags"
+        records[record_path(cve_id)] = _owned(cve_id, provider, fixture)
+    records[record_path("CVE-2099-1015")] = b"example: not a JSON record\n"
+    return records
+
+
+POPULATION_ROWS: Final = {
+    OWNER_A: ("example-a-new", datetime(2026, 6, 1, tzinfo=UTC)),
+    OWNER_B: ("example-b", datetime(2026, 4, 1, tzinfo=UTC)),
+    OWNER_C: ("example-c-beta", datetime(2026, 3, 1, tzinfo=UTC)),
+    OWNER_D: ("example-d-two", None),
+    OWNER_E: (None, None),
+}
+"""The `(short_name, short_name_observed_at)` of every row the population
+of `_population_records()` creates."""
+
+
+def _population_files() -> dict[str, bytes]:
+    """The base files, the records, and an owner (`OWNER_G`) named only by
+    files that are not record paths."""
+    return {
+        **SEED_FILES,
+        **_population_records(),
+        "cves/delta.json": _owned("CVE-2099-1016", _provider(OWNER_G, "example-g")),
+        "cves/2099/CVE-2099-1017.json": _owned(
+            "CVE-2099-1017", _provider(OWNER_G, "example-g")
+        ),
+    }
+
+
+async def _store_owner_f(harness: GitRunHarness) -> None:
+    """Commit `STORED_F` (deleted at teardown: no CVE references it)."""
+    harness.world.session.add(
+        CNA(
+            org_id=uuid.UUID(OWNER_F),
+            short_name=STORED_F.short_name,
+            short_name_observed_at=STORED_F.short_name_observed_at,
+            organization_name=STORED_F.organization_name,
+            types=STORED_F.types,
+            auto_ignore=STORED_F.auto_ignore,
+            updated_at=STORED_F.updated_at,
+        )
+    )
+    await harness.world.session.commit()
+
+
+def _assert_populated(rows: dict[str, CnaRow]) -> None:
+    """One row per owner of `_population_records()` with the chosen entry
+    and the creation defaults; `OWNER_F`'s stored row unchanged."""
+    assert set(rows) == {*POPULATION_ROWS, OWNER_F}
+    for org_id, (short_name, observed_at) in POPULATION_ROWS.items():
+        assert rows[org_id][:5] == (short_name, observed_at, None, [], False)
+    assert rows[OWNER_F] == STORED_F
+
+
+class TestInitialPopulation:
+    async def test_first_run_creates_one_row_per_owner_and_nothing_else(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """cna.md (Initial Population; Testing Requirements, item 8)."""
+        await _store_owner_f(harness)
+        records = _population_records()
+        head = commit(workspace.upstream, _population_files(), date=D_BASE)
+        untouched = await _untouched_counts(harness)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_BASE}
+        _assert_populated(await _cna_rows(harness, *OWNERS, OWNER_G))
+        assert await _untouched_counts(harness) == untouched
+        assert harness.published.calls == []
+        # Only the record paths are read, in one batch, at the recorded HEAD.
+        clone = workspace.clone_path(mitre)
+        assert git_calls.names() == [*FIRST_RUN_CALLS, *POPULATION_CALLS]
+        assert git_calls.of("list_tree") == [((clone, head), {})]
+        assert git_calls.of("read_blobs") == [
+            ((clone, [rev_parse(clone, f"{head}:{path}") for path in records]), {})
+        ]
+        assert _counts_of(_population_log(logs)) == (15, 2, 6, 5)
+        assert _problems(logs) == []
+        # Nothing is logged per record: besides the clone's completion, the
+        # population logs only its one event.
+        assert [entry["event"] for entry in logs] == [
+            CLONE_COMPLETED_EVENT,
+            CNA_POPULATION_COMPLETED_EVENT,
+        ]
+        _bounded(logs, workspace, *POPULATION_NAMES, *OWNERS, OWNER_G)
+
+    async def test_records_are_read_in_bounded_batches_before_any_write(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """At most `READ_BLOBS_MAX_OBJECTS` objects per read; the rows are
+        created by one call, after the last batch."""
+        monkeypatch.setattr(git_operations, "READ_BLOBS_MAX_OBJECTS", 4)
+        real_create = cna_service.create_missing_cnas
+        reads_before_create: list[int] = []
+
+        async def create(db: AsyncSession, entries: Sequence[CNAEntry]) -> int:
+            reads_before_create.append(len(git_calls.of("read_blobs")))
+            return await real_create(db, entries)
+
+        monkeypatch.setattr(cna_service, "create_missing_cnas", create)
+        await _store_owner_f(harness)
+        commit(workspace.upstream, _population_files(), date=D_BASE)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert [len(args[1]) for args, _ in git_calls.of("read_blobs")] == [4, 4, 4, 3]
+        assert reads_before_create == [4]
+        _assert_populated(await _cna_rows(harness, *OWNERS))
+        assert _counts_of(_population_log(logs)) == (15, 2, 6, 5)
+
+    @pytest.mark.parametrize("failing", POPULATION_CALLS)
+    async def test_git_read_failure_deletes_clone_and_next_run_populates(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+        failing: str,
+    ) -> None:
+        await _store_owner_f(harness)
+        head = commit(workspace.upstream, _population_files(), date=D_BASE)
+        git_calls.errors[failing] = GitCorruptionError(
+            "git cat-file exited with 128: fatal: example damage"
+        )
+
+        with capture_logs() as logs:
+            failed = await harness.run(mitre, raises=FetcherError)
+
+        assert failed.row.status == "failure"
+        assert failed.row.cursor is None
+        assert failed.row.error_message == CORRUPTION_MESSAGE
+        assert git_calls.names()[-1] == "delete_clone"
+        assert not workspace.clone_path(mitre).exists()
+        assert await _cna_rows(harness, *POPULATION_ROWS) == {}
+        assert events_named(logs, CNA_POPULATION_COMPLETED_EVENT) == []
+
+        git_calls.errors.clear()
+        _reset(harness, git_calls)
+        healed = await harness.run(mitre)
+
+        assert git_calls.names() == [*FIRST_RUN_CALLS, *POPULATION_CALLS]
+        assert healed.row.status == "success"
+        assert healed.row.cursor == {"sha": head, "committed_at": D_BASE}
+        _assert_populated(await _cna_rows(harness, *OWNERS))
+
+    async def test_database_failure_keeps_clone_and_next_run_populates_without_clone(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        real_create = cna_service.create_missing_cnas
+        failures = [_PopulationFailureError("example database failure")]
+
+        async def create(db: AsyncSession, entries: Sequence[CNAEntry]) -> int:
+            created = await real_create(db, entries)
+            if failures:
+                raise failures.pop()
+            return created
+
+        monkeypatch.setattr(cna_service, "create_missing_cnas", create)
+        await _store_owner_f(harness)
+        head = commit(workspace.upstream, _population_files(), date=D_BASE)
+
+        with capture_logs() as logs:
+            failed = await harness.run(mitre, raises=_PopulationFailureError)
+
+        assert failed.row.status == "failure"
+        assert failed.row.cursor is None
+        assert failed.row.error_message == "Unexpected error"
+        assert is_bare_clone(workspace.clone_path(mitre))
+        assert await _cna_rows(harness, *POPULATION_ROWS) == {}
+        assert events_named(logs, CNA_POPULATION_COMPLETED_EVENT) == []
+
+        _reset(harness, git_calls)
+        with capture_logs() as logs:
+            retried = await harness.run(mitre)
+
+        assert git_calls.names() == [
+            "is_clone_valid",
+            "get_head_sha",
+            "get_commit_date",
+            *POPULATION_CALLS,
+        ]
+        assert retried.row.status == "success"
+        assert retried.row.cursor == {"sha": head, "committed_at": D_BASE}
+        _assert_populated(await _cna_rows(harness, *OWNERS))
+        assert _counts_of(_population_log(logs)) == (15, 2, 6, 5)
+
+    async def test_malformed_stored_cursor_repeats_population_without_duplicates(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        await _store_owner_f(harness)
+        head = commit(workspace.upstream, _population_files(), date=D_BASE)
+        assert (await harness.run(mitre)).row.status == "success"
+        await harness.seed_run(mitre, ["not", "an", "object"])
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            repeated = await harness.run(mitre)
+
+        assert git_calls.names() == [
+            "is_clone_valid",
+            "get_head_sha",
+            "get_commit_date",
+            *POPULATION_CALLS,
+        ]
+        assert repeated.row.status == "success"
+        assert repeated.row.cursor == {"sha": head, "committed_at": D_BASE}
+        assert _counts_of(_population_log(logs)) == (15, 2, 6, 0)
+        _assert_populated(await _cna_rows(harness, *OWNERS))
+
+    async def test_run_with_a_usable_cursor_does_not_populate(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        await _first_run(workspace, harness, mitre)
+        head = commit(
+            workspace.upstream, {"README.md": b"example: revised\n"}, date=D_1
+        )
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.cursor == {"sha": head, "committed_at": D_1}
+        assert "fetch_origin" in git_calls.names()
+        assert not set(POPULATION_CALLS) & set(git_calls.names())
+        assert events_named(logs, CNA_POPULATION_COMPLETED_EVENT) == []
 
 
 # ---------------------------------------------------------------------------

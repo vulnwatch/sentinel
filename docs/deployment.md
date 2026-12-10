@@ -59,6 +59,7 @@ For architectural decisions and design constraints, see
   - [Health Checks](#health-checks)
   - [Product Catalog Initialization](#product-catalog-initialization)
   - [Package Name Initialization](#package-name-initialization)
+  - [CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)
   - [Redis Durability, Memory, and Persistence](#redis-durability-memory-and-persistence)
   - [CVSS Recalculation Recovery](#cvss-recalculation-recovery)
   - [Log Aggregation](#log-aggregation)
@@ -385,6 +386,9 @@ database that holds data, including a partially loaded dataset.
 9. **Initialize the maintained package names** (recommended, while no
    `sync_smelt_packages` run has succeeded): see
    [Package Name Initialization](#package-name-initialization)
+10. **Place the curated CNAs under the auto-ignore policy** (first
+    deployment only, recommended): see
+    [CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)
 
 #### Staging-Specific Notes
 
@@ -430,6 +434,9 @@ Same as staging, with these differences:
 7. **Initialize the maintained package names** (recommended, while no
    `sync_smelt_packages` run has succeeded): see
    [Package Name Initialization](#package-name-initialization)
+8. **Place the curated CNAs under the auto-ignore policy** (first
+   deployment only, recommended): see
+   [CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)
 
 #### Pre-Production Checklist
 
@@ -2287,6 +2294,13 @@ run that fetches (see [Git Clone Maintenance](#git-clone-maintenance)). A
 memory request equal to the limit keeps the node from running short of the
 memory that the Git worker needs at its peaks.
 
+The Python process of a run needs much less. Its largest use is the Initial
+Population of the CNA rows, after the clone of the first run of
+`sync_mitre_cves`, which reads every record of the clone: a Python process
+doing the same work peaked at 240 MiB on 2026-12-09, while no `git` process
+is at its peak
+(`docs/features/tickets/cve-sync-mitre.md`, First Run: Initial Population).
+
 ### Timezone and Locale Requirements
 
 All Sentinel runtime processes (see [Container Images](#container-images))
@@ -2817,7 +2831,9 @@ capability:
 The schedules leave time for this step: the discovery fetchers
 `sync_nvd_cves`, `sync_ghsa_advisories`, `sync_mitre_cves`, and
 `sync_kernel_cves` only record their cursor on their first successful run, so
-their scheduled runs ingest no CVE before their second successful run.
+their scheduled runs ingest no CVE before their second successful run. The
+first run of `sync_mitre_cves` also creates the CNA rows (see
+[CNA Auto-Ignore Initialization](#cna-auto-ignore-initialization)).
 
 If the step fails or is skipped, Sentinel keeps operating, and the catalog
 becomes ready with the first `sync_smelt_products` run that publishes a
@@ -2857,6 +2873,52 @@ capability:
 If the step is skipped or fails, the first `sync_smelt_packages` run that
 publishes a snapshot, scheduled (by default daily at 00:00 UTC) or triggered
 again, makes the names available.
+
+### CNA Auto-Ignore Initialization
+
+The auto-ignore policy ignores the new Tickets of the CNAs that an
+administrator places under it, and changes no existing Ticket
+(`docs/features/tickets/cna.md`, Auto-Ignore Policy). A CNA can be placed
+under it once its row exists, and the first successful run of
+`sync_mitre_cves` creates the row of every CNA that owns a record of
+`cvelistV5` (`cna.md`, Initial Population). This step places the curated
+CNAs under the policy before ingestion creates their first Tickets. It
+applies only to the first deployment of an environment and is recommended,
+not required: a CNA can be placed under the policy at any time, but its
+Tickets created before then stay `New`.
+
+After Product Catalog Initialization, without delay:
+
+1. As a user with the `manage_fetchers` capability, unless a
+   `sync_mitre_cves` run has already succeeded
+   (`GET /api/v1/fetchers/sync_mitre_cves/runs`), trigger one:
+   `POST /api/v1/fetchers/sync_mitre_cves/trigger` returns the `run_id` of
+   the queued run. If it returns `409 FETCHER_ALREADY_RUNNING`, a scheduled
+   run is in progress: take its `id` from the run list instead.
+2. Poll `GET /api/v1/fetchers/sync_mitre_cves/runs/{run_id}` until `status`
+   is no longer `queued` or `running`; the run clones `cvelistV5`, which
+   takes 20 to 30 minutes at 2 CPUs and about 16 at 4 (see
+   [Git Worker Resources](#git-worker-resources)).
+   After `success`, `GET /api/v1/cnas` lists the CNAs. After any other
+   outcome, read the run's `error_message` and `error_detail`, resolve the
+   cause, and repeat from step 1: the next run creates the rows.
+3. Optionally, trigger `sync_mitre_cnas` in the same way, so that the CNAs
+   show their organization names, types, and scopes; otherwise its daily
+   run adds them.
+4. As a user with the `manage_settings` capability, place each curated CNA
+   under the policy: find its `org_id` with
+   `GET /api/v1/cnas?search=<short name>`, then send
+   `PATCH /api/v1/admin/cnas/{org_id}` with `{"auto_ignore": true}`. Choose
+   a CNA by its `short_name`, which comes from its CVE Records.
+
+Complete the step before the next scheduled run of each fetcher that
+creates Tickets after its first successful run, which ingests no CVE. By
+default `sync_ghsa_advisories` and `sync_kernel_cves` run every 3 hours and
+`sync_nvd_cves` and `sync_mitre_cves` every 6 hours (`docs/data-sources.md`,
+Fetcher Registry); the run of `sync_mitre_cves` triggered in step 1 is its
+first, so its next scheduled run can follow within minutes. The policy
+applies to the Tickets that ingestion creates after a CNA is placed under it
+(`cna.md`, When the Policy Applies).
 
 ### Redis Durability, Memory, and Persistence
 

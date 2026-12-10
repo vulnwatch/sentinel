@@ -1,7 +1,7 @@
 """CNA model — a CVE Numbering Authority that owns CVE Records.
 
 See `docs/data-model.md` (CNA) and `docs/features/tickets/cna.md` (CNA of a
-CVE, The CNA Entity, Short Name, Auto-Ignore Policy) for the full
+CVE, The CNA Entity, Short Name, Initial Population, Auto-Ignore Policy) for the full
 specification. This module implements only the persistence root; the
 ingestion writes, the metadata synchronization, the policy operation, and
 the reads belong to `cna_service`.
@@ -26,11 +26,13 @@ if TYPE_CHECKING:
 
 class CNA(Base):
     """One CVE Services organization that owns, or has owned, the record of
-    an ingested CVE.
+    an ingested CVE, or owned a record of the cvelistV5 clone when the first
+    run of `sync_mitre_cves` populated the rows.
 
     `org_id` is the public identity and never changes; `id` is internal and
-    never exposed. Ingestion creates the row and maintains `short_name` and
-    `short_name_observed_at`; the CNA list synchronization writes
+    never exposed. Ingestion or the Initial Population creates the row, and
+    ingestion maintains `short_name` and `short_name_observed_at`; the CNA
+    list synchronization writes
     `organization_name`, `types`, and `scope`; only the administrative
     operation writes `auto_ignore`. Rows are retained, never deleted, also
     when a transfer leaves a CNA without a CVE.

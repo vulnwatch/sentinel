@@ -87,7 +87,10 @@ awareness of new vulnerabilities.
   metadata. MITRE itself publishes no CVSS assessment. The CVE 5.x record
   format includes ADP (Authorized Data Publisher) containers with
   additional data from multiple providers, including CISA Vulnrichment
-  (SSVC, KEV, CWE)
+  (SSVC, KEV, CWE). The owner of each record (`providerMetadata.orgId` and
+  `shortName` of its CNA container) identifies its CNA; the first run of
+  `sync_mitre_cves` reads it from every record of the repository to create
+  the CNA rows (`cna.md`, Initial Population)
 - **Access**: `cvelistV5` GitHub repository
   (`https://github.com/CVEProject/cvelistV5.git`, bare clone + fetch).
   Public access, no authentication. Sentinel does not use the CVE Services
@@ -1533,7 +1536,7 @@ feature documentation (not its implementation status):
 | Fetcher | Source | Schedule | Auth | Rate Limits | Data Ingested | Spec | Spec Status |
 |---------|--------|----------|------|-------------|---------------|------|-------------|
 | `sync_nvd_cves` | NVD | Every 6 hours | API key (free, optional) | Without key: 5 req/30s; with key: 50 req/30s | CVE records, CVSS (NVD's own and CNA/ADP assessments), CWE, CPE applicability statements, references | [cve-sync-nvd.md](features/tickets/cve-sync-nvd.md#fetcher-definition) | Complete |
-| `sync_mitre_cves` | MITRE cvelistV5 (Git) | Every 6 hours | None | None (bare clone + fetch) | CVE records, the CNA owner of each record, all ADP data (affected versions, CVSS), CISA-specific (SSVC, KEV, CWE), references | [cve-sync-mitre.md](features/tickets/cve-sync-mitre.md#fetcher-definition) | Complete |
+| `sync_mitre_cves` | MITRE cvelistV5 (Git) | Every 6 hours | None | None (bare clone + fetch) | CVE records, the CNA owner of each record, all ADP data (affected versions, CVSS), CISA-specific (SSVC, KEV, CWE), references; on its first run, the CNA rows of every record owner | [cve-sync-mitre.md](features/tickets/cve-sync-mitre.md#fetcher-definition) | Complete |
 | `sync_mitre_cnas` | CVE Program CNA List | Daily at 07:00 UTC (`0 7 * * *`) | None | Unpublished GitHub limits for unauthenticated requests; one request per run | Organization names, CNA types, and plain-text scopes of the existing CNA rows, matched by short name | [cna.md](features/tickets/cna.md#fetcher-sync_mitre_cnas) | Complete |
 | `sync_redhat_cves` | Red Hat Security Data | Daily at 03:00 UTC | None | Undocumented; Sentinel uses 2s delay between requests | CVSS Red Hat, CWE, references, package-name candidates | [cve-sync-redhat.md](features/tickets/cve-sync-redhat.md#fetcher-definition) | Complete |
 | `sync_smelt_products` | SMELT | Daily at 01:00 UTC | None | N/A (internal) | Product catalog and repository mappings; dispatches active-ticket Product catalog backfill when Products become newly current | [product-catalog.md](features/packages/product-catalog.md#fetcher-sync_smelt_products) | Complete |

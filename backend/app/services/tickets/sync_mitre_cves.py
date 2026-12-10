@@ -1,7 +1,8 @@
 """`sync_mitre_cves`: MITRE CVE Program fetcher (`cvelistV5`).
 
 Implements docs/features/tickets/cve-sync-mitre.md (Fetcher Definition,
-Algorithm, Caller WARNING fields, `fetch_single()` Behavior, Error Handling)
+Algorithm, First Run: Initial Population, Caller WARNING fields,
+`fetch_single()` Behavior, Error Handling)
 on the `BaseGitFetcher` template of
 docs/features/platform/git-fetcher-infrastructure.md:
 
@@ -20,15 +21,23 @@ docs/features/platform/git-fetcher-infrastructure.md:
   through `cve_service.upsert_cve()` and
   `reference_service.upsert_references()` in the caller's per-CVE
   transaction. Every failure propagates to the template's per-item
-  boundary, which logs only the exception class name.
+  boundary, which logs only the exception class name;
+- `on_first_run()` applies the Initial Population of
+  docs/features/tickets/cna.md: it reads the owner of every record of the
+  new clone and creates the missing CNA rows, which the template commits
+  before it records the first cursor.
 
-`cve_service` and `reference_service` are imported as module objects and
-dereferenced at call time: `cve_service` belongs to the import cycle of
-`base_cve_fetcher`.
+`cve_service`, `reference_service`, `cna_service`, and `git_operations` are
+imported as module objects and dereferenced at call time: `cve_service`
+belongs to the import cycle of `base_cve_fetcher`, and tests substitute Git
+functions.
 """
 
 from __future__ import annotations
 
+import time
+import uuid
+from pathlib import Path
 from typing import Final
 
 import structlog
@@ -36,9 +45,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import CVESourceType
 from app.core.identifiers import is_valid_cve_id
-from app.services import cve_service, reference_service
+from app.services import cna_service, cve_service, git_operations, reference_service
 from app.services.base_cve_fetcher import CVEFetchResult
 from app.services.base_git_fetcher import BaseGitFetcher
+from app.services.cve_ingest import CNAEntry
 from app.services.tickets import mitre_cve_record
 
 logger = structlog.get_logger(__name__)
@@ -47,6 +57,7 @@ ADP_ENTRY_SKIPPED_EVENT: Final = "mitre_adp_entry_skipped"
 CNA_PROVIDER_SKIPPED_EVENT: Final = "mitre_cna_provider_skipped"
 CNA_OWNER_SKIPPED_EVENT: Final = "mitre_cna_owner_skipped"
 SSVC_ASSESSMENT_SKIPPED_EVENT: Final = "mitre_ssvc_assessment_skipped"
+CNA_POPULATION_COMPLETED_EVENT: Final = "mitre_cna_population_completed"
 
 
 class SyncMitreCves(BaseGitFetcher):
@@ -78,6 +89,52 @@ class SyncMitreCves(BaseGitFetcher):
             raise ValueError("item_id is not a canonical CVE-ID")
         _, year, sequence = item_id.split("-")
         return [f"cves/{year}/{int(sequence) // 1000}xxx/{item_id}.json"]
+
+    async def on_first_run(
+        self, repo_path: Path, head_sha: str, session: AsyncSession
+    ) -> None:
+        """The Initial Population of the CNA rows (First Run: Initial
+        Population; cna.md, Initial Population).
+
+        Lists the files of `head_sha`, keeps the record paths of Algorithm
+        step 1, reads them in batches of at most `READ_BLOBS_MAX_OBJECTS`,
+        reduces every record to its owner and the owners to one entry per
+        organization, and only then calls
+        `cna_service.create_missing_cnas()` in `session`, which the template
+        commits. Logs the bounded INFO `mitre_cna_population_completed`;
+        records no metric and logs nothing per record. Idempotent. Git read
+        failures (`GitCorruptionError`) and database exceptions propagate.
+        """
+        started = time.monotonic()
+        files = await git_operations.list_tree(repo_path, head_sha)
+        object_ids = [file.object_id for file in files if _is_record_path(file.path)]
+        del files
+        owners: dict[uuid.UUID, CNAEntry] = {}
+        without_owner = 0
+        batch_size = git_operations.READ_BLOBS_MAX_OBJECTS
+        for start in range(0, len(object_ids), batch_size):
+            contents = await git_operations.read_blobs(
+                repo_path, object_ids[start : start + batch_size]
+            )
+            for content in contents:
+                owner = mitre_cve_record.record_owner(content)
+                if owner is None:
+                    without_owner += 1
+                    continue
+                owners[owner.org_id] = cna_service.preferred_owner_entry(
+                    owners.get(owner.org_id), owner
+                )
+            del contents
+        created = await cna_service.create_missing_cnas(session, list(owners.values()))
+        logger.info(
+            CNA_POPULATION_COMPLETED_EVENT,
+            fetcher_name=self.name,
+            records=len(object_ids),
+            records_without_owner=without_owner,
+            owners=len(owners),
+            created=created,
+            duration_seconds=round(time.monotonic() - started, 1),
+        )
 
     async def process_item(
         self, path: str, content: bytes, session: AsyncSession

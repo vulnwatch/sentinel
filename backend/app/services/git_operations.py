@@ -42,11 +42,11 @@ import re
 import shutil
 import signal
 import stat
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 import structlog
 
@@ -58,6 +58,10 @@ READ_TIMEOUT_SECONDS: Final[float] = 30
 SHOW_TIMEOUT_SECONDS: Final[float] = 30
 MAINTENANCE_TIMEOUT_SECONDS: Final[float] = 20 * 60
 READ_RETRY_DELAYS_SECONDS: Final[tuple[float, ...]] = (2, 4, 8)
+
+READ_BLOBS_MAX_OBJECTS: Final[int] = 1000
+"""The most object IDs that one `read_blobs()` call accepts: the bound keeps
+the output and the duration of one call within the Read timeout."""
 
 # The threads of the `git index-pack` that a clone or a fetch starts
 # (Clone Operations, Threads): fixed, whatever CPUs the host reports. Git
@@ -86,6 +90,8 @@ _TERMINATION_GRACE_SECONDS: Final[float] = 5
 _STDERR_LIMIT: Final[int] = 4096
 
 _SHA_PATTERN: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{40}")
+_SHA_BYTES_PATTERN: Final[re.Pattern[bytes]] = re.compile(rb"[0-9a-f]{40}")
+_TREE_MODE_PATTERN: Final[re.Pattern[bytes]] = re.compile(rb"[0-7]{6}")
 _EPOCH_PATTERN: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
 _BRANCH_PREFIX: Final[str] = "refs/heads/"
 _MISSING_PATH_MARKERS: Final[tuple[str, ...]] = ("does not exist in", "path not found")
@@ -147,6 +153,16 @@ class GitMaintenanceError(GitError):
     def __init__(self, detail: str, *, reason: str) -> None:
         super().__init__(detail)
         self.reason = reason
+
+
+class TreeEntry(NamedTuple):
+    """One file of a tree listed by `list_tree()`."""
+
+    path: str
+    """Path from the repository root, decoded with the filesystem
+    encoding."""
+    object_id: str
+    """40-character lowercase hexadecimal ID of the file's blob."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,8 +263,12 @@ async def _terminate(
         raise interruption
 
 
-async def _start(args: tuple[str, ...]) -> asyncio.subprocess.Process:
+async def _start(
+    args: tuple[str, ...], *, with_stdin: bool = False
+) -> asyncio.subprocess.Process:
     """Start one git process; a spawn failure is a failed attempt.
+
+    The standard input is a pipe when `with_stdin`, else `/dev/null`.
 
     asyncio spawns git and then connects its pipes; an interruption there
     would make asyncio kill git alone, not its process group. The start
@@ -259,7 +279,9 @@ async def _start(args: tuple[str, ...]) -> asyncio.subprocess.Process:
         asyncio.create_subprocess_exec(
             "git",
             *args,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=(
+                asyncio.subprocess.PIPE if with_stdin else asyncio.subprocess.DEVNULL
+            ),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=_git_subprocess_env(),
@@ -282,13 +304,16 @@ async def _start(args: tuple[str, ...]) -> asyncio.subprocess.Process:
     raise interruption
 
 
-async def _run(args: tuple[str, ...], *, limit_seconds: float) -> _Completed:
-    """Run one git command; a spawn failure or the timeout is a failed
-    attempt. Every other exception propagates after the process is gone."""
-    process = await _start(args)
+async def _run(
+    args: tuple[str, ...], *, limit_seconds: float, stdin: bytes | None = None
+) -> _Completed:
+    """Run one git command, writing `stdin` to its standard input when it is
+    not `None`; a spawn failure or the timeout is a failed attempt. Every
+    other exception propagates after the process is gone."""
+    process = await _start(args, with_stdin=stdin is not None)
     try:
         async with asyncio.timeout(limit_seconds):
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await process.communicate(stdin)
     except BaseException as exc:
         await _terminate(process, exc)
         if isinstance(exc, TimeoutError):
@@ -564,6 +589,106 @@ async def rev_list_before(repo_path: Path, before_date: str) -> str | None:
         return sha
 
     return await _read_with_retries(attempt)
+
+
+async def list_tree(repo_path: Path, ref: str) -> list[TreeEntry]:
+    """Every file of the tree of `ref`, recursively, in git's order; an entry
+    that is not a blob is omitted. Raises `GitCorruptionError`."""
+    args = ("ls-tree", "-r", "-z", "--end-of-options", ref)
+
+    async def attempt() -> list[TreeEntry]:
+        completed = await _read(repo_path, *args)
+        if completed.returncode != 0:
+            raise _AttemptFailedError(_describe(args, completed))
+        return _parse_tree(completed.stdout)
+
+    return await _read_with_retries(attempt)
+
+
+def _parse_tree(output: bytes) -> list[TreeEntry]:
+    """The blob entries of `git ls-tree -z` output; any other form is a
+    failed attempt."""
+    if output and not output.endswith(b"\0"):
+        raise _AttemptFailedError("git ls-tree printed an unterminated entry")
+    entries: list[TreeEntry] = []
+    for record in output.split(b"\0")[:-1]:
+        metadata, tab, path = record.partition(b"\t")
+        fields = metadata.split(b" ")
+        if (
+            not tab
+            or not path
+            or len(fields) != 3
+            or _TREE_MODE_PATTERN.fullmatch(fields[0]) is None
+            or _SHA_BYTES_PATTERN.fullmatch(fields[2]) is None
+        ):
+            raise _AttemptFailedError("git ls-tree printed an unexpected entry")
+        if fields[1] == b"blob":
+            entries.append(TreeEntry(os.fsdecode(path), fields[2].decode("ascii")))
+    return entries
+
+
+async def read_blobs(repo_path: Path, object_ids: Sequence[str]) -> list[bytes]:
+    """The contents of the blobs named by `object_ids`, in their order.
+
+    Raises `ValueError` without invoking git for more than
+    `READ_BLOBS_MAX_OBJECTS` IDs or an ID that is not 40 lowercase
+    hexadecimal digits, and `GitCorruptionError` when an object is missing
+    or not a blob, or the output has another form, after the read retries.
+    """
+    if isinstance(object_ids, str):
+        raise ValueError("object_ids must be a sequence of object IDs")
+    ids = list(object_ids)
+    if len(ids) > READ_BLOBS_MAX_OBJECTS:
+        raise ValueError(f"at most {READ_BLOBS_MAX_OBJECTS} object IDs per call")
+    if any(
+        not isinstance(object_id, str) or _SHA_PATTERN.fullmatch(object_id) is None
+        for object_id in ids
+    ):
+        raise ValueError("object IDs must be 40 lowercase hexadecimal digits")
+    if not ids:
+        return []
+    args = ("cat-file", "--batch")
+    request = "".join(f"{object_id}\n" for object_id in ids).encode("ascii")
+
+    async def attempt() -> list[bytes]:
+        completed = await _run(
+            (_git_dir(repo_path), *args),
+            limit_seconds=READ_TIMEOUT_SECONDS,
+            stdin=request,
+        )
+        if completed.returncode != 0:
+            raise _AttemptFailedError(_describe(args, completed))
+        return _parse_batch(completed.stdout, ids)
+
+    return await _read_with_retries(attempt)
+
+
+def _parse_batch(output: bytes, object_ids: list[str]) -> list[bytes]:
+    """The contents of `git cat-file --batch` output for `object_ids`, in
+    order; a missing object, another type, or any other form is a failed
+    attempt."""
+    contents: list[bytes] = []
+    position = 0
+    for object_id in object_ids:
+        header_end = output.find(b"\n", position)
+        if header_end < 0:
+            raise _AttemptFailedError("git cat-file printed too few objects")
+        fields = output[position:header_end].split(b" ")
+        if fields[0] != object_id.encode("ascii") or len(fields) != 3:
+            raise _AttemptFailedError(
+                "git cat-file reported an object as missing or unexpected"
+            )
+        if fields[1] != b"blob" or not fields[2].isdigit():
+            raise _AttemptFailedError("git cat-file reported an object that is no blob")
+        start = header_end + 1
+        end = start + int(fields[2])
+        if output[end : end + 1] != b"\n":
+            raise _AttemptFailedError("git cat-file printed a truncated object")
+        contents.append(output[start:end])
+        position = end + 1
+    if position != len(output):
+        raise _AttemptFailedError("git cat-file printed unexpected output")
+    return contents
 
 
 # --- Show operations --------------------------------------------------------

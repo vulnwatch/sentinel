@@ -980,11 +980,12 @@ class TestRegistrationAndCapability:
 
 
 class TestConcreteCompliance:
-    def test_only_the_three_hooks_are_implemented(self) -> None:
+    def test_only_the_four_hooks_are_implemented(self) -> None:
         assert _method_names(SyncMitreCves) == {
             "filter_delta_files",
             "_construct_candidate_paths",
             "process_item",
+            "on_first_run",
         }
 
     def test_template_and_finalization_are_inherited(self) -> None:

@@ -40,7 +40,9 @@ from app.services.git_operations import (
     get_commit_date,
     get_head_sha,
     is_clone_valid,
+    list_tree,
     maintain,
+    read_blobs,
     rev_list_before,
     show_file,
 )
@@ -279,6 +281,14 @@ _OPERATIONS = {
         "READ_TIMEOUT_SECONDS",
         GitCorruptionError,
         ["rev-parse"] * 4,
+    ),
+    # The one operation whose git reads a standard input pipe.
+    "read-blobs": _Operation(
+        {"cat-file": _HANG},
+        lambda repo: read_blobs(repo, [HEAD_SHA]),
+        "READ_TIMEOUT_SECONDS",
+        GitCorruptionError,
+        ["cat-file"] * 4,
     ),
     "fetch": _Operation(
         {"symbolic-ref": _BRANCH, "fetch": _HANG},
@@ -769,6 +779,18 @@ _MALFORMED_OUTPUT = {
         fetch_origin,
         "no local branch",
     ),
+    "list_tree": (
+        "ls-tree",
+        f"100644 blob {HEAD_SHA}\tREADME",
+        lambda repo: list_tree(repo, "HEAD"),
+        "unterminated entry",
+    ),
+    "read_blobs": (
+        "cat-file",
+        f"{HEAD_SHA} missing\n",
+        lambda repo: read_blobs(repo, [HEAD_SHA]),
+        "missing or unexpected",
+    ),
 }
 
 
@@ -799,6 +821,7 @@ _UNSTARTABLE = {
     "clone": (lambda repo: clone(SOURCE_URL, repo / "clone"), GitFetchError),
     "fetch_origin": (fetch_origin, GitCorruptionError),
     "get_head_sha": (get_head_sha, GitCorruptionError),
+    "read_blobs": (lambda repo: read_blobs(repo, [HEAD_SHA]), GitCorruptionError),
     "show_file": (lambda repo: show_file(repo, "HEAD", "README"), GitFileError),
     "maintain": (maintain, GitMaintenanceError),
 }
@@ -834,6 +857,8 @@ _EVERY_OPERATION: list[Callable[[Path], Awaitable[object]]] = [
     lambda repo: check_sha_reachable(repo, HEAD_SHA),
     lambda repo: diff_names(repo, HEAD_SHA, HEAD_SHA),
     lambda repo: rev_list_before(repo, "2026-01-01"),
+    lambda repo: list_tree(repo, "HEAD"),
+    lambda repo: read_blobs(repo, [HEAD_SHA]),
     lambda repo: show_file(repo, "HEAD", "README"),
     maintain,
 ]
@@ -847,6 +872,7 @@ async def test_every_invocation_receives_filtered_environment(
             "symbolic-ref": _BRANCH,
             "rev-parse": Behavior(stdout=f"{HEAD_SHA}\n"),
             "log": Behavior(stdout="1767225600\n"),
+            "cat-file": Behavior(stdout=f"{HEAD_SHA} blob 0\n\n"),
         },
         default=Behavior(),
     )
@@ -872,6 +898,8 @@ async def test_every_invocation_receives_filtered_environment(
         "rev-parse",
         "diff",
         "rev-list",
+        "ls-tree",
+        "cat-file",
         "show",
         "repack",
     ]

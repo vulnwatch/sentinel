@@ -993,9 +993,11 @@ scope of a retained score.
 Physical table: `cna`.
 
 A CVE Numbering Authority that has owned the record of at least one ingested
-CVE: one row per CVE Services organization. Rows are created only by CVE
-ingestion and are never deleted, also when a transfer leaves a CNA without a
-CVE. See `docs/features/tickets/cna.md` for the writers of each
+CVE, or a record of the cvelistV5 clone when the first run of
+`sync_mitre_cves` read it: one row per CVE Services organization. Rows are
+created only by CVE ingestion and by that first run (`cna.md`, Initial
+Population), and are never deleted, also when a transfer leaves a CNA without
+a CVE. See `docs/features/tickets/cna.md` for the writers of each
 column and the auto-ignore policy.
 
 | Column | Type | Constraints | Description |

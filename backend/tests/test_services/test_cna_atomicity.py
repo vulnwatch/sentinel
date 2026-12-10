@@ -1,11 +1,15 @@
 """Independent-session race tests for the CNA row of an ingested record
 (backend/app/services/cna_service.py, `resolve_ingested_cna()`, composed by
-`cve_service.upsert_cve()`, and `update_cna_metadata()`).
+`cve_service.upsert_cve()`, `create_missing_cnas()`, and
+`update_cna_metadata()`).
 
 Owning specifications: docs/features/tickets/cna.md (`resolve_ingested_cna()`
-Q3 and Locking; `update_cna_metadata()` Q3; Concurrency; Short Name; Testing
-Requirements, item 3: concurrent first ingestions of two CVEs of a new CNA
-create one row and commit both CVEs), docs/features/tickets/cve-service.md
+Q3 and Locking; `create_missing_cnas()` Q3 and Locking; `update_cna_metadata()`
+Q3; Concurrency; Short Name; Testing Requirements, item 3: concurrent first
+ingestions of two CVEs of a new CNA create one row and commit both CVEs, and
+item 8: a creation of the Initial Population concurrent with an ingestion
+that creates the same row, in both commit orders),
+docs/features/tickets/cve-service.md
 (Concurrency > CVE Upsert Serialization: CNA row), and docs/conventions.md
 (Cross-Domain Root Lock Order: the CNA row after the CVE root, before the
 Ticket root).
@@ -26,14 +30,18 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import CVESourceType, CveState
 from app.models.cna import CNA
 from app.models.cve import CVE
 from app.services import cve_service
-from app.services.cna_service import resolve_ingested_cna, update_cna_metadata
+from app.services.cna_service import (
+    create_missing_cnas,
+    resolve_ingested_cna,
+    update_cna_metadata,
+)
 from app.services.cve_ingest import CNAEntry, CVEIngestPayload, UpsertAction
 from tests.support.cve_ingest import IngestionWorld, root_lock_order
 from tests.support.database import assert_lock_wait
@@ -181,6 +189,118 @@ class TestConcurrentFirstIngestions:
         )
         assert cve_lock < cna_insert < ticket_lock
         assert root_lock_order(statements) == ["cve", "ticket"]
+
+
+@pytest.mark.integration
+class TestInitialPopulationRaces:
+    """`create_missing_cnas()` against an ingestion that creates the same
+    row (cna.md, Concurrency): the one that creates it second waits for the
+    other's transaction, then uses the committed row, or creates the row
+    when that transaction rolled back. No unique violation reaches either
+    caller. The population's entry is dated after the ingestion's, so the
+    committed short name shows which transaction created the row."""
+
+    @pytest.mark.parametrize("holder_outcome", ["commit", "rollback"])
+    async def test_ingestion_waits_for_the_population_then_uses_its_row(
+        self, world: IngestionWorld, holder_outcome: str
+    ) -> None:
+        org_id, other_id = uuid.uuid4(), uuid.uuid4()
+        cve_id = world.new_cve_id()
+        population = await world.open_session()
+        ingestion = await world.open_session()
+        assert (
+            await create_missing_cnas(
+                population,
+                [_entry(org_id, "population", NEWER), _entry(other_id, "other", OLD)],
+            )
+            == 2
+        )
+
+        task = world.start(
+            ingestion,
+            cve_service.upsert_cve(ingestion, cve_id, MITRE, _payload(org_id)),
+        )
+        await assert_lock_wait(task, waiter=ingestion, blocked_by=population)
+        if holder_outcome == "commit":
+            await population.commit()
+        else:
+            await population.rollback()
+        result = await asyncio.wait_for(task, timeout=WAIT)
+        await ingestion.commit()
+
+        [(cna_id, short_name, observed_at)] = await _committed_cna(world, org_id)
+        assert result.action is UpsertAction.CREATED
+        assert await _cna_ids_of(world, cve_id) == [cna_id]
+        if holder_outcome == "commit":
+            # The ingestion's older short name does not replace the row's.
+            assert (short_name, observed_at) == ("population", NEWER)
+            assert len(await _committed_cna(world, other_id)) == 1
+        else:
+            assert (short_name, observed_at) == ("example", NEW)
+            assert await _committed_cna(world, other_id) == []
+
+    @pytest.mark.parametrize("holder_outcome", ["commit", "rollback"])
+    async def test_population_waits_for_the_ingestion_then_leaves_its_row(
+        self, world: IngestionWorld, holder_outcome: str
+    ) -> None:
+        org_id, other_id = uuid.uuid4(), uuid.uuid4()
+        cve_id = world.new_cve_id()
+        population = await world.open_session()
+        ingestion = await world.open_session()
+        await cve_service.upsert_cve(ingestion, cve_id, MITRE, _payload(org_id))
+
+        task = world.start(
+            population,
+            create_missing_cnas(
+                population,
+                [_entry(org_id, "population", NEWER), _entry(other_id, "other", OLD)],
+            ),
+        )
+        await assert_lock_wait(task, waiter=population, blocked_by=ingestion)
+        if holder_outcome == "commit":
+            await ingestion.commit()
+        else:
+            await ingestion.rollback()
+        created = await asyncio.wait_for(task, timeout=WAIT)
+        await population.commit()
+
+        [(cna_id, short_name, observed_at)] = await _committed_cna(world, org_id)
+        assert len(await _committed_cna(world, other_id)) == 1
+        if holder_outcome == "commit":
+            assert created == 1
+            assert (short_name, observed_at) == ("example", NEW)
+            assert await _cna_ids_of(world, cve_id) == [cna_id]
+        else:
+            assert created == 2
+            assert (short_name, observed_at) == ("population", NEWER)
+
+    async def test_population_neither_waits_for_nor_writes_a_held_existing_row(
+        self, world: IngestionWorld
+    ) -> None:
+        """An existing row that Set CNA Auto-Ignore holds, locked and updated
+        but not committed, is read without a lock and left unchanged: the
+        population does not wait for it. An uncommitted update would make a
+        bare conflict-aware insert of the same key wait."""
+        org_id = await _seed_cna(world, "stored", OLD)
+        holder = await world.open_session()
+        population = await world.open_session()
+        await holder.execute(
+            select(CNA.id).where(CNA.org_id == org_id).with_for_update(key_share=True)
+        )
+        await holder.execute(
+            update(CNA).where(CNA.org_id == org_id).values(auto_ignore=True)
+        )
+
+        created = await asyncio.wait_for(
+            create_missing_cnas(population, [_entry(org_id, "population", NEWER)]),
+            timeout=WAIT,
+        )
+        await population.commit()
+        await holder.commit()
+
+        assert created == 0
+        [(_, short_name, observed_at)] = await _committed_cna(world, org_id)
+        assert (short_name, observed_at) == ("stored", OLD)
 
 
 @pytest.mark.integration

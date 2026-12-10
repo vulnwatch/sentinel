@@ -72,6 +72,7 @@ from app.services.tickets.mitre_cve_record import (
     SsvcField,
     SsvcSkip,
     map_record,
+    record_owner,
 )
 from tests.support import mitre as mitre_support
 from tests.support.inadmissible import INADMISSIBLE_CHARACTERS, NUL, SURROGATE
@@ -950,6 +951,114 @@ class TestCnaOwner:
         assert before.short_name_observed_at is not None
         assert after.short_name_observed_at is not None
         assert before.short_name_observed_at < after.short_name_observed_at
+
+
+def _content(record: object) -> bytes:
+    return json.dumps(record).encode()
+
+
+class TestRecordOwner:
+    """`record_owner()`, the owner of one record for the Initial Population
+    (docs/features/tickets/cna.md, Initial Population, step 2)."""
+
+    def test_valid_record_yields_its_owner(self) -> None:
+        provider = {
+            "orgId": CNA_ORG_ID.upper(),
+            "shortName": f"  {CNA_NAME}\t",
+            "dateUpdated": "2026-01-02T03:04:05.000Z",
+        }
+
+        owner = record_owner(_content(_record(providerMetadata=provider)))
+
+        assert owner == CNAEntry(
+            org_id=uuid.UUID(CNA_ORG_ID),
+            short_name=CNA_NAME,
+            short_name_observed_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+        )
+
+    def test_rejected_record_yields_its_owner(self) -> None:
+        record = _record(
+            state="REJECTED", metadata={"dateRejected": "2026-01-04T00:00:00.000Z"}
+        )
+
+        assert record_owner(_content(record)) == CNAEntry(
+            org_id=uuid.UUID(CNA_ORG_ID), short_name=CNA_NAME
+        )
+
+    def test_unusable_short_name_yields_only_the_org_id(self) -> None:
+        provider = {
+            "orgId": CNA_ORG_ID,
+            "shortName": "x" * 33,
+            "dateUpdated": "2026-01-02T03:04:05.000Z",
+        }
+
+        owner = record_owner(_content(_record(providerMetadata=provider)))
+
+        assert owner == CNAEntry(org_id=uuid.UUID(CNA_ORG_ID))
+
+    def test_only_the_cna_container_is_read(self) -> None:
+        """Neither `cveMetadata` nor the path decides: a record that
+        `map_record()` rejects still names its owner."""
+        record = {
+            "cveMetadata": {"state": "UNKNOWN", "dateRejected": 7},
+            "containers": {"cna": {"providerMetadata": {"orgId": CNA_ORG_ID}}},
+        }
+
+        assert record_owner(_content(record)) == CNAEntry(org_id=uuid.UUID(CNA_ORG_ID))
+        with pytest.raises(MitreRecordError):
+            _map(record)
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(b"", id="empty"),
+            pytest.param(b"\xff\xfe{}", id="non-utf-8"),
+            pytest.param(b"\xef\xbb\xbf{}", id="utf-8-bom"),
+            pytest.param(b"not json", id="not-json"),
+            pytest.param(b'{"containers": ', id="truncated"),
+            pytest.param(b"[" * 100_000 + b"]" * 100_000, id="deep-nesting"),
+            pytest.param(
+                b'{"n": ' + OVERSIZED_INTEGER.encode() + b"}", id="oversized-integer"
+            ),
+            pytest.param(b"[]", id="array-root"),
+            pytest.param(b"null", id="null-root"),
+            pytest.param(b'"text"', id="string-root"),
+            pytest.param(_content({}), id="no-containers"),
+            pytest.param(_content({"containers": None}), id="null-containers"),
+            pytest.param(_content({"containers": []}), id="array-containers"),
+            pytest.param(_content({"containers": {}}), id="no-cna"),
+            pytest.param(_content({"containers": {"cna": []}}), id="array-cna"),
+            pytest.param(_content({"containers": {"cna": {}}}), id="no-provider"),
+            pytest.param(
+                _content(_record(providerMetadata="ExampleCNA")), id="string-provider"
+            ),
+            pytest.param(
+                _content(_record(providerMetadata={"shortName": CNA_NAME})),
+                id="no-org-id",
+            ),
+            pytest.param(
+                _content(_record(providerMetadata={"orgId": SECRET})),
+                id="invalid-org-id",
+            ),
+            pytest.param(
+                _content(_record(providerMetadata={"orgId": CNA_ORG_ID + "\x00"})),
+                id="nul-org-id",
+            ),
+        ],
+    )
+    def test_record_without_an_owner_yields_none_without_raising(
+        self, content: bytes
+    ) -> None:
+        assert record_owner(content) is None
+
+    @pytest.mark.parametrize("name", ALL_RECORDS)
+    def test_live_record_owner_is_the_mapped_owner(self, name: str) -> None:
+        content = load_raw_record(name)
+
+        owner = record_owner(content)
+
+        assert owner is not None
+        assert owner == map_record(record_path(name), content).payload.cna
 
 
 # ---------------------------------------------------------------------------
