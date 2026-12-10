@@ -1,8 +1,8 @@
 """`sync_mitre_cves`: MITRE CVE Program fetcher (`cvelistV5`).
 
 Implements docs/features/tickets/cve-sync-mitre.md (Fetcher Definition,
-Algorithm, First Run: Initial Population, Caller WARNING fields,
-`fetch_single()` Behavior, Error Handling)
+Algorithm, First Run: Initial Population, Record Backfill, Schedule, Caller
+WARNING fields, `fetch_single()` Behavior, Error Handling)
 on the `BaseGitFetcher` template of
 docs/features/platform/git-fetcher-infrastructure.md:
 
@@ -25,7 +25,12 @@ docs/features/platform/git-fetcher-infrastructure.md:
 - `on_first_run()` applies the Initial Population of
   docs/features/tickets/cna.md: it reads the owner of every record of the
   new clone and creates the missing CNA rows, which the template commits
-  before it records the first cursor.
+  before it records the first cursor;
+- `select_backfill_cve_ids()` selects the Record Backfill: at most
+  `BACKFILL_MAX_CVES` published CVEs with a Ticket and no `mitre` source
+  status, most recently created first, whose records the template then
+  ingests through the inherited `fetch_single()` after the delta of every
+  subsequent run (git-fetcher-infrastructure.md, `execute()` step 11).
 
 `cve_service`, `reference_service`, `cna_service`, and `git_operations` are
 imported as module objects and dereferenced at call time: `cve_service`
@@ -59,6 +64,10 @@ CNA_OWNER_SKIPPED_EVENT: Final = "mitre_cna_owner_skipped"
 SSVC_ASSESSMENT_SKIPPED_EVENT: Final = "mitre_ssvc_assessment_skipped"
 CNA_POPULATION_COMPLETED_EVENT: Final = "mitre_cna_population_completed"
 
+# The most CVE-IDs that one run's Record Backfill selects (cve-sync-mitre.md,
+# Record Backfill, step 1); a module constant, not a setting.
+BACKFILL_MAX_CVES: Final = 2000
+
 
 class SyncMitreCves(BaseGitFetcher):
     """Sync CVE data from the MITRE cvelistV5 repository."""
@@ -66,7 +75,7 @@ class SyncMitreCves(BaseGitFetcher):
     name = "sync_mitre_cves"
     cve_source_type = CVESourceType.MITRE
     description = "Sync CVE data from the MITRE cvelistV5 repository"
-    default_schedule = "0 */6 * * *"
+    default_schedule = "5 * * * *"
     default_request_delay = 0
 
     source_reference_url_pattern = mitre_cve_record.SOURCE_REFERENCE_URL_PATTERN
@@ -134,6 +143,15 @@ class SyncMitreCves(BaseGitFetcher):
             owners=len(owners),
             created=created,
             duration_seconds=round(time.monotonic() - started, 1),
+        )
+
+    async def select_backfill_cve_ids(self, session: AsyncSession) -> list[str]:
+        """The selection of the Record Backfill (cve-sync-mitre.md, Record
+        Backfill, step 1): `cve_service.get_ticketed_cve_ids_without_source()`
+        for `mitre`, bounded by `BACKFILL_MAX_CVES`. A read in `session`
+        only; every exception propagates and fails the run."""
+        return await cve_service.get_ticketed_cve_ids_without_source(
+            session, self.cve_source_type, limit=BACKFILL_MAX_CVES
         )
 
     async def process_item(

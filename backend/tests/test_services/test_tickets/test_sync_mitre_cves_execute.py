@@ -5,7 +5,7 @@ sync_mitre_cves.py).
 Owning specifications:
 
 - docs/features/tickets/cve-sync-mitre.md (Algorithm steps 1-3; First Run:
-  Initial Population; CVE JSON 5.x
+  Initial Population; Record Backfill, its Tests paragraph; CVE JSON 5.x
   Field Path Mapping: global fields and the `PUBLISHED` + `dateRejected`
   failure, CNA fields and the CNA defensive guard, ADP fields and the ADP
   defensive guard, CISA-ADP SSVC, KEV, and CWE, scoped affected-version
@@ -14,10 +14,12 @@ Owning specifications:
   metric mapping).
 - docs/features/platform/git-fetcher-infrastructure.md (First-Run
   Detection; Template Method: `execute()` steps 3e and 8-12, Status
-  Determination; Hook Methods; `process_item`; `on_first_run()`).
+  Determination; Hook Methods; `process_item`; `on_first_run()`;
+  `select_backfill_cve_ids()`).
 - docs/features/tickets/cna.md (Initial Population; Testing Requirements,
-  item 8). The concurrent creations are in
-  `tests/test_services/test_cna_atomicity.py`.
+  item 8; When the Policy Applies, Precedence and Exclusions, and Order of
+  Arrival of the Sources for the Record Backfill). The concurrent creations
+  are in `tests/test_services/test_cna_atomicity.py`.
 - docs/features/platform/cve-fetcher-infrastructure.md (Automatic Reference
   Caller Contract; `CVEFetchResult`; Per-CVE Finalization; Batch Error
   Handling, the `cve_fetch_item_failed` event; First Run Behavior; Metric
@@ -43,7 +45,11 @@ paths, or fixtures re-keyed to fictional `CVE-2099-*` IDs. The
 to reach the missing-at-HEAD branch, which a real `--diff-filter=AM` delta
 cannot produce, and the Initial Population failure cases make `list_tree`
 or `read_blobs` raise a corruption, or wrap
-`cna_service.create_missing_cnas()` to raise after its writes.
+`cna_service.create_missing_cnas()` to raise after its writes. The Record
+Backfill cases create the Ticket of another source with a real, committed
+minimal NVD ingestion (`cve_service.upsert_cve()`), or commit the CVE and its
+Ticket directly, and place a fictional CNA under the policy with a committed
+row.
 
 Runs use the real database through `open_git_run_harness()`
 (`tests/support/git_fetchers.py`): the run, execution, finalization, and
@@ -78,6 +84,7 @@ from app.core.enums import (
     CveState,
     ReferenceType,
     TicketAuditEventType,
+    TicketIgnoreReason,
     TicketStatus,
 )
 from app.models.cna import CNA
@@ -85,16 +92,19 @@ from app.models.cna_audit_event import CNAAuditEvent
 from app.models.cve import CVE
 from app.models.cve_source import CVESource
 from app.models.ticket import Ticket
-from app.services import cna_service, git_operations, reference_service
+from app.models.ticket_audit_event import TicketAuditEvent
+from app.services import cna_service, cve_service, git_operations, reference_service
 from app.services.base_cve_fetcher import CVE_FETCH_ITEM_FAILED_EVENT
 from app.services.base_fetcher import FetcherError
 from app.services.base_git_fetcher import (
     CLONE_COMPLETED_EVENT,
     CORRUPTION_MESSAGE,
     DELTA_FILE_MISSING_AT_HEAD_EVENT,
+    RECORD_BACKFILL_COMPLETED_EVENT,
 )
-from app.services.cve_ingest import CNAEntry
+from app.services.cve_ingest import CNAEntry, CVEIngestPayload
 from app.services.git_operations import GitCorruptionError
+from app.services.tickets import sync_mitre_cves as sync_module
 from app.services.tickets.sync_mitre_cves import (
     CNA_POPULATION_COMPLETED_EVENT,
     SyncMitreCves,
@@ -102,6 +112,7 @@ from app.services.tickets.sync_mitre_cves import (
 from tests.support.cve_catch_up import RESOLVE, source_state
 from tests.support.git_fetcher_state import (
     AssessmentRow,
+    AuditRow,
     ReferenceRow,
     assessments,
     audit_events,
@@ -1972,3 +1983,541 @@ class TestStatusAndCursor:
         assert retried.row.status == "success"
         assert retried.row.metrics == (2, 2, 0, 0)
         assert retried.row.cursor == {"sha": head, "committed_at": D_2}
+
+
+# ---------------------------------------------------------------------------
+# Record Backfill (cve-sync-mitre.md, Record Backfill)
+# ---------------------------------------------------------------------------
+
+
+POLICY_OWNER: Final = "00000000-0000-4000-8000-000000001462"
+POLICY_SHORT_NAME: Final = "example-policy-cna"
+POLICY_OBSERVED: Final = datetime(2026, 1, 1, tzinfo=UTC)
+POLICY_COMMENT: Final = "CNA auto-ignore policy"
+
+
+class Ticketed(NamedTuple):
+    """A CVE and the Ticket that another source created for it."""
+
+    cve_id: str
+    cve_pk: uuid.UUID
+    ticket_id: uuid.UUID
+
+
+class StatusChange(NamedTuple):
+    user_id: uuid.UUID | None
+    old_value: str | None
+    new_value: str | None
+    comment: str | None
+    detail: dict[str, Any] | None
+
+
+POLICY_CHANGE: Final = StatusChange(
+    None,
+    TicketStatus.NEW.value,
+    TicketStatus.IGNORED.value,
+    POLICY_COMMENT,
+    {"ignore_reason": "cna_policy"},
+)
+"""The exact system event of the policy (cna.md, When the Policy Applies;
+ticket-audit-log.md)."""
+
+
+def _policy_record(cve_id: str) -> bytes:
+    """`cisa_adp_affected` (CNA `affected`, a CISA-ADP container with SSVC
+    and its own `affected`) re-keyed to `cve_id` and owned by the CNA under
+    the policy."""
+
+    def edit(record: dict[str, Any]) -> None:
+        cna(record)["providerMetadata"] = {
+            "orgId": POLICY_OWNER,
+            "shortName": POLICY_SHORT_NAME,
+            "dateUpdated": "2026-01-01T00:00:00.000Z",
+        }
+
+    return derived_record("cisa_adp_affected", cve_id, edit)
+
+
+async def _store_policy_cna(harness: GitRunHarness) -> None:
+    """Commit the row of `POLICY_OWNER` under the auto-ignore policy (deleted
+    at teardown, when no CVE references it any more)."""
+    harness.world.session.add(
+        CNA(
+            org_id=uuid.UUID(POLICY_OWNER),
+            short_name=POLICY_SHORT_NAME,
+            short_name_observed_at=POLICY_OBSERVED,
+            auto_ignore=True,
+        )
+    )
+    await harness.world.session.commit()
+
+
+async def _seeded_first_run(
+    workspace: GitWorkspace,
+    harness: GitRunHarness,
+    mitre: GitFetcherProbe,
+    records: dict[str, bytes],
+) -> None:
+    """Commit the base files with `records` and record HEAD with a first
+    run, which ingests none of them: every record is older than the
+    cursor."""
+    head = commit(workspace.upstream, {**SEED_FILES, **records}, date=D_BASE)
+    result = await harness.run(mitre)
+    assert result.row.status == "success"
+    assert result.row.metrics == (0, 0, 0, 0)
+    assert result.row.cursor == {"sha": head, "committed_at": D_BASE}
+
+
+def _revise(workspace: GitWorkspace, date: str) -> str:
+    """Commit a change outside the record tree: the delta selects nothing."""
+    return commit(
+        workspace.upstream,
+        {"README.md": f"example: fictional README of {date}\n".encode()},
+        date=date,
+    )
+
+
+async def _nvd_ticket(harness: GitRunHarness, cve_id: str | None = None) -> Ticketed:
+    """A published CVE and its `New` Ticket created first by NVD, without a
+    CNA: a minimal NVD ingestion committed in its own transaction, so that
+    each such CVE has its own `created_at`."""
+    if cve_id is None:
+        cve_id = harness.world.new_cve_id()
+    session = harness.world.session
+    result = await cve_service.upsert_cve(
+        session,
+        cve_id,
+        CVESourceType.NVD,
+        CVEIngestPayload(cve_state=CveState.PUBLISHED),
+    )
+    assert result.ticket.status == TicketStatus.NEW
+    assert result.cve.cna_id is None
+    ticketed = Ticketed(cve_id, result.cve.id, result.ticket.id)
+    await session.commit()
+    return ticketed
+
+
+async def _status_changes(
+    harness: GitRunHarness, ticket_id: uuid.UUID
+) -> list[StatusChange]:
+    """Every committed `status_change` event of one Ticket, in insertion
+    order, with its `detail`."""
+    async with harness.factory() as session:
+        rows = await session.execute(
+            select(
+                TicketAuditEvent.user_id,
+                TicketAuditEvent.old_value,
+                TicketAuditEvent.new_value,
+                TicketAuditEvent.comment,
+                TicketAuditEvent.detail,
+            )
+            .where(
+                TicketAuditEvent.ticket_id == ticket_id,
+                TicketAuditEvent.event_type == TicketAuditEventType.STATUS_CHANGE.value,
+            )
+            .order_by(TicketAuditEvent.id)
+        )
+    return [StatusChange(*row) for row in rows]
+
+
+async def _ticket(harness: GitRunHarness, cve_pk: uuid.UUID) -> Ticket:
+    ticket = await ticket_of(harness.factory, cve_pk)
+    assert ticket is not None
+    return ticket
+
+
+async def _mitre_status(harness: GitRunHarness, cve_pk: uuid.UUID) -> str | None:
+    """The committed `mitre` status of one CVE, `None` without a row."""
+    state = await source_state(harness.factory, cve_pk, MITRE)
+    return None if state is None else state.status
+
+
+def _backfill_log(logs: list[Any], selected: int) -> None:
+    """The one INFO `git_record_backfill_completed` of the run, with exactly
+    its specified fields (git-fetcher-infrastructure.md, step 11c)."""
+    [entry] = events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT)
+    duration = entry["duration_seconds"]
+    assert isinstance(duration, float)
+    assert duration >= 0
+    assert {
+        key: value for key, value in entry.items() if key != "duration_seconds"
+    } == {
+        "event": RECORD_BACKFILL_COMPLETED_EVENT,
+        "log_level": "info",
+        "fetcher_name": NAME,
+        "selected": selected,
+    }
+
+
+class TestRecordBackfill:
+    async def test_ticket_of_another_source_receives_its_older_record_and_policy(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """A `New` Ticket that NVD created for a record older than the
+        cursor: the next run, whose delta selects no record, ingests it (CNA,
+        CISA-ADP SSVC, `affected[]`), records `mitre` `success`, and, the CNA
+        being under the policy, ignores the Ticket with exactly one system
+        `status_change` as the last event of the ingestion. A later run
+        selects the CVE no more and adds no event."""
+        await _store_policy_cna(harness)
+        cve_id = harness.world.new_cve_id()
+        path = record_path(cve_id)
+        await _seeded_first_run(
+            workspace, harness, mitre, {path: _policy_record(cve_id)}
+        )
+        ticketed = await _nvd_ticket(harness, cve_id)
+        before = await audit_events(harness.factory, ticketed.ticket_id)
+        head = _revise(workspace, D_1)
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (1, 0, 1, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_1}
+        # The delta holds only README.md; the backfill reads the record at HEAD.
+        assert _shown(git_calls) == [path]
+        assert harness.events.count("commit") == 1
+        _backfill_log(logs, selected=1)
+        assert _problems(logs) == []
+        cve = await _cve(harness, cve_id)
+        owner = await harness.cna_of(cve)
+        assert (str(owner.org_id), owner.auto_ignore) == (POLICY_OWNER, True)
+        assert await ssvc(harness.factory, cve.id) == [
+            SsvcRow(
+                "none",
+                "no",
+                "total",
+                "2.0.3",
+                datetime(2024, 9, 9, 14, 12, 31, 245292, UTC),
+            )
+        ]
+        assert [
+            (row.source_container, row.vendor, row.product)
+            for row in await affected_versions(harness.factory, cve.id)
+        ] == [("adp:CISA-ADP", "veeam", "one"), ("cna", "Veeam", "One")]
+        assert await _mitre_status(harness, cve.id) == CVESourceFetchStatus.SUCCESS
+        ticket = await _ticket(harness, cve.id)
+        assert (ticket.id, ticket.status, ticket.ignore_reason) == (
+            ticketed.ticket_id,
+            TicketStatus.IGNORED,
+            TicketIgnoreReason.CNA_POLICY,
+        )
+        events = await audit_events(harness.factory, ticket.id)
+        assert events[: len(before)] == before
+        assert events[-1] == AuditRow(
+            TicketAuditEventType.STATUS_CHANGE,
+            None,
+            TicketStatus.NEW.value,
+            TicketStatus.IGNORED.value,
+            POLICY_COMMENT,
+        )
+        assert await _status_changes(harness, ticket.id) == [POLICY_CHANGE]
+        assert [row.url for row in await references(harness.factory, ticket.id)] == [
+            f"{CVE_ORG}{cve_id}",
+            "https://www.veeam.com/kb4649",
+        ]
+        _bounded(logs, workspace, POLICY_SHORT_NAME)
+
+        later_head = _revise(workspace, D_2)
+        _reset(harness, git_calls)
+        with capture_logs() as later_logs:
+            later = await harness.run(mitre)
+
+        assert later.row.status == "success"
+        assert later.row.metrics == (0, 0, 0, 0)
+        assert later.row.cursor == {"sha": later_head, "committed_at": D_2}
+        assert _shown(git_calls) == []
+        assert events_named(later_logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        assert await audit_events(harness.factory, ticket.id) == events
+
+    async def test_confidential_and_no_longer_new_tickets_keep_their_status(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+    ) -> None:
+        """cna.md (Precedence and Exclusions): the backfill records the CNA
+        under the policy, but a confidential `New` Ticket and an `Analysis`
+        Ticket keep their status, with no policy event."""
+        await _store_policy_cna(harness)
+        confidential = await harness.world.cve_in()
+        analysis = await harness.world.cve_in()
+        await harness.world.ticket(
+            cve_id=confidential.id, status=TicketStatus.NEW, is_confidential=True
+        )
+        await harness.world.ticket(cve_id=analysis.id, status=TicketStatus.ANALYSIS)
+        await _seeded_first_run(
+            workspace,
+            harness,
+            mitre,
+            {
+                record_path(cve.cve_id): _policy_record(cve.cve_id)
+                for cve in (confidential, analysis)
+            },
+        )
+        _revise(workspace, D_1)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (2, 0, 2, 0)
+        _backfill_log(logs, selected=2)
+        for cve, status in (
+            (confidential, TicketStatus.NEW),
+            (analysis, TicketStatus.ANALYSIS),
+        ):
+            owner = await harness.cna_of(await _cve(harness, cve.cve_id))
+            assert str(owner.org_id) == POLICY_OWNER
+            assert await _mitre_status(harness, cve.id) == CVESourceFetchStatus.SUCCESS
+            ticket = await _ticket(harness, cve.id)
+            assert (ticket.status, ticket.ignore_reason) == (status, None)
+            assert await _status_changes(harness, ticket.id) == []
+
+    async def test_ticketed_cve_without_a_record_is_missing_once(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """A reserved CVE-ID has no record at `HEAD`: one successful unit
+        with no effect, recorded `missing` by the isolated status write and
+        not selected again."""
+        await _first_run(workspace, harness, mitre)
+        ticketed = await _nvd_ticket(harness)
+        head = _revise(workspace, D_1)
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (1, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_1}
+        assert _shown(git_calls) == [record_path(ticketed.cve_id)]
+        assert "commit" not in harness.events
+        assert harness.events.count("status:commit") == 1
+        missing = await source_state(harness.factory, ticketed.cve_pk, MITRE)
+        assert missing is not None
+        assert missing.status == CVESourceFetchStatus.MISSING
+        assert (await _ticket(harness, ticketed.cve_pk)).status == TicketStatus.NEW
+        assert harness.published.calls == []
+        _backfill_log(logs, selected=1)
+        assert _problems(logs) == []
+        _bounded(logs, workspace)
+
+        _revise(workspace, D_2)
+        _reset(harness, git_calls)
+        later = await harness.run(mitre)
+
+        assert later.row.metrics == (0, 0, 0, 0)
+        assert _shown(git_calls) == []
+        assert await source_state(harness.factory, ticketed.cve_pk, MITRE) == missing
+
+    async def test_failed_item_is_recorded_failure_beside_a_success(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """A backfilled record that fails is one isolated `failure` with the
+        bounded WARNING; with another unit succeeding the run is `partial`
+        and advances the cursor. The `failure` is not selected again: the
+        failure retry owns it. The most recently created CVE comes first."""
+        good = harness.world.new_cve_id()
+        bad = harness.world.new_cve_id()
+        await _seeded_first_run(
+            workspace,
+            harness,
+            mitre,
+            {
+                record_path(good): derived_record("cisa_kev_cwe_tags", good),
+                record_path(bad): _failing_content("unrecognized-state", bad),
+            },
+        )
+        good_ticket = await _nvd_ticket(harness, good)
+        bad_ticket = await _nvd_ticket(harness, bad)
+        head = _revise(workspace, D_1)
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "partial"
+        assert result.row.metrics == (1, 0, 1, 1)
+        assert result.row.cursor == {"sha": head, "committed_at": D_1}
+        assert _shown(git_calls) == [record_path(bad), record_path(good)]
+        assert events_named(logs, CVE_FETCH_ITEM_FAILED_EVENT) == [
+            {
+                "event": CVE_FETCH_ITEM_FAILED_EVENT,
+                "log_level": "warning",
+                "cve_id": bad,
+                "fetcher_name": NAME,
+                "cause": "MitreRecordStateError",
+            }
+        ]
+        assert _problems(logs) == [CVE_FETCH_ITEM_FAILED_EVENT]
+        _backfill_log(logs, selected=2)
+        assert (
+            await _mitre_status(harness, bad_ticket.cve_pk)
+            == CVESourceFetchStatus.FAILURE
+        )
+        assert (
+            await _mitre_status(harness, good_ticket.cve_pk)
+            == CVESourceFetchStatus.SUCCESS
+        )
+        assert (await _cve(harness, bad)).description is None
+        assert (await _ticket(harness, bad_ticket.cve_pk)).status == TicketStatus.NEW
+        _bounded(logs, workspace)
+
+        _revise(workspace, D_2)
+        _reset(harness, git_calls)
+        later = await harness.run(mitre)
+
+        assert later.row.status == "success"
+        assert later.row.metrics == (0, 0, 0, 0)
+        assert _shown(git_calls) == []
+
+    async def test_delta_item_is_not_backfilled_again_in_the_same_run(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """A ticketed CVE whose record the delta processes has a `mitre` row
+        when the backfill selects: each record is read and committed once,
+        the delta item first."""
+        older = harness.world.new_cve_id()
+        await _seeded_first_run(
+            workspace,
+            harness,
+            mitre,
+            {record_path(older): derived_record("references_x_tags", older)},
+        )
+        changed = await _nvd_ticket(harness)
+        older_ticket = await _nvd_ticket(harness, older)
+        commit(
+            workspace.upstream,
+            {
+                record_path(changed.cve_id): derived_record(
+                    "cisa_kev_cwe_tags", changed.cve_id
+                )
+            },
+            date=D_1,
+        )
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (2, 0, 2, 0)
+        assert _shown(git_calls) == [record_path(changed.cve_id), record_path(older)]
+        assert harness.events.count("commit") == 2
+        _backfill_log(logs, selected=1)
+        for ticketed in (changed, older_ticket):
+            assert (
+                await _mitre_status(harness, ticketed.cve_pk)
+                == CVESourceFetchStatus.SUCCESS
+            )
+
+    async def test_rejected_cve_with_a_ticket_is_not_selected(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """A `REJECTED` CVE is never selected, even when cvelistV5 still
+        shows its record as `PUBLISHED`: its rejection and its Ticket stay."""
+        cve = await harness.world.cve_in(
+            state=CveState.REJECTED, date_rejected=PRIOR_REJECTION
+        )
+        await harness.world.ticket(
+            cve_id=cve.id,
+            status=TicketStatus.IGNORED,
+            ignore_reason=TicketIgnoreReason.CVE_REJECTED,
+        )
+        await _seeded_first_run(
+            workspace,
+            harness,
+            mitre,
+            {record_path(cve.cve_id): derived_record("cisa_kev_cwe_tags", cve.cve_id)},
+        )
+        _revise(workspace, D_1)
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(mitre)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert _shown(git_calls) == []
+        assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        stored = await _cve(harness, cve.cve_id)
+        assert (stored.cve_state, stored.date_rejected) == (
+            CveState.REJECTED,
+            PRIOR_REJECTION,
+        )
+        ticket = await _ticket(harness, cve.id)
+        assert (ticket.status, ticket.ignore_reason) == (
+            TicketStatus.IGNORED,
+            TicketIgnoreReason.CVE_REJECTED,
+        )
+        assert await _status_changes(harness, ticket.id) == []
+        assert await source_state(harness.factory, cve.id, MITRE) is None
+
+    async def test_one_run_takes_the_bound_and_the_next_run_the_rest(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        mitre: GitFetcherProbe,
+        git_calls: GitCalls,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """`BACKFILL_MAX_CVES` bounds one run, the most recently created
+        CVEs first; the next run takes the rest, and a third finds none."""
+        monkeypatch.setattr(sync_module, "BACKFILL_MAX_CVES", 2)
+        ids = [harness.world.new_cve_id() for _ in range(3)]
+        await _seeded_first_run(
+            workspace,
+            harness,
+            mitre,
+            {
+                record_path(cve_id): derived_record("references_x_tags", cve_id)
+                for cve_id in ids
+            },
+        )
+        for cve_id in ids:  # created oldest first
+            await _nvd_ticket(harness, cve_id)
+
+        expected = [
+            (D_1, [ids[2], ids[1]], (2, 0, 2, 0)),
+            (D_2, [ids[0]], (1, 0, 1, 0)),
+            (D_3, [], (0, 0, 0, 0)),
+        ]
+        for date_, selected, metrics in expected:
+            _revise(workspace, date_)
+            _reset(harness, git_calls)
+            with capture_logs() as logs:
+                result = await harness.run(mitre)
+
+            assert result.row.status == "success"
+            assert result.row.metrics == metrics
+            assert _shown(git_calls) == [record_path(cve_id) for cve_id in selected]
+            if selected:
+                _backfill_log(logs, selected=len(selected))
+            else:
+                assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        for cve_id in ids:
+            cve = await _cve(harness, cve_id)
+            assert await _mitre_status(harness, cve.id) == CVESourceFetchStatus.SUCCESS

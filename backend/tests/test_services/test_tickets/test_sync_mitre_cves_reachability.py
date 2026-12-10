@@ -576,9 +576,9 @@ class TestBootstrapAndSchedule:
         entry = RedBeatSchedulerEntry.from_key(key, app=celery_test_app)
         assert entry.task == "run_fetcher"
         assert entry.kwargs == {"fetcher_name": NAME, "triggered_by": "schedule"}
-        # 0 */6 * * *
-        assert entry.schedule.minute == {0}
-        assert entry.schedule.hour == set(range(0, 24, 6))
+        # 5 * * * *
+        assert entry.schedule.minute == {5}
+        assert entry.schedule.hour == set(range(24))
         assert entry.schedule.day_of_month == set(range(1, 32))
         assert entry.schedule.month_of_year == set(range(1, 13))
         assert entry.schedule.day_of_week == set(range(7))

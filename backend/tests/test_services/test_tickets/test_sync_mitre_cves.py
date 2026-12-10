@@ -906,7 +906,7 @@ class TestRegistrationAndCapability:
         assert SyncMitreCves.description == (
             "Sync CVE data from the MITRE cvelistV5 repository"
         )
-        assert SyncMitreCves.default_schedule == "0 */6 * * *"
+        assert SyncMitreCves.default_schedule == "5 * * * *"
         assert SyncMitreCves.default_request_delay == 0
         assert SyncMitreCves.source_reference_url_pattern == (
             "https://cve.org/CVERecord?id={cve_id}"
@@ -986,6 +986,7 @@ class TestConcreteCompliance:
             "_construct_candidate_paths",
             "process_item",
             "on_first_run",
+            "select_backfill_cve_ids",
         }
 
     def test_template_and_finalization_are_inherited(self) -> None:
@@ -1050,6 +1051,50 @@ class TestConcreteCompliance:
         ):
             assert not inspect.iscoroutinefunction(hook), hook.__name__
 
+    async def test_backfill_selection_delegates_with_the_mitre_source_and_bound(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Record Backfill, step 1: the hook returns the selection read of
+        `cve_service` for `mitre`, bounded by the module constant of 2,000,
+        unchanged and in its order; the constant is read at call time."""
+        selected = ["CVE-2099-0002", "CVE-2099-0001"]
+        calls: list[tuple[AsyncSession, CVESourceType, int]] = []
+
+        async def read(
+            session: AsyncSession, source: CVESourceType, *, limit: int
+        ) -> list[str]:
+            calls.append((session, source, limit))
+            return selected
+
+        monkeypatch.setattr(cve_service, "get_ticketed_cve_ids_without_source", read)
+        session = _session()
+
+        assert sync_module.BACKFILL_MAX_CVES == 2000
+        assert await _fetcher().select_backfill_cve_ids(session) is selected
+        assert calls == [(session, MITRE, 2000)]
+        assert calls[0][1] is MITRE
+
+        monkeypatch.setattr(sync_module, "BACKFILL_MAX_CVES", 3)
+        await _fetcher().select_backfill_cve_ids(session)
+
+        assert calls[1] == (session, MITRE, 3)
+
+    async def test_backfill_selection_propagates_a_read_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hook contract: every exception propagates and fails the run."""
+        error = RuntimeError("example: fictional selection failure")
+
+        async def read(*args: Any, **kwargs: Any) -> list[str]:
+            raise error
+
+        monkeypatch.setattr(cve_service, "get_ticketed_cve_ids_without_source", read)
+
+        with pytest.raises(RuntimeError) as raised:
+            await _fetcher().select_backfill_cve_ids(_session())
+
+        assert raised.value is error
+
     def test_no_base_class_member_is_added(self) -> None:
         for name in (
             "_is_record_path",
@@ -1058,6 +1103,7 @@ class TestConcreteCompliance:
             "ADP_ENTRY_SKIPPED_EVENT",
             "CNA_PROVIDER_SKIPPED_EVENT",
             "SSVC_ASSESSMENT_SKIPPED_EVENT",
+            "BACKFILL_MAX_CVES",
         ):
             assert not hasattr(BaseGitFetcher, name), name
             assert not hasattr(BaseCVEFetcher, name), name

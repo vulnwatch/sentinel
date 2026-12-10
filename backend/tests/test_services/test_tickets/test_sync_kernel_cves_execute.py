@@ -11,7 +11,9 @@ Owning specifications:
   Admissibility; Error Handling; Work unit and metric mapping).
 - docs/features/platform/git-fetcher-infrastructure.md (First-Run
   Detection; Template Method: `execute()` steps 8-12, Status
-  Determination; Hook Methods; `process_item`).
+  Determination; Hook Methods; `process_item`; the default
+  `select_backfill_cve_ids()`, which cve-sync-kernel.md, Why a Dedicated
+  Fetcher, keeps).
 - docs/features/platform/cve-fetcher-infrastructure.md (Automatic Reference
   Caller Contract; `CVEFetchResult`; Per-CVE Finalization; Batch Error
   Handling, the `cve_fetch_item_failed` event; First Run Behavior; Metric
@@ -71,7 +73,10 @@ from app.models.cna import CNA
 from app.models.cve import CVE
 from app.services import reference_service
 from app.services.base_cve_fetcher import CVE_FETCH_ITEM_FAILED_EVENT
-from app.services.base_git_fetcher import DELTA_FILE_MISSING_AT_HEAD_EVENT
+from app.services.base_git_fetcher import (
+    DELTA_FILE_MISSING_AT_HEAD_EVENT,
+    RECORD_BACKFILL_COMPLETED_EVENT,
+)
 from app.services.tickets.sync_kernel_cves import SyncKernelCves
 from tests.support.cve_catch_up import RESOLVE, source_state
 from tests.support.git_fetcher_state import (
@@ -1146,3 +1151,58 @@ class TestStatusAndCursor:
         assert retried.row.status == "success"
         assert retried.row.metrics == (2, 2, 0, 0)
         assert retried.row.cursor == {"sha": head, "committed_at": D_2}
+
+
+# ---------------------------------------------------------------------------
+# No record backfill (cve-sync-kernel.md, Why a Dedicated Fetcher)
+# ---------------------------------------------------------------------------
+
+
+class TestNoRecordBackfill:
+    async def test_ticketed_cve_without_a_kernel_status_is_not_backfilled(
+        self,
+        workspace: GitWorkspace,
+        harness: GitRunHarness,
+        kernel: GitFetcherProbe,
+        git_calls: GitCalls,
+    ) -> None:
+        """The inherited default hook selects nothing: a `New` Ticket whose
+        published CVE has a `vulns.git` record older than the cursor and no
+        `kernel` status receives nothing from a subsequent run, which reads
+        no record and logs no backfill."""
+        cve = await harness.world.cve_in()
+        await harness.world.ticket(cve_id=cve.id, status=TicketStatus.NEW)
+        commit(
+            workspace.upstream,
+            {
+                **SEED_FILES,
+                record_path("published", cve.cve_id): derived_record(
+                    "published_external_references", cve.cve_id
+                ),
+            },
+            date=D_BASE,
+        )
+        assert (await harness.run(kernel)).row.status == "success"
+        head = commit(
+            workspace.upstream,
+            {"cve/README": b"example: fictional revision\n"},
+            date=D_1,
+        )
+        _reset(harness, git_calls)
+
+        with capture_logs() as logs:
+            result = await harness.run(kernel)
+
+        assert result.row.status == "success"
+        assert result.row.metrics == (0, 0, 0, 0)
+        assert result.row.cursor == {"sha": head, "committed_at": D_1}
+        assert _shown(git_calls) == []
+        assert events_named(logs, RECORD_BACKFILL_COMPLETED_EVENT) == []
+        assert await source_state(harness.factory, cve.id, KERNEL) is None
+        stored = await _cve(harness, cve.cve_id)
+        assert (stored.description, stored.cna_id) == (None, None)
+        ticket = await ticket_of(harness.factory, cve.id)
+        assert ticket is not None
+        assert ticket.status == TicketStatus.NEW
+        assert harness.published.calls == []
+        assert _problems(logs) == []
