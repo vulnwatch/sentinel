@@ -27,6 +27,19 @@ from app.core.passwords import (
 
 _VALID_PASSWORD = "a-valid-password-16"
 
+# Known-answer vector of the documented pipeline (local-authentication.md,
+# Hashing configuration): `_KAT_HASH` is
+# `bcrypt(base64(SHA-256(UTF-8(_KAT_PLAINTEXT))), cost=12)`, generated once
+# and reproduced byte-for-byte by an independent bcrypt implementation
+# (libxcrypt). Fictional, non-secret test values — never a real credential
+# (see AGENTS.md Guardrail 23). The plaintext's non-ASCII characters pin the
+# UTF-8 encoding step (U+00FC encodes differently in Latin-1) and the absence
+# of Unicode normalization (U+2460 changes under NFKC). Never regenerate the
+# vector to make a failing test pass: a failure means that every stored
+# `password_hash` stops verifying.
+_KAT_PLAINTEXT = "fictional known-answer vector \u00fc\u2460"
+_KAT_HASH = "$2b$12$1hmNBYb9N3b3HYlZquwBXeAmxjI8zokVBGKaGb1JMcxYv9pnObxNy"
+
 
 @pytest.mark.unit
 class TestValidatePassword:
@@ -115,6 +128,31 @@ class TestVerifyPassword:
         treated as a verification failure like any other malformed
         hash, never propagate as an unhandled exception."""
         assert verify_password(_VALID_PASSWORD, "$2b$12$éèêë-not-ascii") is False
+
+
+@pytest.mark.unit
+class TestKnownAnswerVector:
+    """Pins the stored hash format to a committed vector. The round-trip
+    tests above hash and verify with the same installed bcrypt, so they
+    stay green if a dependency update or a pipeline change alters the hash
+    of a given input while every stored `password_hash` stops verifying."""
+
+    def test_verify_password_known_vector_returns_true(self) -> None:
+        assert verify_password(_KAT_PLAINTEXT, _KAT_HASH) is True
+
+    def test_hashpw_known_vector_salt_reproduces_hash(self) -> None:
+        """bcrypt reproduces the committed hash byte-for-byte from its salt
+        and the pre-hash computed here per the documented pipeline,
+        independently of `_prehash()`, so a failure here isolates a change
+        of bcrypt's output from a change of Sentinel's pre-hash."""
+        import base64
+        import hashlib
+
+        prehash = base64.b64encode(
+            hashlib.sha256(_KAT_PLAINTEXT.encode("utf-8")).digest()
+        )
+        known_hash = _KAT_HASH.encode("ascii")
+        assert bcrypt.hashpw(prehash, known_hash) == known_hash
 
 
 @pytest.mark.unit

@@ -1585,7 +1585,7 @@ Versioning). Then:
    - `celery` / `kombu` / `billiard` (task queue stack)
    - `asyncpg` (C extension, needs wheel)
    - `pydantic-core` (Rust extension, needs wheel)
-   - `bcrypt` (C extension)
+   - `bcrypt` (Rust extension, needs wheel)
    - All other dependencies with C/Rust extensions
 2. **Update the source of truth**: change `backend/.python-version` to
    the new minor, without a patch component (see Source of Truth).
