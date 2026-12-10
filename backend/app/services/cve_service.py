@@ -15,7 +15,9 @@ detail. `resolve_cve_locator()` is the preliminary `{cve_id}` resolution
 of the CVE mutation paths, whose locked mutation in `ticket_mutations`
 makes the authoritative accessibility decision; `ticket_mutations` never
 imports this module. `get_active_ticket_cve_ids()` is the identifier-only
-active-Ticket CVE scope of the per-CVE API fetchers (Red Hat, EPSS, OSV).
+active-Ticket CVE scope of the per-CVE API fetchers (Red Hat, EPSS, OSV), and
+`get_ticketed_cve_ids_without_source()` the selection of the MITRE Record
+Backfill.
 
 `upsert_cve()`, `record_source_status()`, and `build_post_ingest_tasks()`
 implement source-neutral ingestion. `upsert_cve()` composes
@@ -1362,6 +1364,64 @@ async def get_active_ticket_cve_ids(session: AsyncSession) -> list[str]:
         select(CVE.cve_id)
         .where(active_ticket)
         .order_by(CVE.cve_id.collate(CODE_POINT_COLLATION))
+    )
+    with session.no_autoflush:
+        return list((await session.scalars(statement)).all())
+
+
+# ---------------------------------------------------------------------------
+# Ticketed CVEs without a source (cve-service.md, Ticketed CVEs Without a
+# Source)
+# ---------------------------------------------------------------------------
+
+
+async def get_ticketed_cve_ids_without_source(
+    session: AsyncSession, source: CVESourceType, *, limit: int
+) -> list[str]:
+    """Return the CVE-IDs of the ticketed published CVEs without a status
+    of `source`.
+
+    The selection of the Record Backfill of `sync_mitre_cves`
+    (cve-sync-mitre.md, Record Backfill), which its
+    `select_backfill_cve_ids()` hook returns (git-fetcher-infrastructure.md,
+    Hook Methods). An internal read with no API surface.
+
+    Q1: `session` is the caller-owned session; `source` a `CVESourceType`
+    member; `limit` the maximum number of CVE-IDs.
+
+    Q2: a `limit` that is not an `int` (a `bool` included) or is not
+    positive raises `ValueError` before any database access.
+
+    Q3: one SQL statement, and therefore one PostgreSQL observation,
+    selects every `PUBLISHED` CVE that a Ticket in any status references
+    through `Ticket.cve_id` and that has no `CVESource` row whose `source`
+    is `source.value`. CVE-less Tickets, ticketless CVEs, and `REJECTED`
+    CVEs contribute nothing. Creates no row or event, acquires no lock, and
+    never flushes (autoflush of the caller's pending state is suspended),
+    commits, or rolls back.
+
+    Q4: at most `limit` canonical `CVE.cve_id` strings, each once, ordered
+    by `CVE.created_at` descending, then by `CVE.cve_id` in ascending code
+    point order; empty when no CVE matches.
+
+    Q5: a pure read; repeated calls return the current selection.
+
+    Q6: `ValueError` (Q2). No domain exception; database exceptions
+    propagate unchanged.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive int")
+    ticketed = select(Ticket.id).where(Ticket.cve_id == CVE.id).exists()
+    source_row = (
+        select(CVESource.id)
+        .where(CVESource.cve_id == CVE.id, CVESource.source == source.value)
+        .exists()
+    )
+    statement = (
+        select(CVE.cve_id)
+        .where(CVE.cve_state == CveState.PUBLISHED.value, ticketed, ~source_row)
+        .order_by(CVE.created_at.desc(), CVE.cve_id.collate(CODE_POINT_COLLATION))
+        .limit(limit)
     )
     with session.no_autoflush:
         return list((await session.scalars(statement)).all())

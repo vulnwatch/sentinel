@@ -13,7 +13,7 @@ Owning specifications:
   fields; External String Admissibility; Error Handling; Work unit and
   metric mapping).
 - docs/features/platform/git-fetcher-infrastructure.md (First-Run
-  Detection; Template Method: `execute()` steps 3e and 8-11, Status
+  Detection; Template Method: `execute()` steps 3e and 8-12, Status
   Determination; Hook Methods; `process_item`; `on_first_run()`).
 - docs/features/tickets/cna.md (Initial Population; Testing Requirements,
   item 8). The concurrent creations are in
@@ -1732,11 +1732,12 @@ class TestPerItemFailure:
         ]
         assert _problems(logs) == [CVE_FETCH_ITEM_FAILED_EVENT]
         # Rolled back, then the independent status write; never committed.
+        # The last rollback ends the backfill selection (template step 11a).
         assert [
             event
             for event in harness.events
             if event in ("rollback", "commit", "status:commit")
-        ] == ["rollback", "status:commit"]
+        ] == ["rollback", "status:commit", "rollback"]
         assert result.row.status == "failure"
         assert result.row.metrics == (0, 0, 0, 1)
         assert result.row.error_message == "All 1 items failed"
@@ -1801,11 +1802,12 @@ class TestPerItemFailure:
                 "cause": "RuntimeError",
             }
         ]
+        # The last rollback ends the backfill selection (template step 11a).
         assert [
             event
             for event in harness.events
             if event in ("rollback", "commit", "status:commit")
-        ] == ["rollback", "status:commit"]
+        ] == ["rollback", "status:commit", "rollback"]
         assert result.row.status == "failure"
         assert result.row.metrics == (0, 0, 0, 1)
         assert result.row.cursor is None

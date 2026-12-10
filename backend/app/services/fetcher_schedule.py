@@ -145,7 +145,7 @@ def effective_task_time_limits(run_timeout: int) -> dict[str, int]:
     Shared by `_effective_options()` below (RedBeat schedule entries),
     `app.services.fetcher_operations.trigger_fetcher()` (manual trigger
     publication), and `BaseGitFetcher` (the time budget of the clone
-    maintenance, git-fetcher-infrastructure.md, `execute()` step 12) so
+    maintenance, git-fetcher-infrastructure.md, `execute()` step 13) so
     every call site derives the same values from a single formula.
     """
     return {

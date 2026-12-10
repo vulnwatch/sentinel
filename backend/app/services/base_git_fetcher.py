@@ -5,25 +5,27 @@ Class: Class Attributes; Template Method: `execute()`; Hook Methods; Default
 `fetch_single()` Implementation; Inherited Utility Methods;
 `_compute_recovery_delta()`), on the First-Run Detection, Recovery, Cursor SHA
 Unreachable, and Error Classification contracts of the same document, and the
-`on_first_run()` hook (Hook Methods).
+`on_first_run()` and `select_backfill_cve_ids()` hooks (Hook Methods).
 
 `execute()` keeps a bare clone of `repo_url` under `GIT_CLONE_BASE_DIR`,
 records the HEAD commit on the first run after the optional `on_first_run()`
 hook, whose writes it commits, and afterwards processes the files
 added or modified since the stored cursor commit, one per-CVE transaction
 each, finalized by `BaseCVEFetcher.commit_and_dispatch()` outside the per-item
-catch. Concrete subclasses declare the configurable attributes and implement
-`process_item()` and `_construct_candidate_paths()`; they never override
-`execute()` (a structural test enforces it, since this class defines no
-`__init_subclass__` of its own and registration validation flows through
-`BaseCVEFetcher`).
+catch. After the delta, the record backfill (step 11) ingests, through
+`fetch_single()`, the CVE-IDs that the optional `select_backfill_cve_ids()`
+hook selects, each a selected work unit of the same run. Concrete subclasses
+declare the configurable attributes and implement `process_item()` and
+`_construct_candidate_paths()`; they never override `execute()` (a structural
+test enforces it, since this class defines no `__init_subclass__` of its own
+and registration validation flows through `BaseCVEFetcher`).
 
 Git failures never leave this class as git exceptions: clone and fetch
 failures, corruption (after deleting the clone), and deletion failures become
 `FetcherError` with a fixed public message and the triggering exception
 chained, so git's stderr reaches only `error_detail`. A completed clone logs
 its duration (`git_clone_completed`). A run that fetched ends
-with the clone's maintenance (step 12), which starts only when it can end
+with the clone's maintenance (step 13), which starts only when it can end
 before the soft time limit and whose failure is a WARNING that leaves the run
 outcome unchanged. Every log event is bounded: no stderr, URL, stored cursor
 value, or upstream path, and a `cve_id` only when it is a canonical CVE-ID.
@@ -93,9 +95,10 @@ CANDIDATE_READ_FAILED_EVENT: Final = "git_fetch_single_candidate_read_failed"
 MAINTENANCE_COMPLETED_EVENT: Final = "git_clone_maintenance_completed"
 MAINTENANCE_FAILED_EVENT: Final = "git_clone_maintenance_failed"
 MAINTENANCE_SKIPPED_EVENT: Final = "git_clone_maintenance_skipped"
+RECORD_BACKFILL_COMPLETED_EVENT: Final = "git_record_backfill_completed"
 
 # Seconds kept free, besides the maintenance timeout, between the start of
-# the maintenance and the run's soft time limit (step 12): the time before
+# the maintenance and the run's soft time limit (step 13): the time before
 # `execute()` starts, the termination grace of a timed-out git process, and
 # the remaining steps of the run.
 MAINTENANCE_START_MARGIN_SECONDS: Final = 60
@@ -165,7 +168,7 @@ class BaseGitFetcher(BaseCVEFetcher):
     # -- Template method -------------------------------------------------
 
     async def execute(self, session: AsyncSession) -> None:
-        """Run the delta-based Git flow (template steps 1-12)."""
+        """Run the delta-based Git flow (template steps 1-13)."""
         started = time.monotonic()
         repo_path = self._repo_path()
         cursor_sha = self._get_last_cursor_sha()
@@ -191,6 +194,7 @@ class BaseGitFetcher(BaseCVEFetcher):
             selected = self.deduplicate_items(self.filter_delta_files(prepared.delta))
             for path in selected:
                 await self._process_delta_path(repo_path, path, session)
+            await self._record_backfill(session)
 
         self._cursor = {"sha": prepared.head_sha, "committed_at": prepared.head_date}
 
@@ -242,7 +246,7 @@ class BaseGitFetcher(BaseCVEFetcher):
         return _Prepared(head_sha, head_date, delta, fetched)
 
     async def _maintain_within_budget(self, repo_path: Path, started: float) -> None:
-        """Step 12: maintain the clone when the maintenance can end before
+        """Step 13: maintain the clone when the maintenance can end before
         the run's soft time limit, else skip it until the next run. A
         maintenance failure is a WARNING; whole-run signals propagate."""
         if self.config is not None:
@@ -293,17 +297,7 @@ class BaseGitFetcher(BaseCVEFetcher):
         except CancelledError, SoftTimeLimitExceeded, MemoryError:
             raise  # whole-run signals — never caught per item
         except Exception as exc:
-            await session.rollback()
-            cve_id = self._extract_item_id(path)
-            if self._is_valid_cve_id(cve_id):
-                await self._isolated_status_commit(cve_id, CVESourceFetchStatus.FAILURE)
-            logger.warning(
-                CVE_FETCH_ITEM_FAILED_EVENT,
-                **self._cve_id_field(cve_id),
-                fetcher_name=self.name,
-                cause=type(exc).__name__,
-            )
-            self.record_failed()
+            await self._record_item_failure(session, self._extract_item_id(path), exc)
             return
 
         if result is None:
@@ -317,6 +311,70 @@ class BaseGitFetcher(BaseCVEFetcher):
 
         # Finalization stays outside the pre-commit per-item catch.
         await self.commit_and_dispatch(session, result)
+
+    async def _record_backfill(self, session: AsyncSession) -> None:
+        """Step 11: ingest the CVE-IDs of `select_backfill_cve_ids()`.
+
+        The hook's read transaction ends with a rollback whatever it
+        returned; an exception of the hook propagates and fails the run.
+        Each returned CVE-ID is one selected work unit
+        (`_process_backfill_cve()`), and a non-empty selection ends with the
+        INFO `git_record_backfill_completed`.
+        """
+        started = time.monotonic()
+        cve_ids = await self.select_backfill_cve_ids(session)
+        await session.rollback()
+        if not cve_ids:
+            return
+        for cve_id in cve_ids:
+            await self._process_backfill_cve(cve_id, session)
+        logger.info(
+            RECORD_BACKFILL_COMPLETED_EVENT,
+            fetcher_name=self.name,
+            selected=len(cve_ids),
+            duration_seconds=round(time.monotonic() - started, 1),
+        )
+
+    async def _process_backfill_cve(self, cve_id: str, session: AsyncSession) -> None:
+        """Step 11b for one CVE-ID: one per-CVE transaction through
+        `fetch_single()`, inside the per-item error boundary of step 10."""
+        try:
+            result = await self.fetch_single(cve_id, session)
+            if not isinstance(result, CVEFetchResult):
+                raise TypeError("fetch_single() must return CVEFetchResult")
+            await session.flush()
+        except CancelledError, SoftTimeLimitExceeded, MemoryError:
+            raise  # whole-run signals — never caught per item
+        except CVENotInSource:
+            await session.rollback()
+            await self._isolated_status_commit(cve_id, CVESourceFetchStatus.MISSING)
+            self.record_succeeded()
+            return
+        except Exception as exc:
+            await self._record_item_failure(session, cve_id, exc)
+            return
+
+        # Finalization stays outside the pre-commit per-item catch.
+        await self.commit_and_dispatch(session, result)
+
+    async def _record_item_failure(
+        self, session: AsyncSession, cve_id: str, exc: Exception
+    ) -> None:
+        """Steps 10e and 11b: the pre-finalization failure of one selected
+        unit. Rolls back, writes the isolated `failure` status of a
+        canonical `cve_id`, logs the bounded WARNING `cve_fetch_item_failed`
+        (without `cve_id` when it is not canonical), and records the
+        failure once."""
+        await session.rollback()
+        if self._is_valid_cve_id(cve_id):
+            await self._isolated_status_commit(cve_id, CVESourceFetchStatus.FAILURE)
+        logger.warning(
+            CVE_FETCH_ITEM_FAILED_EVENT,
+            **self._cve_id_field(cve_id),
+            fetcher_name=self.name,
+            cause=type(exc).__name__,
+        )
+        self.record_failed()
 
     async def _clone_or_fail(self, repo_path: Path) -> None:
         """Steps 3a and 4a: clone, and log how long it took, which tells an
@@ -384,6 +442,21 @@ class BaseGitFetcher(BaseCVEFetcher):
         be idempotent, because a failed first run is followed by another.
         Every exception propagates; a `GitCorruptionError` deletes the clone.
         """
+
+    async def select_backfill_cve_ids(self, session: AsyncSession) -> list[str]:
+        """Select the CVEs whose record the delta does not reach, for the
+        record backfill (step 11a). Default: none.
+
+        Called once per run on the subsequent-run branch only, after every
+        delta item is final. Returns canonical CVE-IDs of existing CVEs,
+        each at most once and in the order of processing, bounded by the
+        override; never a CVE that already has a `CVESource` row of this
+        fetcher's source. Only reads through service read functions in
+        `session`: writes nothing, acquires no lock, never commits, and
+        records no metric; the template ends its read transaction. Every
+        exception propagates and fails the run.
+        """
+        return []
 
     def _construct_candidate_paths(self, item_id: str) -> list[str]:
         """Ordered candidate paths of `item_id`; required on subclasses.
