@@ -51,16 +51,14 @@ write it: `sync_mitre_cves` (cvelistV5) and `sync_kernel_cves` (the Linux
 kernel CNA). No other source writes it, NVD included, although NVD reports the
 owner. When NVD or GHSA creates a Ticket first, `sync_mitre_cves` ingests the
 record of its CVE in a later run, usually the next one, through its delta when
-the record changed
-after its cursor and through its Record Backfill otherwise
+the record changed after its cursor and through its Record Backfill otherwise
 (`cve-sync-mitre.md`, Record Backfill), usually a few minutes after theirs
-(`cve-sync-mitre.md`, Schedule). The policy then applies to the Ticket if it
-is still `New` (Order of Arrival of the Sources). Writing the CNA from NVD
-would change the outcome only while `sync_mitre_cves` is not running, and
-for those minutes.
-It would require mapping NVD source identifiers to CVE Services organizations,
-a CNA row without a short name for every such organization, and a rule for the
-degraded mode of the NVD Source API
+(`cve-sync-mitre.md`, Schedule). The policy then applies to the Ticket if it is
+still `New` (Order of Arrival of the Sources). Writing the CNA from NVD would
+change the outcome only while `sync_mitre_cves` is not running, and for those
+minutes. It would require mapping NVD source identifiers to CVE Services
+organizations, a CNA row without a short name for every such organization, and
+a rule for the degraded mode of the NVD Source API
 ([cve-sync-nvd.md](cve-sync-nvd.md#nvd-source-api-failure-handling-degraded-mode)).
 
 ### Rows Before the First Record
