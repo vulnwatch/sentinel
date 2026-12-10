@@ -1469,11 +1469,10 @@ above.
     Rules). It never runs on the first-run branch, whose clone has
     ingested no CVE. A CVE whose delta item step 10 processed has a row of
     this source when the hook runs, so a correct hook does not return it,
-    with two harmless exceptions, in which the same record is read again
-    idempotently: a delta file missing at `HEAD`
-    (step 10b) writes no row, so the same run may select its CVE again and
-    record it as `missing`, a second selected unit of the run; and a failed
-    isolated status write of step 10e leaves no row. The step has no time
+    with two harmless exceptions: a delta file missing at `HEAD` (step 10b)
+    writes no row, so the same run may record its CVE as `missing`, a second
+    selected unit of the run; and after a failed isolated status write of
+    step 10e, the same run's backfill retries the item. The step has no time
     budget of its own: the override bounds the number of CVE-IDs, and a soft
     time limit that fires during it ends the run as during step 10, whose
     committed items the next run processes again, idempotently (Operational:
