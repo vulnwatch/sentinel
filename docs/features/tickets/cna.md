@@ -49,10 +49,14 @@ the owner agreed in all 2,767 records checked.
 The owner is part of the CVE Record, so the fetchers that ingest CVE Records
 write it: `sync_mitre_cves` (cvelistV5) and `sync_kernel_cves` (the Linux
 kernel CNA). No other source writes it, NVD included, although NVD reports the
-owner. When NVD creates a Ticket first, `sync_mitre_cves` usually ingests the
-same record in the same scheduled cycle, and the policy then applies to the
-Ticket if it is still `New` (Order of Arrival of the Sources). Writing the CNA
-from NVD would change the outcome only while `sync_mitre_cves` is not running.
+owner. When NVD or GHSA creates a Ticket first, `sync_mitre_cves` ingests the
+record of its CVE in its next run, through its delta when the record changed
+after its cursor and through its Record Backfill otherwise
+(`cve-sync-mitre.md`, Record Backfill); by default that run starts five
+minutes after theirs. The policy then applies to the Ticket if it is still
+`New` (Order of Arrival of the Sources). Writing the CNA from NVD would change
+the outcome only while `sync_mitre_cves` is not running, and for those few
+minutes.
 It would require mapping NVD source identifiers to CVE Services organizations,
 a CNA row without a short name for every such organization, and a rule for the
 degraded mode of the NVD Source API
@@ -363,8 +367,8 @@ revert of a rejection reopens only a Ticket ignored with `cve_rejected`
 | Sequence | State of the Ticket |
 |---|---|
 | `sync_mitre_cves` or `sync_kernel_cves` ingests the published record first | Created and ignored with `cna_policy` in the transaction of that ingestion |
-| NVD or GHSA ingests the record first, `sync_mitre_cves` later | Created `New` without a CNA. Post-ingest package resolution may add packages and maintainers, because the Ticket is active (`docs/features/packages/package-service.md`, Post-ingest CVE package resolution). When `sync_mitre_cves` ingests the record, usually in the same scheduled cycle, the Ticket is ignored if it is still `New`; its packages remain |
-| `sync_mitre_cves` is not running | The Tickets that other sources create stay `New` without a CNA. When it runs again, each record that it ingests ignores its Ticket if the Ticket is still `New` |
+| NVD or GHSA ingests the record first, `sync_mitre_cves` later | Created `New` without a CNA. Post-ingest package resolution may add packages and maintainers, because the Ticket is active (`docs/features/packages/package-service.md`, Post-ingest CVE package resolution). The next run of `sync_mitre_cves`, by default five minutes later, ingests the record through its delta or its Record Backfill (`cve-sync-mitre.md`), whether or not the record changed after its cursor; the Ticket is then ignored if it is still `New`; its packages remain |
+| `sync_mitre_cves` is not running | The Tickets that other sources create stay `New` without a CNA. When it runs again, its delta and its Record Backfill ingest their records, and each ignores its Ticket if the Ticket is still `New` |
 | A user assigns or works on the Ticket before the CNA is recorded | The Ticket is no longer `New` and stays unchanged |
 | The record is `REJECTED` when first ingested | Ignored with `cve_rejected`; the policy does not apply, then or after a revert (Precedence and Exclusions) |
 | The CVE is rejected after the policy ignored its Ticket | Keeps `cna_policy`; a revert of the rejection does not reopen it |

@@ -545,7 +545,7 @@ bootstrap default of 3600 seconds (a soft time limit of 57 minutes) satisfies
 this; an operator who lowers
 `run_timeout` for a Git fetcher keeps it above that bound. The maintenance
 never makes a run exceed its soft time limit: it starts only when its whole
-timeout still fits (`execute()` step 12).
+timeout still fits (`execute()` step 13).
 
 **Read retry policy**: read-phase operations are retried up to 3 times
 (4 attempts total) with exponential backoff (2 seconds, 4 seconds, 8
@@ -956,7 +956,7 @@ pack, against half of the host's memory. With the clone's pack, it needs
 more memory than a container limit of a few GiB, so an out-of-memory
 kill interrupts it after every fetch and it never completes. The clone is
 maintained instead by `maintain()` (see "Maintenance Operations"), which
-`BaseGitFetcher.execute()` calls after a fetch (step 12).
+`BaseGitFetcher.execute()` calls after a fetch (step 13).
 
 ### Read Operations
 
@@ -1428,8 +1428,60 @@ above.
     locks. The window between propagation and implicit rollback is
     negligible (milliseconds).
 
-11. Set cursor to `{"sha": head_sha, "committed_at": head_date}`
-12. **Clone maintenance** — only when step 4b fetched (a run that did not
+11. **Record backfill** — on the subsequent-run branch only (step 4), after
+    the loop of step 10, which has committed the outcome of every delta
+    item:
+    a. **Selection**: call `select_backfill_cve_ids(session)` (see "Hook
+       Methods"). The default returns an empty list, and the step then does
+       nothing else. Otherwise end the read transaction of the hook with
+       `session.rollback()` before the first item; the hook writes nothing.
+    b. **Items**: for each returned CVE-ID, in the returned order, while the
+       time budget of step 11c allows, call `fetch_single(cve_id, session)`
+       (Default `fetch_single()` Implementation), then `await
+       session.flush()`, inside the per-item error boundary of step 10:
+       - cancellation, `SoftTimeLimitExceeded`, and `MemoryError` are
+         re-raised as in step 10d;
+       - `CVENotInSource` (no candidate path exists at `HEAD`): call
+         `session.rollback()`, then `await self._isolated_status_commit(cve_id,
+         CVESourceFetchStatus.MISSING)`, then `record_succeeded()`;
+       - any other exception: handled as in step 10e (rollback, isolated
+         `failure` status, the WARNING `cve_fetch_item_failed`,
+         `record_failed()`), which includes the `RuntimeError` of a clone
+         that has become unavailable or of a failed candidate read;
+       - otherwise, outside the per-item catch, call
+         `self.commit_and_dispatch(session, result)` as in step 10f.
+
+       Each returned CVE-ID is one selected work unit, with the outcome and
+       effect metrics of a delta unit, and it reaches exactly one terminal
+       outcome. After it, the CVE has a `CVESource` row of this source
+       (`success`, `missing`, or `failure`); a commit failure of step 10f
+       leaves none and propagates as in step 10f.
+    c. **Time budget**: when `self.config` is not `None`, an item starts
+       only when the soft time limit minus the time elapsed since the start
+       of `execute()`, computed as in step 13a, is at least the Maintenance
+       timeout plus the margin of step 13a. Otherwise the backfill stops, and
+       the bounded WARNING `git_record_backfill_stopped` (`fetcher_name`,
+       `remaining_items`, the returned CVE-IDs not started) is logged. The
+       backfill therefore never prevents the cursor of step 12 or the
+       maintenance of step 13, and a CVE that it did not start keeps no row
+       of this source, so a later run selects it again.
+    d. **Log**: when the hook returned at least one CVE-ID, log the INFO
+       `git_record_backfill_completed` with `fetcher_name`, `selected` (the
+       CVE-IDs returned), `processed` (those that reached a terminal
+       outcome), and `duration_seconds` of the step. It carries no CVE-ID
+       and no upstream value.
+
+    The step reads the clone only through `fetch_single()`, which reads
+    `HEAD` with `show_file()` and never modifies the clone (Concurrency
+    Rules). It never runs on the first-run branch, whose clone has
+    ingested no CVE. A CVE whose delta item step 10 processed already has a
+    row of this source when the hook runs, so a correct hook does not
+    return it. An exception of the hook itself propagates to
+    `BaseFetcher.run()`: the run fails and its cursor does not advance,
+    while the delta items stay committed and are processed again,
+    idempotently, by the next run.
+12. Set cursor to `{"sha": head_sha, "committed_at": head_date}`
+13. **Clone maintenance** — only when step 4b fetched (a run that did not
     fetch added no pack):
     a. **Time budget**: the maintenance starts only when, started now and
        lasting its whole timeout, it ends before the run's soft time
@@ -1442,7 +1494,7 @@ above.
        at least the Maintenance timeout (20 minutes) plus a fixed margin of
        60 seconds. The margin covers the time between the start of the
        task and the start of `execute()`, the termination grace of a
-       timed-out `git` process, and the steps of the run after step 12.
+       timed-out `git` process, and the steps of the run after step 13.
        Otherwise log the bounded WARNING `git_clone_maintenance_skipped`
        (`fetcher_name`, `remaining_seconds`, `required_seconds`, both whole
        seconds) and skip the maintenance; the next run that fetches
@@ -1474,9 +1526,12 @@ The cursor follows terminal outcomes. `BaseFetcher.run()` preserves the previous
 cursor when no selected unit succeeded and at least one failed. If at least one
 selected unit succeeded, a mixed run is `partial` and persists HEAD; an
 all-success run also persists HEAD. A selected file missing at HEAD succeeds as
-stale/inapplicable and therefore permits cursor advancement. An empty selected
-set also succeeds and advances. Filtered paths and deduplication losers never
-enter this decision.
+stale/inapplicable and therefore permits cursor advancement. The CVE-IDs of the
+record backfill (step 11) are selected units of the same run: a backfilled CVE
+without a record at HEAD succeeds as `missing`, and one whose processing fails
+counts as failed. An empty selected set also succeeds and advances. Filtered
+paths, deduplication losers, and backfill CVE-IDs that the time budget did not
+start never enter this decision.
 
 **Infrastructure errors**: the template method catches all known
 infrastructure exceptions and wraps them in `FetcherError` with a
@@ -1502,7 +1557,7 @@ ensures git-specific exceptions never leak beyond the
   ERROR `git_clone_delete_failed` (see "Error Classification") and
   propagate as `FetcherError` with the deletion message (deletion failure
   is a distinct problem requiring operator intervention).
-- **`GitMaintenanceError`** (the clone's maintenance, step 12):
+- **`GitMaintenanceError`** (the clone's maintenance, step 13):
   `execute()` **catches** this exception, logs the bounded WARNING
   `git_clone_maintenance_failed`, and returns normally. It is not
   converted into a `FetcherError`: the clone is intact and the run's items
@@ -1531,7 +1586,7 @@ Infrastructure failures and their outcomes:
 | Reachability, delta, or recovery-boundary computation fails (corruption after retries) | `GitCorruptionError` | Delete clone → raise `FetcherError` | `Local git clone was damaged and has been removed — it will be re-cloned on the next run` | `status = failure`, cursor not advanced |
 | A read of the first-run hook fails (corruption after retries) | `GitCorruptionError` | Delete clone → raise `FetcherError` (the hook's writes are not committed) | `Local git clone was damaged and has been removed — it will be re-cloned on the next run` | `status = failure`, cursor not advanced |
 | Directory deletion fails (filesystem) | `OSError` | Log ERROR → raise `FetcherError` | `Local git clone directory could not be removed — manual intervention required` | `status = failure`, cursor not advanced. Requires operator filesystem intervention |
-| Clone maintenance fails (step 12) | `GitMaintenanceError` | Log WARNING `git_clone_maintenance_failed`, return normally (clone kept) | — (none set by the maintenance) | Outcome, metrics, and cursor as determined by the run's items |
+| Clone maintenance fails (step 13) | `GitMaintenanceError` | Log WARNING `git_clone_maintenance_failed`, return normally (clone kept) | — (none set by the maintenance) | Outcome, metrics, and cursor as determined by the run's items |
 
 When the deletion that follows a `GitCorruptionError` fails, the
 deletion row applies: its message replaces the corruption message.
@@ -1563,9 +1618,9 @@ mechanism — no additional logic is needed:
 |----------|--------|-----------------|
 | First run (no delta processing; the hook returned) | `success` | Yes (step 3f) |
 | First run whose hook raised | `failure` | No (propagates) |
-| Empty delta (HEAD unchanged) | `success` | Yes (step 11) |
-| All selected CVE units succeed, including unchanged or missing-at-HEAD units | `success` | Yes (step 11) |
-| Some selected CVE units fail and some succeed | `partial` | Yes (step 11) |
+| Empty delta (HEAD unchanged) and no backfill CVE-ID | `success` | Yes (step 12) |
+| All selected CVE units succeed, including unchanged or missing-at-HEAD delta units and backfill units recorded as `missing` | `success` | Yes (step 12) |
+| Some selected CVE units fail and some succeed | `partial` | Yes (step 12) |
 | Selected units exist and all fail | `failure` | No (`BaseFetcher.run()` outcome check) |
 | Infrastructure error | `failure` | No (propagates) |
 
@@ -1590,6 +1645,7 @@ These are the extension points for concrete subclasses:
 | `filter_delta_files(file_list)` | No | Return all | Filter raw delta output to relevant files (e.g., only `.json` in specific dirs) |
 | `deduplicate_items(file_list)` | No | No-op | Deduplicate items before processing (e.g., same CVE-ID in both `published/` and `rejected/`) |
 | `on_first_run(repo_path, head_sha, session)` | No | No-op | Prepare data from the new clone before the first cursor is recorded (e.g., the Initial Population of `sync_mitre_cves`) |
+| `select_backfill_cve_ids(session)` | No | Return `[]` | Select the CVEs whose record the delta does not reach, for the record backfill of step 11 (e.g., the Record Backfill of `sync_mitre_cves`) |
 
 **Hooks for `fetch_single()`**:
 
@@ -1692,6 +1748,40 @@ first-run branch and therefore calls it again.
 
 Default implementation does nothing, so a fetcher without an override
 behaves as if the hook did not exist.
+
+## `select_backfill_cve_ids(session: AsyncSession) -> list[str]`
+
+Optional override, called once per run on the subsequent-run branch (step
+11a of `execute()`), after the delta items of step 10 are final. Returns the
+CVE-IDs whose record the template reads at `HEAD` through `fetch_single()`
+and ingests in the same run (step 11b), in the order of processing.
+
+Contract:
+
+- It only reads, through service read functions in `session`: it writes
+  nothing, acquires no lock, and never commits; the template ends its read
+  transaction (step 11a).
+- Every returned value is a canonical CVE-ID of a CVE that exists in
+  Sentinel, each at most once. The override bounds the number of values; the
+  time budget of step 11c may stop the template before the last one.
+- A CVE that has a `CVESource` row of this fetcher's source must not be
+  returned: every backfilled CVE gets one (step 11b), so each CVE is
+  backfilled at most once unless its row disappears, and the delta, the
+  failure retry (`docs/features/platform/cve-source-failure-retry.md`), and
+  on-demand fetches own the CVEs that have one.
+- It records no `FetcherRun` metric; the template records the outcome of
+  each returned CVE-ID.
+- Every exception propagates and fails the run (step 11).
+
+Default implementation returns an empty list, so a fetcher without an
+override backfills nothing. It is never called on the first-run branch.
+
+Tests of the template cover: no call on the first-run branch; the default,
+which leaves the run unchanged; each outcome of step 11b and its metrics,
+including the status written for `missing` and `failure` and a commit
+failure; whole-run signals; the time budget of step 11c and its WARNING; the
+INFO of step 11d; an exception of the hook; and the run status and cursor of
+a run whose only selected units are backfill CVE-IDs.
 
 ## Default `fetch_single()` Implementation
 
@@ -1840,7 +1930,7 @@ operations.
 | `_compute_delta(path, from_sha, to_sha)` | Returns file list from `git diff` with `delta_path_prefix`. Delegates to `git_operations.diff_names()` |
 | `_compute_recovery_delta(repo_path, head_sha, cursor_committed_at)` | Applies recovery using stored commit date minus 1 day + `recovery_path_prefix`. See detailed behavior below |
 | `_show_file(path, ref, file_path)` | Returns file content or None. Delegates to `git_operations.show_file()` |
-| `_maintain_clone(path)` | Maintains the clone (step 12). Delegates to `git_operations.maintain()` |
+| `_maintain_clone(path)` | Maintains the clone (step 13). Delegates to `git_operations.maintain()` |
 | `_delete_if_exists(path)` | Deletes directory if it exists. Delegates to `git_operations.delete_clone()` |
 
 ## `_compute_recovery_delta()`

@@ -1467,7 +1467,7 @@ Time Limit" in "Stale Run Detection"), not from the live
 `FetcherConfig.run_timeout` column, so that all downstream consumers —
 error sanitization and per-run timeout budgets such as the Git clone
 maintenance's (`docs/features/platform/git-fetcher-infrastructure.md`,
-Template Method: `execute()`, step 12) — use the limit of the specific
+Template Method: `execute()`, step 13) — use the limit of the specific
 delivery, never the live configuration. This snapshot
 is passed to `BaseFetcher.run()` as the `config` parameter and is
 available to `execute()` via `self.config`.
