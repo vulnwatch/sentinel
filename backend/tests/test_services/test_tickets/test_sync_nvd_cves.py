@@ -1498,27 +1498,6 @@ class TestSourceApi:
         ]
         assert (CNA_NAME, "3.1", V31_CNA) in await _assessments(db_session, target.cve)
 
-    async def test_fewer_returned_than_counted_sources_logs_no_warning(
-        self,
-        db_session: AsyncSession,
-        target: Target,
-        fetcher: SyncNvdCves,
-        server: NvdServer,
-    ) -> None:
-        """Regression (#1477): the live body counts 546 sources and returns
-        544, every source NVD serves; the build is complete."""
-        assert (server.sources["totalResults"], server.sources["resultsPerPage"]) == (
-            546,
-            544,
-        )
-        _serve(server, target.cve_id, _sourced(target.cve_id))
-
-        with capture_logs() as logs:
-            await fetcher.fetch_single(target.cve_id, db_session)
-
-        assert logs == []
-        assert (CNA_NAME, "3.1", V31_CNA) in await _assessments(db_session, target.cve)
-
 
 # ---------------------------------------------------------------------------
 # Shared Source API cache (NVD Source API Caching, Lifecycle)

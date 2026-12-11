@@ -1067,12 +1067,13 @@ class TestSourceApi:
 
         assert page["totalResults"] <= _SOURCE_API_PAGE_SIZE
 
-    def test_count_exceeds_the_returned_sources(self) -> None:
+    def test_captured_response_counts_more_sources_than_it_returns(self) -> None:
         """The captured miscount: NVD counts two sources that no page
         returns, so the returned count is below `totalResults` although the
         response holds every served source."""
         body = load_json_fixture(SOURCE_PAGE)
 
+        assert body["totalResults"] > body["resultsPerPage"]
         assert (body["totalResults"], body["resultsPerPage"]) == (546, 544)
 
     def test_names_are_trimmed_bounded_and_non_blank(self) -> None:

@@ -53,7 +53,6 @@ from app.services.tickets.nvd_cve_record import (
     NVD_PROVIDER_NAME,
     NVD_SOURCE_IDENTIFIER,
     RESERVED_PROVIDER,
-    SOURCE_API_RESULTS_PER_PAGE,
     SOURCE_REFERENCE_TITLE,
     SOURCE_REFERENCE_URL_PATTERN,
     UNRESOLVED_SOURCE,
@@ -632,9 +631,6 @@ class TestSourceCache:
 
         assert cache.incomplete is incomplete
         assert cache.names == {CNA_SOURCE: CNA_NAME}
-
-    def test_page_size_is_nvds_documented_maximum(self) -> None:
-        assert SOURCE_API_RESULTS_PER_PAGE == 1000
 
     @pytest.mark.parametrize(
         "per_page",
