@@ -7,7 +7,8 @@ metrics, CWE / weaknesses, CPE configurations, References, Explicitly
 ignored fields, External String Admissibility; NVD Source API Caching;
 `fetch_single(cve_id)`) and docs/data-sources.md (NVD), verified against the
 sanitized live responses of `services.nvd.nist.gov/rest/json/cves/2.0` and
-`/rest/json/source/2.0` captured anonymously on 2026-10-10
+`/rest/json/source/2.0` captured anonymously on 2026-10-10, the Source API
+recaptured with `resultsPerPage=1000` on 2026-12-11
 (docs/conventions.md, External Integration Contract Verification). Every
 consumed field is asserted for name, nesting, type, and nullability through
 a strict test-local typed model, kept independent of the production mapping
@@ -37,8 +38,12 @@ counts, and trimming rules are recorded in `tests/support/nvd.py`):
   Mapping. Configurations hold `OR` nodes with `negate` `false`, `AND`
   configurations pair vulnerable firmware with platform hardware, and no
   configuration carries `negate`.
-- The Source API lists 514 sources in one page; names are trimmed, at most
-  80 characters, and `nvd@nist.gov` is the only identifier of `NIST`.
+- The Source API lists 514 sources in one page (2026-10-10); names are
+  trimmed, at most 80 characters, and `nvd@nist.gov` is the only identifier
+  of `NIST`. On 2026-12-11 the `resultsPerPage=1000` response counts 546
+  sources (`totalResults`) and returns 544 (`resultsPerPage`), every source
+  that any page returns: the pagination guard compares `totalResults` with
+  the requested page size, never with the returned count.
 - No string contains U+0000.
 
 The typed model also declares `metrics.*[].type`, `weaknesses[].type`, and
@@ -99,6 +104,10 @@ _SINGLE_QUERIES: Final = {
     SINGLE_PLATFORM_ALSO_VULNERABLE: "CVE-2026-50355",
 }
 """Single-record page fixture → the requested `cveId` (`fetch_single`)."""
+
+_SOURCE_API_PAGE_SIZE: Final = 1000
+"""The `resultsPerPage` of the Source API request: NVD's documented default
+and maximum (NVD Source API Caching, test-local copy)."""
 
 _TIMESTAMP: Final = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$"
 """The observed millisecond form without an offset (NVD Date Format)."""
@@ -312,7 +321,6 @@ class _SourcePage(TypedDict):
     """The consumed Source API members (NVD Source API Caching)."""
 
     totalResults: int
-    resultsPerPage: int
     sources: list[_Source]
 
 
@@ -686,8 +694,8 @@ class TestStrictModels:
     @pytest.mark.parametrize(
         ("path", "value"),
         [
-            pytest.param(("totalResults",), "514", id="total-str"),
-            pytest.param(("resultsPerPage",), None, id="per-page-null"),
+            pytest.param(("totalResults",), "546", id="total-str"),
+            pytest.param(("totalResults",), None, id="total-null"),
             pytest.param(("sources",), {}, id="sources-object"),
             pytest.param(("sources", 0, "name"), None, id="name-null"),
             pytest.param(
@@ -1051,12 +1059,22 @@ class TestSourceApi:
         assert body["format"] == "NVD_SOURCE"
         assert body["version"] == "2.0"
         assert body["startIndex"] == 0
+        assert type(body["resultsPerPage"]) is int
         assert re.fullmatch(_TIMESTAMP, body["timestamp"])
 
-    def test_single_page_guard_is_not_triggered(self) -> None:
+    def test_every_counted_source_fits_in_one_requested_page(self) -> None:
         page = _validated_source_page(load_json_fixture(SOURCE_PAGE))
 
-        assert page["totalResults"] == page["resultsPerPage"]
+        assert page["totalResults"] <= _SOURCE_API_PAGE_SIZE
+
+    def test_captured_response_counts_more_sources_than_it_returns(self) -> None:
+        """The captured miscount: NVD counts two sources that no page
+        returns, so the returned count is below `totalResults` although the
+        response holds every served source."""
+        body = load_json_fixture(SOURCE_PAGE)
+
+        assert body["totalResults"] > body["resultsPerPage"]
+        assert (body["totalResults"], body["resultsPerPage"]) == (546, 544)
 
     def test_names_are_trimmed_bounded_and_non_blank(self) -> None:
         for source in _validated_source_page(load_json_fixture(SOURCE_PAGE))["sources"]:

@@ -787,7 +787,8 @@ class TestRequest:
         assert server.kinds == ["single", "source"]
         [source] = server.source_requests
         assert source.method == "GET"
-        assert str(source.url) == SOURCE_API_URL
+        assert str(source.url.copy_with(query=None)) == SOURCE_API_URL
+        assert list(source.url.params.multi_items()) == [("resultsPerPage", "1000")]
         assert sleeps == []
 
     async def test_fetch_single_never_closes_the_client(
@@ -1482,7 +1483,7 @@ class TestSourceApi:
         fetcher: SyncNvdCves,
         server: NvdServer,
     ) -> None:
-        server.sources = _source_page_with(totalResults=515, resultsPerPage=514)
+        server.sources = _source_page_with(totalResults=1001, resultsPerPage=1000)
         _serve(server, target.cve_id, _sourced(target.cve_id))
 
         with capture_logs() as logs:
@@ -1806,7 +1807,7 @@ class TestSharedSourceCache:
                 if malformed
                 else []
             ),
-            **({"totalResults": 515, "resultsPerPage": 514} if incomplete else {}),
+            **({"totalResults": 1001, "resultsPerPage": 1000} if incomplete else {}),
         )
         builder, served = await _sourced_targets(db_session, server, 2)
 

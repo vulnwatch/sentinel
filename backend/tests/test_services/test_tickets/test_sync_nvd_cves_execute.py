@@ -841,7 +841,8 @@ class TestCursor:
 
         source, page = env.server.requests
         assert source.method == page.method == "GET"
-        assert str(source.url) == SOURCE_API_URL
+        assert str(source.url.copy_with(query=None)) == SOURCE_API_URL
+        assert list(source.url.params.multi_items()) == [("resultsPerPage", "1000")]
         assert str(page.url.copy_with(query=None)) == CVE_API_URL
         assert list(page.url.params.multi_items()) == [
             ("lastModStartDate", _window_start(cursor)),
@@ -1077,7 +1078,7 @@ _SOURCE_FAILURES: Final[list[Responder]] = [
     raising(httpx.ReadTimeout("timed out")),
     status(200, b"not gzip", headers={"Content-Encoding": "gzip"}),
     status(200, f"<html>{FAILURE_TEXT}</html>".encode()),
-    json_body({"totalResults": 1, "sources": []}),
+    json_body({"resultsPerPage": 1, "sources": []}),
 ]
 _SOURCE_FAILURE_IDS: Final = [
     "http_500",
@@ -1184,8 +1185,8 @@ class TestSourceApi:
         sources["sources"] = [
             entry for entry in sources["sources"] if entry["name"] != CNA_NAME
         ]
-        sources["totalResults"] = 514
-        sources["resultsPerPage"] = 513
+        sources["totalResults"] = 1001
+        sources["resultsPerPage"] = 1000
         env.server.sources = sources
         cve = await env.cve()
         env.pages([env.sourced(cve.cve_id)])
@@ -1202,6 +1203,26 @@ class TestSourceApi:
             _skip(cve.cve_id, "unresolved_source"),
         ]
         assert await env.assessments(cve) == {("NVD", V31)}
+
+    async def test_fewer_returned_than_counted_sources_is_a_complete_cache(
+        self, env: Env, batch: Batch
+    ) -> None:
+        """Regression (#1477): NVD may count more sources than it returns
+        (546 counted, 544 returned on 2026-12-11). Up to the requested page
+        size of 1,000 counted sources, the run logs no pagination-guard
+        WARNING."""
+        sources = copy.deepcopy(load_json_fixture(SOURCE_PAGE))
+        sources["totalResults"] = 1000
+        sources["resultsPerPage"] = 998
+        env.server.sources = sources
+        cve = await env.cve()
+        env.pages([env.sourced(cve.cve_id)])
+
+        with capture_logs() as logs:
+            await batch.execute()
+
+        assert logs == []
+        assert await env.assessments(cve) == {("NVD", V31), (CNA_NAME, V31_CNA)}
 
 
 # ---------------------------------------------------------------------------

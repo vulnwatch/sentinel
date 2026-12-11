@@ -457,6 +457,7 @@ class TestSourceCache:
         assert cache.names["8254265b-2729-46b6-b9e3-3dfca2d5bfca"] == "MITRE"
         assert {cache.names[f"suse-{n}@example.com"] for n in (1, 2, 3)} == {"SUSE"}
         assert cache.malformed_entries == 0
+        # The live body counts 546 sources and returns 544 (#1477).
         assert cache.incomplete is False
 
     def test_several_identifiers_of_one_source_map_to_its_name(self) -> None:
@@ -577,18 +578,6 @@ class TestSourceCache:
             pytest.param(_source_page(_source(), totalResults=True), id="total-bool"),
             pytest.param(_source_page(_source(), totalResults=1.0), id="total-float"),
             pytest.param(_source_page(_source(), totalResults=None), id="total-null"),
-            pytest.param(
-                _source_page(_source(), resultsPerPage=ABSENT), id="per-page-absent"
-            ),
-            pytest.param(
-                _source_page(_source(), resultsPerPage="1"), id="per-page-string"
-            ),
-            pytest.param(
-                _source_page(_source(), resultsPerPage=False), id="per-page-bool"
-            ),
-            pytest.param(
-                _source_page(_source(), resultsPerPage=1.5), id="per-page-float"
-            ),
             pytest.param(_source_page(_source(), sources=ABSENT), id="sources-absent"),
             pytest.param(_source_page(_source(), sources=None), id="sources-null"),
             pytest.param(_source_page(_source(), sources={}), id="sources-object"),
@@ -618,11 +607,22 @@ class TestSourceCache:
 
     @pytest.mark.parametrize(
         ("total", "per_page", "incomplete"),
-        [(3, 2, True), (2, 2, False), (1, 2, False), (0, 0, False)],
+        [
+            pytest.param(1001, 1000, True, id="beyond-page-size"),
+            pytest.param(1001, 1001, True, id="beyond-page-size-whatever-returned"),
+            pytest.param(1000, 1000, False, id="page-size"),
+            pytest.param(1000, 1, False, id="page-size-fewer-returned"),
+            pytest.param(546, 544, False, id="live-miscount-1477"),
+            pytest.param(3, 2, False, id="fewer-returned"),
+            pytest.param(1, 1, False, id="all-returned"),
+            pytest.param(0, 0, False, id="empty"),
+        ],
     )
-    def test_pagination_guard_reports_an_incomplete_cache(
+    def test_pagination_guard_compares_the_total_with_the_page_size(
         self, total: int, per_page: int, incomplete: bool
     ) -> None:
+        """Only `totalResults` beyond the requested 1,000 sources reports an
+        incomplete cache; the returned count is never compared (#1477)."""
         content = _source_page(
             _source(CNA_NAME), totalResults=total, resultsPerPage=per_page
         )
@@ -631,6 +631,23 @@ class TestSourceCache:
 
         assert cache.incomplete is incomplete
         assert cache.names == {CNA_SOURCE: CNA_NAME}
+
+    @pytest.mark.parametrize(
+        "per_page",
+        [
+            pytest.param(ABSENT, id="absent"),
+            pytest.param(None, id="null"),
+            pytest.param("1", id="string"),
+            pytest.param(False, id="bool"),
+            pytest.param(1.5, id="float"),
+        ],
+    )
+    def test_results_per_page_is_not_consumed(self, per_page: object) -> None:
+        cache = build_source_cache(_source_page(_source(), resultsPerPage=per_page))
+
+        assert cache == NvdSourceCache(
+            names={CNA_SOURCE: CNA_NAME}, malformed_entries=0, incomplete=False
+        )
 
     def test_names_mapping_is_read_only(self) -> None:
         names = build_source_cache(_source_page(_source())).names
