@@ -16,4 +16,4 @@ from typing import Final
 # renovate: depName=postgres
 POSTGRES_IMAGE: Final = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"  # noqa: E501
 # renovate: depName=redis
-REDIS_IMAGE: Final = "redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed"  # noqa: E501
+REDIS_IMAGE: Final = "redis:8.12.2@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030"  # noqa: E501
