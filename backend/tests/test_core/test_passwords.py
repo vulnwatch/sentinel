@@ -8,6 +8,8 @@ exercised here.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 from unittest.mock import patch
 
 import bcrypt
@@ -26,6 +28,21 @@ from app.core.passwords import (
 )
 
 _VALID_PASSWORD = "a-valid-password-16"
+
+# Known-answer vector of the documented pipeline (local-authentication.md,
+# Hashing configuration): `_KAT_HASH` is
+# `bcrypt(base64(SHA-256(UTF-8(_KAT_PLAINTEXT))), cost=12)`, generated once
+# and reproduced byte-for-byte by an independent bcrypt implementation
+# (libxcrypt). Fictional, non-secret test values — never a real credential
+# (see AGENTS.md Guardrail 23). The plaintext pins the UTF-8 encoding step
+# (U+00FC encodes differently in Latin-1) and the absence of Unicode
+# normalization (U+2460 changes under NFKC) and of case folding (uppercase
+# F). Its pre-hash contains both `+` and `/`, so the vector also pins the
+# standard base64 alphabet. Never regenerate the vector to make a failing
+# test pass: a failure means that stored `password_hash` values stop
+# verifying.
+_KAT_PLAINTEXT = "Fictional KAT vector \u00fc\u2460"
+_KAT_HASH = "$2b$12$1ctKJKLv5g8vjxyzXcRXoO49WKVUTLlcPsFFQ8Zj3q4obyb9M9NVW"
 
 
 @pytest.mark.unit
@@ -64,23 +81,6 @@ class TestHashPassword:
         assert len(hashed) == 60
         assert hashed.startswith(f"$2b${BCRYPT_COST}$")
 
-    def test_uses_exact_prehash_pipeline(self) -> None:
-        """`bcrypt(base64(SHA-256(UTF-8(password))), cost=12)` — verified
-        by manually reproducing the pipeline and checking the stored
-        hash validates against the manually-computed pre-hash."""
-        import base64
-        import hashlib
-
-        hashed = hash_password(_VALID_PASSWORD)
-        # False positive -- this reproduces the pre-hash step only to
-        # verify it matches the stored bcrypt hash; SHA-256 is never
-        # used as the storage hash. Dismissed as alert #46.
-        prehash = base64.b64encode(
-            # codeql[py/weak-sensitive-data-hashing]
-            hashlib.sha256(_VALID_PASSWORD.encode("utf-8")).digest()
-        )
-        assert bcrypt.checkpw(prehash, hashed.encode("ascii"))
-
     def test_different_calls_produce_different_hashes(self) -> None:
         """A fresh random salt is used on every call."""
         assert hash_password(_VALID_PASSWORD) != hash_password(_VALID_PASSWORD)
@@ -115,6 +115,31 @@ class TestVerifyPassword:
         treated as a verification failure like any other malformed
         hash, never propagate as an unhandled exception."""
         assert verify_password(_VALID_PASSWORD, "$2b$12$éèêë-not-ascii") is False
+
+
+@pytest.mark.unit
+class TestKnownAnswerVector:
+    """Pins the stored hash format to a committed vector. The round-trip
+    tests above hash and verify with the same installed bcrypt, so they
+    stay green if a dependency update or a pipeline change alters the hash
+    of a given input while stored `password_hash` values stop verifying.
+    `hash_password()` and `verify_password()` share `_prehash()`, and
+    `test_correct_password_verifies` checks that they agree, so the first
+    test below also covers the pre-hash that `hash_password()` stores."""
+
+    def test_verify_password_known_vector_returns_true(self) -> None:
+        assert verify_password(_KAT_PLAINTEXT, _KAT_HASH) is True
+
+    def test_hashpw_known_vector_salt_reproduces_hash(self) -> None:
+        """bcrypt reproduces the committed hash byte-for-byte from its salt
+        and the pre-hash computed here per the documented pipeline,
+        independently of `_prehash()`, so a failure here isolates a change
+        of bcrypt's output from a change of Sentinel's pre-hash."""
+        prehash = base64.b64encode(
+            hashlib.sha256(_KAT_PLAINTEXT.encode("utf-8")).digest()
+        )
+        known_hash = _KAT_HASH.encode("ascii")
+        assert bcrypt.hashpw(prehash, known_hash) == known_hash
 
 
 @pytest.mark.unit
