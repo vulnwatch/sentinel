@@ -1855,9 +1855,16 @@ shell equivalent of `ruff check` for Python.
   }
   ```
 
-- Blanket, file-level, or unexplained disables are not allowed. A
-  repository-wide `.shellcheckrc` MUST NOT be used to hide findings
-  globally
+- Blanket, file-level, or unexplained disables are not allowed. No
+  repository configuration may hide findings globally: the repository
+  `.shellcheckrc` MUST contain only `enable=` directives, and
+  `.editorconfig` MUST NOT contain `shellcheck.*` keys
+- The repository `.shellcheckrc` enables the optional checks
+  `require-variable-braces` and `require-double-brackets`, which enforce
+  the `"${var}"` form of Quoting and the `[[ ]]` tests of the Bash
+  target. It applies to the standalone scripts and Git hooks; the
+  `run:` blocks of workflows are not checked against it (Workflow
+  Shell — actionlint)
 
 ### Formatting — shfmt
 
@@ -1873,8 +1880,10 @@ from the repository root.
 
 Shell embedded in GitHub Actions `run:` steps is validated by
 `actionlint`, which checks workflow syntax and runs the `shellcheck` of
-its image on each `run:` block. Keep embedded shell short; when a `run:`
-block grows beyond simple orchestration, extract it into a script under
+its image on each `run:` block, without reading the repository
+`.shellcheckrc` (actionlint passes `--norc`). Keep embedded shell short;
+when a `run:` block grows beyond simple orchestration, extract it into a
+script under
 `scripts/` (which is then covered by the standalone `shellcheck`/`shfmt`
 gate) and invoke that script from the workflow.
 

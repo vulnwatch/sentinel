@@ -34,4 +34,4 @@ echo "  full test suite..."
 # docs/features/platform/testing-strategy.md (Parallel Execution).
 (cd backend && uv run --locked pytest -m "not image" -n auto \
     --maxprocesses 8 --max-worker-restart 0 --no-header -q -x) ||
-    [ $? -eq 5 ]
+    [[ $? -eq 5 ]]

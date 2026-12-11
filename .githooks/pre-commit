@@ -24,7 +24,7 @@ echo "  unit tests..."
 # PostgreSQL/Redis containers, so committing needs no Docker daemon. See
 # docs/features/platform/testing-strategy.md (Parallel Execution).
 (cd backend && uv run --locked pytest -m unit -n auto --maxprocesses 8 \
-    --max-worker-restart 0 --no-header -q -x) || [ $? -eq 5 ]
+    --max-worker-restart 0 --no-header -q -x) || [[ $? -eq 5 ]]
 
 # --- Shell lint (shellcheck, shfmt, actionlint) ---
 # Lints the staged shell scripts and hooks with shellcheck and shfmt, and

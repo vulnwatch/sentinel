@@ -1,0 +1,6 @@
+# Optional shellcheck checks that enforce the style of docs/conventions.md
+# (Shell Scripting): "${var}" braces and [[ ]] tests. This file may only enable
+# checks; a finding is suppressed inline, never here (same section). actionlint
+# runs shellcheck with --norc, so these checks do not apply to run: blocks.
+enable=require-variable-braces
+enable=require-double-brackets
