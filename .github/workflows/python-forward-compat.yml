@@ -105,16 +105,20 @@ jobs:
       # an incompatibility signal — it just means there is nothing to
       # test yet. `--only-downloads` lists only installable builds, so
       # empty output means the version does not exist for this
-      # platform/architecture.
+      # platform/architecture. grep reads the list through a process
+      # substitution, not a pipe: grep -q exits at the first line, and under
+      # pipefail a uv killed by SIGPIPE while still writing would fail the
+      # pipeline and skip the run silently (shellcheck SC2337).
       - name: Check next Python version is available for download
         id: availability
+        env:
+          NEXT_PYTHON: ${{ steps.python-version.outputs.next }}
         run: |
           set -euo pipefail
-          next="${{ steps.python-version.outputs.next }}"
-          if uv python list "${next}" --only-downloads 2>/dev/null | grep -q .; then
+          if grep -q . < <(uv python list "${NEXT_PYTHON}" --only-downloads 2>/dev/null); then
             echo "available=true" >>"${GITHUB_OUTPUT}"
           else
-            echo "::notice::Python ${next} has no published build yet — skipping this run."
+            echo "::notice::Python ${NEXT_PYTHON} has no published build yet — skipping this run."
             echo "available=false" >>"${GITHUB_OUTPUT}"
           fi
 

@@ -9,10 +9,10 @@ set -euo pipefail
 # and release-please messages: chore(main): release
 
 commit_msg_file="$1"
-commit_msg=$(head -1 "$commit_msg_file")
+commit_msg=$(head -1 "${commit_msg_file}")
 
 # Skip merge commits, reverts, fixups, and squash commits
-if [[ "$commit_msg" =~ ^(Merge|Revert|fixup!|squash!) ]]; then
+if [[ "${commit_msg}" =~ ^(Merge|Revert|fixup!|squash!) ]]; then
     exit 0
 fi
 
@@ -22,7 +22,7 @@ fi
 ordinary_pattern="^(feat|fix|docs|refactor|test|chore|ci)(\([a-z0-9 _-]+\))?: .{1,}$"
 breaking_pattern="^(feat|fix)(\([a-z0-9 _-]+\))?\!: .{1,}$"
 
-if ! [[ "$commit_msg" =~ $ordinary_pattern || "$commit_msg" =~ $breaking_pattern ]]; then
+if ! [[ "${commit_msg}" =~ ${ordinary_pattern} || "${commit_msg}" =~ ${breaking_pattern} ]]; then
     echo "Error: commit message does not follow Conventional Commits format." >&2
     echo "" >&2
     echo "  Expected: type[(scope)]: description" >&2
@@ -32,14 +32,14 @@ if ! [[ "$commit_msg" =~ $ordinary_pattern || "$commit_msg" =~ $breaking_pattern
     echo "  Example:  fix(auth): correct token expiration check" >&2
     echo "  Example:  feat!: remove deprecated endpoint" >&2
     echo "" >&2
-    echo "  Got: $commit_msg" >&2
+    echo "  Got: ${commit_msg}" >&2
     exit 1
 fi
 
 # Validate first line length (must remain under 72 characters, matching
 # pr-metadata.yml's PR title check and docs/conventions.md, Commit Messages)
-if [ ${#commit_msg} -gt 71 ]; then
+if [[ ${#commit_msg} -gt 71 ]]; then
     echo "Error: commit message first line exceeds 71 characters (${#commit_msg}); must remain under 72." >&2
-    echo "  Got: $commit_msg" >&2
+    echo "  Got: ${commit_msg}" >&2
     exit 1
 fi

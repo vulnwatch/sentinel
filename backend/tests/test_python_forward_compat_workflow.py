@@ -9,12 +9,17 @@ tests fail, every check is skipped when no build of the next minor
 exists, and no image is built. See `docs/deployment.md` (Python
 Forward-Compatibility Check) and issue #980.
 
-Both workflows are parsed as YAML (`tests/support/yaml_files.py`).
+Both workflows are parsed as YAML (`tests/support/yaml_files.py`). The
+availability step's `run:` block is also run, against a stubbed `uv`
+(issue #1475).
 """
 
 from __future__ import annotations
 
+import os
 import shlex
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -44,6 +49,23 @@ TYPE_CHECK_STEP = "Run strict type check against next Python version"
 NEXT_PYTHON = "${{ steps.python-version.outputs.next }}"
 NEXT_PYTHON_PREFIX = ["uv", "run", "--python", "${NEXT_PYTHON}"]
 SYNC_SUCCEEDED = "steps.sync.outcome == 'success'"
+
+# Records its arguments, one per tab-separated field, then answers as
+# UV_STUB_MODE selects: `endless` lists builds without end, as a uv that is
+# still writing when grep -q has read the first line (only SIGPIPE, or the
+# write error when SIGPIPE is ignored, stops it); `empty` lists none;
+# `fails` exits with an error.
+UV_STUB = """\
+#!/usr/bin/env bash
+set -euo pipefail
+(IFS=$'\\t'; printf '%s\\n' "$*") >> "${UV_STUB_LOG}"
+case "${UV_STUB_MODE}" in
+    endless) exec yes "cpython-3.99.0a1-linux-x86_64-gnu" ;;
+    empty) exit 0 ;;
+    fails) exit 2 ;;
+esac
+exit 64
+"""
 
 
 def _forward_compat_job() -> YamlMapping:
@@ -153,6 +175,70 @@ def test_every_check_is_skipped_when_next_python_is_unavailable() -> None:
     # Every step after the sync, including any added later, is a check.
     for step in job_steps(job)[sync_index + 1 :]:
         assert SYNC_SUCCEEDED in str(step.get("if", "")), step.get("name")
+
+
+def _run_availability_step(
+    tmp_path: Path, mode: str
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]], str]:
+    """Run the availability step's `run:` block with the stubbed `uv`; return
+    its result, the uv calls, each as its list of arguments, and the step
+    outputs it wrote."""
+    step = named_step(_forward_compat_job(), AVAILABILITY_STEP)
+    assert step["env"] == {"NEXT_PYTHON": NEXT_PYTHON}
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "uv"
+    stub.write_text(UV_STUB, encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    log = tmp_path / "uv.log"
+    log.write_text("", encoding="utf-8")
+    github_output = tmp_path / "github-output"
+    github_output.write_text("", encoding="utf-8")
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GITHUB_OUTPUT": str(github_output),
+        "NEXT_PYTHON": "3.99",
+        "UV_STUB_LOG": str(log),
+        "UV_STUB_MODE": mode,
+    }
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    calls = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+    return result, calls, github_output.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_availability_step_detects_a_build_while_uv_is_still_listing(
+    tmp_path: Path,
+) -> None:
+    # Regression (#1475): through a pipe, grep -q exited at the first line,
+    # the uv still writing died of SIGPIPE, and pipefail made the step
+    # record `available=false`, skipping the run silently.
+    result, calls, outputs = _run_availability_step(tmp_path, "endless")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == [["python", "list", "3.99", "--only-downloads"]]
+    assert outputs == "available=true\n"
+    assert "::notice::" not in result.stdout
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", ["empty", "fails"])
+def test_availability_step_skips_the_run_without_a_listed_build(
+    tmp_path: Path, mode: str
+) -> None:
+    result, calls, outputs = _run_availability_step(tmp_path, mode)
+
+    assert result.returncode == 0, result.stderr
+    assert calls == [["python", "list", "3.99", "--only-downloads"]]
+    assert outputs == "available=false\n"
+    assert "::notice::Python 3.99 has no published build yet" in result.stdout
 
 
 @pytest.mark.unit

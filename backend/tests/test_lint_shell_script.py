@@ -11,6 +11,9 @@ each call and answers as the test requires.
 The Git hooks run this file inside a real commit, so every Git and script
 subprocess receives the hermetic environment of `tests/support/git_repos.py`
 (see `docs/features/platform/testing-strategy.md`, Tier 1 — Unit Tests).
+
+The repository configuration that shellcheck reads may only enable checks
+(`docs/conventions.md`, Static Analysis — shellcheck; issue #1475).
 """
 
 from __future__ import annotations
@@ -26,7 +29,11 @@ import pytest
 
 from tests.support.git_repos import commit_files, git, hermetic_git_env, init_upstream
 
-SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "lint-shell.sh"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_PATH = REPO_ROOT / "scripts" / "lint-shell.sh"
+
+# The optional checks that the repository `.shellcheckrc` enables.
+ENABLED_CHECKS = ["require-variable-braces", "require-double-brackets"]
 
 IMAGES = dict(
     re.findall(
@@ -299,6 +306,23 @@ def test_lint_runs_every_tool_and_fails_when_one_reports_a_finding(
 
     assert result.returncode == 1
     assert _run_images(calls) == [SHELLCHECK, SHFMT, ACTIONLINT]
+
+
+@pytest.mark.unit
+def test_repository_shellcheck_configuration_only_enables_checks() -> None:
+    # A directive other than enable= (disable=, shell=, ...) would apply to
+    # every script; findings are suppressed inline only. shellcheck also
+    # reads the shellcheck.* keys of .editorconfig, so none is allowed there.
+    shellcheckrc = (REPO_ROOT / ".shellcheckrc").read_text(encoding="utf-8")
+    directives = [
+        line.strip()
+        for line in shellcheckrc.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    editorconfig = (REPO_ROOT / ".editorconfig").read_text(encoding="utf-8")
+
+    assert directives == [f"enable={check}" for check in ENABLED_CHECKS]
+    assert not re.search(r"^\s*shellcheck\.", editorconfig, re.MULTILINE | re.I)
 
 
 @pytest.mark.unit
