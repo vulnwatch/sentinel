@@ -28,7 +28,7 @@ WORKFLOW_PATHSPECS=(':(glob).github/workflows/*.yml' ':(glob).github/workflows/*
 # The official images of the tools, pinned by version and digest and updated
 # by Renovate (docs/deployment.md, Workflow Conventions). On the run: blocks,
 # actionlint runs the shellcheck that its own image holds.
-SHELLCHECK_IMAGE="koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d"
+SHELLCHECK_IMAGE="koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149"
 SHFMT_IMAGE="mvdan/shfmt:v3.14.1@sha256:8c06884a35683d8763fba6c0d9484d11a61a96da65f8d497d6f625825a6043f2"
 ACTIONLINT_IMAGE="rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667"
 
