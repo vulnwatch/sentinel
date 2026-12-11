@@ -58,6 +58,21 @@ Source API: one response of 514 sources (`totalResults` = `resultsPerPage`
 twice), names at most 80 characters, none blank or untrimmed, `NIST` with
 the single identifier `nvd@nist.gov`, and a `SUSE` entry.
 
+Source API recapture (2026-12-11, anonymous `curl` requests at least 7
+seconds apart, all HTTP 200 unless stated): `?resultsPerPage=1000` returns
+544 sources, 848 identifiers (847 distinct), names at most 80 characters,
+none blank or untrimmed, with `totalResults` 546 and `resultsPerPage` 544.
+The unparameterised request returns the same body. NVD counts two records
+that no page returns: paging by 100, 25, 5, and 1 yields exactly the same
+544 sources in the same order, `resultsPerPage=1` answers an empty
+`sources` array at `startIndex` 499 and 508, `startIndex=544` repeats the
+last two sources, and `startIndex=546` returns none. Requests filtered by
+`lastModStartDate`/`lastModEndDate` count only the sources they return.
+`resultsPerPage=1001` is answered with HTTP 404. Every non-NVD source of
+6,018 CVSS and weakness entries (89 distinct sources, the 2,000 CVEs of one
+48-hour window ending 2026-12-11 13:00 UTC) resolves through the 544
+sources.
+
 Window volumes for the run-duration projection of `sync_nvd_cves`
 (`resultsPerPage=1`): 6-hour windows of 2026-10-07 to 2026-10-09 between
 18 and 1,340 records; 30 days ending 2026-10-10: 27,192; 120 days ending
@@ -100,8 +115,11 @@ complete response bodies):
 - `page_rejected`: the complete page of the 2025-03-01 window, 12 Rejected
   records;
 - `page_empty`: the unknown CVE-ID response, byte-for-byte;
-- `source_page`: the Source API response trimmed to the 12 sources the
-  fixtures reference, plus `MITRE` and `SUSE`.
+- `source_page`: the 2026-12-11 `resultsPerPage=1000` Source API response
+  (`totalResults` 546, `resultsPerPage` 544) trimmed to the 12 sources the
+  fixtures reference, plus `MITRE` and `SUSE`. Against the 2026-10-10
+  capture only the envelope counts, the `timestamp`, and acceptance-level
+  `lastModified` values changed.
 
 Trimming and sanitization: configurations keep at most four `cpeMatch`
 entries per node (`single_log4shell` and `single_platform_also_vulnerable`

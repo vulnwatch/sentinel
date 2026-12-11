@@ -312,12 +312,17 @@ class SyncNvdCves(BaseCVEFetcher):
         return names
 
     async def _source_names(self) -> Mapping[str, str] | None:
-        """One Source API request (NVD Source API Caching); `None` is
-        degraded mode. A failure is never raised."""
+        """One Source API request for one page of NVD's maximum size (NVD
+        Source API Caching); `None` is degraded mode. A failure is never
+        raised."""
         cache: nvd_cve_record.NvdSourceCache | None = None
         try:
             response = await self.http_client.get(
-                NVD_SOURCE_API_URL, headers=_headers()
+                NVD_SOURCE_API_URL,
+                params={
+                    "resultsPerPage": str(nvd_cve_record.SOURCE_API_RESULTS_PER_PAGE)
+                },
+                headers=_headers(),
             )
         except httpx.HTTPError:
             pass  # Transport or decoding failure: degraded mode.

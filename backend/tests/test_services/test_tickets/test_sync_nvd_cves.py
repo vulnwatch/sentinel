@@ -787,7 +787,8 @@ class TestRequest:
         assert server.kinds == ["single", "source"]
         [source] = server.source_requests
         assert source.method == "GET"
-        assert str(source.url) == SOURCE_API_URL
+        assert str(source.url.copy_with(query=None)) == SOURCE_API_URL
+        assert list(source.url.params.multi_items()) == [("resultsPerPage", "1000")]
         assert sleeps == []
 
     async def test_fetch_single_never_closes_the_client(
@@ -1482,7 +1483,7 @@ class TestSourceApi:
         fetcher: SyncNvdCves,
         server: NvdServer,
     ) -> None:
-        server.sources = _source_page_with(totalResults=515, resultsPerPage=514)
+        server.sources = _source_page_with(totalResults=1001, resultsPerPage=1000)
         _serve(server, target.cve_id, _sourced(target.cve_id))
 
         with capture_logs() as logs:
@@ -1495,6 +1496,27 @@ class TestSourceApi:
                 "fetcher_name": NAME,
             }
         ]
+        assert (CNA_NAME, "3.1", V31_CNA) in await _assessments(db_session, target.cve)
+
+    async def test_fewer_returned_than_counted_sources_logs_no_warning(
+        self,
+        db_session: AsyncSession,
+        target: Target,
+        fetcher: SyncNvdCves,
+        server: NvdServer,
+    ) -> None:
+        """Regression (#1477): the live body counts 546 sources and returns
+        544, every source NVD serves; the build is complete."""
+        assert (server.sources["totalResults"], server.sources["resultsPerPage"]) == (
+            546,
+            544,
+        )
+        _serve(server, target.cve_id, _sourced(target.cve_id))
+
+        with capture_logs() as logs:
+            await fetcher.fetch_single(target.cve_id, db_session)
+
+        assert logs == []
         assert (CNA_NAME, "3.1", V31_CNA) in await _assessments(db_session, target.cve)
 
 
@@ -1806,7 +1828,7 @@ class TestSharedSourceCache:
                 if malformed
                 else []
             ),
-            **({"totalResults": 515, "resultsPerPage": 514} if incomplete else {}),
+            **({"totalResults": 1001, "resultsPerPage": 1000} if incomplete else {}),
         )
         builder, served = await _sourced_targets(db_session, server, 2)
 

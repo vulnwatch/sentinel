@@ -75,6 +75,11 @@ CVSS_METRIC_ARRAYS: Final = (
 CPE_CRITERIA_MAX_LENGTH: Final = 2048
 """The `CPEMatchEntry.criteria` bound in code points."""
 
+SOURCE_API_RESULTS_PER_PAGE: Final = 1000
+"""The `resultsPerPage` of the Source API request, NVD's documented default
+and maximum; the pagination guard compares `totalResults` with it (NVD
+Source API Caching)."""
+
 type SkipReason = Literal[
     "invalid_description",
     "invalid_cvss_metric",
@@ -178,7 +183,6 @@ class _SourcePage(BaseModel):
     model_config = _STRICT
 
     total_results: int = Field(alias="totalResults")
-    results_per_page: int = Field(alias="resultsPerPage")
     sources: list[Any]
 
 
@@ -261,7 +265,9 @@ def build_source_cache(content: bytes) -> NvdSourceCache:
 
     An unparseable body or envelope yields degraded mode; a malformed entry
     is skipped and counted, and a later entry wins for a repeated
-    identifier.
+    identifier. The cache is incomplete only when `totalResults` exceeds the
+    requested page size: NVD's returned count may stay below `totalResults`
+    for sources that no page returns.
     """
     try:
         page = _SourcePage.model_validate(_decode(content))
@@ -280,7 +286,7 @@ def build_source_cache(content: bytes) -> NvdSourceCache:
     return NvdSourceCache(
         names=MappingProxyType(names),
         malformed_entries=malformed,
-        incomplete=page.total_results > page.results_per_page,
+        incomplete=page.total_results > SOURCE_API_RESULTS_PER_PAGE,
     )
 
 
