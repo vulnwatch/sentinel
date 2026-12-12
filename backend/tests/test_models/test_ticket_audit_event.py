@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 from sqlalchemy import insert, inspect, select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import TicketAuditEventType
@@ -140,8 +140,7 @@ class TestTicketAuditEventCreation:
     ) -> None:
         """`event_type` is VARCHAR(50) (docs/data-model.md)."""
         await ticket_audit_event_factory(event_type="a" * 50)
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ticket_audit_event_factory(event_type="a" * 51)
 
     async def test_multiple_events_per_ticket_accepted(

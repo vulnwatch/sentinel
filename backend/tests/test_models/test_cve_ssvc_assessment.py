@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, func, insert, select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cve import CVE
@@ -135,7 +135,7 @@ class TestCVESSVCAssessmentColumnLengths:
     async def test_value_over_documented_maximum_rejected(
         self, cve_ssvc_assessment_factory: SSVCFactory, column: str, length: int
     ) -> None:
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await cve_ssvc_assessment_factory(**{column: "x" * (length + 1)})
 
 

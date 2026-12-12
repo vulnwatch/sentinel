@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import insert, select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.maintained_package import MaintainedPackage
@@ -66,5 +66,5 @@ class TestMaintainedPackage:
         self, db_session: AsyncSession
     ) -> None:
         db_session.add(MaintainedPackage(name="a" * 256))
-        with pytest.raises(DBAPIError, match="too long"):
+        with pytest.raises(DataError, match="too long"):
             await db_session.flush()

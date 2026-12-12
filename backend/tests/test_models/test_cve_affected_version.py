@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import UniqueConstraint, delete, func, insert, inspect, select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import Base
@@ -188,7 +188,7 @@ class TestCVEAffectedVersionColumnTypes:
         column: str,
         length: int,
     ) -> None:
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await cve_affected_version_factory(**{column: "x" * (length + 1)})
 
     @pytest.mark.parametrize("column", _TEXT_COLUMNS)

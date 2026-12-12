@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import CheckConstraint, UniqueConstraint, delete, insert, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import DeliveryStatus, PackageStatus, WorkflowType
@@ -188,8 +188,7 @@ class TestTicketPackageTrackColumnLengths:
         column: str,
         length: int,
     ) -> None:
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ticket_package_track_factory(**{column: "a" * (length + 1)})
 
 

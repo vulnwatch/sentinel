@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import CheckConstraint, insert, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.product import Product
@@ -112,8 +112,7 @@ class TestProductRepositoryColumnLengths:
     async def test_value_over_documented_maximum_rejected(
         self, product_repository_factory: ProductRepositoryFactory
     ) -> None:
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await product_repository_factory(repo_name="a" * 256)
 
 

@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import CheckConstraint, delete, insert, null, text, update
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cna import CNA
@@ -178,8 +178,7 @@ class TestCNAConstraints:
     async def test_value_over_documented_maximum_rejected(
         self, cna_factory: CNAFactory, column: str, length: int
     ) -> None:
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await cna_factory(**{column: "a" * (length + 1)})
 
 

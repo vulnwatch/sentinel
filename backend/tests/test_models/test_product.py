@@ -16,7 +16,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import CheckConstraint, delete, insert, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.product import Product
@@ -165,8 +165,7 @@ class TestProductColumnLengths:
     async def test_value_over_documented_maximum_rejected(
         self, product_factory: ProductFactory, column: str, length: int
     ) -> None:
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await product_factory(**{column: "a" * (length + 1)})
 
 
@@ -271,7 +270,7 @@ class TestProductCvssThreshold:
     async def test_value_beyond_precision_rejected(
         self, product_factory: ProductFactory
     ) -> None:
-        with pytest.raises(DBAPIError, match="numeric field overflow"):
+        with pytest.raises(DataError, match="numeric field overflow"):
             await product_factory(cvss_threshold=Decimal("100.0"))
 
 

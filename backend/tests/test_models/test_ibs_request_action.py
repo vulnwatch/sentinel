@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import CheckConstraint, UniqueConstraint, delete, insert, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import RelationshipProperty
 
@@ -328,8 +328,7 @@ class TestIBSRequestActionColumnLengths:
     ) -> None:
         action = await ibs_request_action_factory(**{column: "a" * 255})
         assert len(getattr(action, column)) == 255
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ibs_request_action_factory(**{column: "a" * 256})
 
     async def test_codestream_and_target_release_project_maximum(
@@ -337,25 +336,25 @@ class TestIBSRequestActionColumnLengths:
     ) -> None:
         action = await ibs_request_action_factory(target_release_project="c" * 255)
         assert action.codestream_name == "c" * 255
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ibs_request_action_factory(target_release_project="c" * 256)
 
     async def test_codestream_over_maximum_rejected(
         self, ibs_request_action_factory: IBSRequestActionFactory
     ) -> None:
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ibs_request_action_factory(codestream_name="c" * 256)
 
     async def test_action_type_over_maximum_rejected(
         self, ibs_request_action_factory: IBSRequestActionFactory
     ) -> None:
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ibs_request_action_factory(action_type="a" * 33)
 
     async def test_checksum_over_maximum_rejected(
         self, ibs_request_action_factory: IBSRequestActionFactory
     ) -> None:
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ibs_request_action_factory(accepted_srcmd5="a" * 33)
 
 
