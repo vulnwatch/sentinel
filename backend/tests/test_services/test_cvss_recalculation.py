@@ -2023,6 +2023,7 @@ class TestErrorsAndControlSignals:
         assert severity_event("Low", "Critical") in await _ticket_events(h, tickets[0])
         assert await _ticket_events(h, tickets[1]) == []
         assert await h.lease() is None
+        assert h.connection.invalidated is False
         assert await h.fence_holders() == []
 
     async def test_unsupported_persisted_assessment_version_fails_the_run(
