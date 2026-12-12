@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import CheckConstraint, UniqueConstraint, insert, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import IBSRequestState
@@ -366,9 +366,8 @@ class TestIBSRequestColumnTypes:
     async def test_state_over_documented_maximum_rejected(
         self, ibs_request_factory: IBSRequestFactory
     ) -> None:
-        # asyncpg surfaces the truncation as a generic DBAPIError; the length
-        # check precedes the state CHECK.
-        with pytest.raises(DBAPIError, match="value too long"):
+        # The length check (SQLSTATE 22001) precedes the state CHECK.
+        with pytest.raises(DataError, match="value too long"):
             await ibs_request_factory(state="a" * 21)
 
     async def test_request_number_is_a_32_bit_integer(
@@ -377,7 +376,7 @@ class TestIBSRequestColumnTypes:
         maximum = 2**31 - 1
         request = await ibs_request_factory(request_number=maximum)
         assert request.request_number == maximum
-        with pytest.raises(DBAPIError):
+        with pytest.raises(DataError):
             await ibs_request_factory(request_number=maximum + 1)
 
 

@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import CheckConstraint, UniqueConstraint, delete, insert, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ticket import Ticket
@@ -144,8 +144,7 @@ class TestTicketPackageColumnLengths:
     async def test_value_over_documented_maximum_rejected(
         self, ticket_package_factory: TicketPackageFactory
     ) -> None:
-        # asyncpg surfaces the truncation as a generic DBAPIError.
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await ticket_package_factory(package_name="a" * 256)
 
 

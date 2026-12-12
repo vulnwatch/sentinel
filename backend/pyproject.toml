@@ -29,7 +29,11 @@ dependencies = [
     "uvicorn>=0.52.3",
     "uvloop>=0.23.0; sys_platform != 'win32' and sys_platform != 'cygwin' and platform_python_implementation != 'PyPy'",
     "httptools>=0.9.0",
-    "sqlalchemy[asyncio]>=2.1.1",
+    # 2.1.10: the asyncpg dialect raises the PEP 249 subclass of each
+    # SQLSTATE class (for example DataError for class 22), which the tests
+    # and the CVSS recalculation error taxonomy rely on; earlier 2.1
+    # releases are also affected by GHSA-r8f3-r58r-x62g.
+    "sqlalchemy[asyncio]>=2.1.10",
     "asyncpg>=0.30.0",
     "alembic>=1.20.0",
     "pydantic>=2.14.0",

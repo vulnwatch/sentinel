@@ -26,7 +26,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import RelationshipProperty
 
@@ -271,7 +271,7 @@ class TestTrackReleaseCheckpointColumnLength:
     async def test_srcmd5_rejects_33_characters(
         self, track_release_checkpoint_factory: TrackReleaseCheckpointFactory
     ) -> None:
-        with pytest.raises(DBAPIError, match="value too long"):
+        with pytest.raises(DataError, match="value too long"):
             await track_release_checkpoint_factory(srcmd5="a" * 33)
 
 

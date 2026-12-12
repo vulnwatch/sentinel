@@ -48,7 +48,7 @@ from kombu.exceptions import EncodeError, SerializerNotInstalled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -1967,6 +1967,62 @@ class TestErrorsAndControlSignals:
         _assert_sanitized(logs, task_id)
         assert len(chain.calls) == 2
         assert await _severity(h, cves[2].id) == "Low"
+        assert await h.fence_holders() == []
+
+    async def test_real_data_exception_in_a_unit_fails_the_run_as_programming(
+        self, h: RecalculationHarness, chain: ChainSpy
+    ) -> None:
+        """Regression (#1483): a PostgreSQL class-22 error (`22012`) raised
+        by the server in a unit's transaction, after the chain wrote, is a
+        whole-run `failed` with phase `unit` and cause `programming`, never
+        an isolated `failed` unit. The asyncpg dialect raises it as
+        `DataError` from SQLAlchemy 2.1.10; before, a generic `DBAPIError`
+        that classified as `database`. The aborted unit rolls back, the
+        committed sibling stays, and cleanup closes, deletes the lease, and
+        releases the fence on the same connection."""
+        cves = [
+            await h.world.scored_cve(SUSE_31_CRITICAL, severity=Severity.LOW)
+            for _ in range(3)
+        ]
+        tickets = [
+            await h.world.ticket(cve_id=cve.id, status=TicketStatus.ANALYSIS)
+            for cve in cves[:2]
+        ]
+
+        async def _divide_by_zero(index: int) -> None:
+            await chain.sessions[index].execute(text("SELECT 1 / 0"))
+
+        chain.after[1] = _divide_by_zero
+        task_id = await h.admit()
+
+        with capture_events() as logs:
+            escaped = await _escape(h.run(task_id))
+
+        assert isinstance(escaped, DataError)
+        assert getattr(escaped.orig, "sqlstate", None) == "22012"
+        assert not escaped.connection_invalidated
+        assert runner_events(logs) == [
+            _adopted(task_id),
+            _started(task_id, cves[-1].id),
+            _terminal(
+                "failed",
+                task_id,
+                cves[-1].id,
+                phase="unit",
+                cause="programming",
+                changed=1,
+            ),
+        ]
+        _assert_sanitized(logs, task_id)
+        assert len(chain.calls) == 2
+        assert [await _severity(h, cve.id) for cve in cves] == [
+            "Critical",
+            "Low",
+            "Low",
+        ]
+        assert severity_event("Low", "Critical") in await _ticket_events(h, tickets[0])
+        assert await _ticket_events(h, tickets[1]) == []
+        assert await h.lease() is None
         assert await h.fence_holders() == []
 
     async def test_unsupported_persisted_assessment_version_fails_the_run(
