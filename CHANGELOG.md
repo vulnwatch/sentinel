@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.33.1](https://github.com/vulnwatch/sentinel/compare/v0.33.0...v0.33.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* ignore NVD Source API records it counts but never returns ([#1478](https://github.com/vulnwatch/sentinel/issues/1478)) ([51168b8](https://github.com/vulnwatch/sentinel/commit/51168b877487012e8224d25b002206e5bae143bb))
+
+
+### Dependencies
+
+* **deps:** Update python minor and patch dependencies ([#1469](https://github.com/vulnwatch/sentinel/issues/1469)) ([2c8542b](https://github.com/vulnwatch/sentinel/commit/2c8542be3fe47c9325dd4e70465d60543e8d3511))
+* **deps:** Update python minor and patch dependencies ([#1480](https://github.com/vulnwatch/sentinel/issues/1480)) ([e6ee10a](https://github.com/vulnwatch/sentinel/commit/e6ee10a4aa9f9ad961bff953deb50133ac823fab))
+* **deps:** Update python:3.15-slim Docker digest to b70a7fb ([#1479](https://github.com/vulnwatch/sentinel/issues/1479)) ([b37cae8](https://github.com/vulnwatch/sentinel/commit/b37cae81b2fd0c51f9e92025b7d4971ec036b41c))
+
 ## [0.33.0](https://github.com/vulnwatch/sentinel/compare/v0.32.2...v0.33.0) (2026-12-10)
 
 
