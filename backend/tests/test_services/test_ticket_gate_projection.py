@@ -82,6 +82,7 @@ def _prod(product: MatrixProduct) -> Prod:
         lifecycle=product.phase is not None,
         excluded=product.excluded,
         released=product.released,
+        evidence=product.evidence,
         reactive=product.phase is LifecyclePhase.REACTIVE_SUPPORT,
     )
 

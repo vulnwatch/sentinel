@@ -48,6 +48,7 @@ from app.core.enums import (
     MilestoneStatus,
     NonActionableReason,
     PackageStatus,
+    ProductReleaseEvidence,
     Role,
     Scope,
     Severity,
@@ -227,6 +228,7 @@ class TestTreeProjection:
             is_eligible_override=True,
             eligibility_override_by_id=setter.id,
             eligibility_override_at=OVERRIDE_SET_AT,
+            release_evidence=ProductReleaseEvidence.CODESTREAM_GA,
         )
         gamma = await ticket_package_product_factory(
             ticket_package_track_id=track.id,
@@ -281,6 +283,7 @@ class TestTreeProjection:
                                 is_eligible_override=False,
                                 eligibility_override_by=None,
                                 eligibility_override_at=None,
+                                release_evidence=ProductReleaseEvidence.ADVISORY,
                                 released_at=RELEASED_AT,
                                 lifecycle_phase=LifecyclePhase.GENERAL_SUPPORT,
                                 deleted_at=None,
@@ -302,6 +305,7 @@ class TestTreeProjection:
                                     avatar_url=None,
                                 ),
                                 eligibility_override_at=OVERRIDE_SET_AT,
+                                release_evidence=(ProductReleaseEvidence.CODESTREAM_GA),
                                 released_at=None,
                                 lifecycle_phase=LifecyclePhase.EOL,
                                 deleted_at=None,
@@ -316,6 +320,7 @@ class TestTreeProjection:
                                 is_eligible_override=False,
                                 eligibility_override_by=None,
                                 eligibility_override_at=None,
+                                release_evidence=None,
                                 released_at=None,
                                 lifecycle_phase=None,
                                 deleted_at=EXCLUDED_AT,
@@ -361,6 +366,7 @@ class TestTreeProjection:
                                 is_eligible_override=False,
                                 eligibility_override_by=None,
                                 eligibility_override_at=None,
+                                release_evidence=None,
                                 released_at=None,
                                 lifecycle_phase=LifecyclePhase.GENERAL_SUPPORT,
                                 deleted_at=None,
@@ -1581,7 +1587,10 @@ class TestTreeReadRaces:
             .values(deleted_at=excluded_at, status=PackageStatus.FIXED.value),
             update(TicketPackageProduct)
             .where(TicketPackageProduct.ticket_package_track_id == track.id)
-            .values(released_at=excluded_at),
+            .values(
+                release_evidence=ProductReleaseEvidence.ADVISORY,
+                released_at=excluded_at,
+            ),
         )
         (after,) = await _tree_read(reader, ticket, ROLELESS_CALLER)
 
@@ -1657,7 +1666,7 @@ class TestPackageServiceModuleBoundary:
             "set_track_status",
             "set_track_delivery_status",
             "set_product_eligibility",
-            "set_product_released_at",
+            "record_product_release",
             "recalculate_product_eligibility_for_ticket",
             "reconcile_lifecycle_actionability_for_ticket",
             "soft_delete_ticket_package",

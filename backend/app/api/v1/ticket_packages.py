@@ -132,6 +132,7 @@ def _serialize_product(product: ProductProjection) -> ProductDetail:
             "is_eligible_override": product.is_eligible_override,
             "eligibility_override_by": _user_reference(product.eligibility_override_by),
             "eligibility_override_at": product.eligibility_override_at,
+            "release_evidence": product.release_evidence,
             "released_at": product.released_at,
             "lifecycle_phase": _lower(product.lifecycle_phase),
             "deleted_at": product.deleted_at,

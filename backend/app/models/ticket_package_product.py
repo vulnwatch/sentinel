@@ -22,6 +22,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    String,
     UniqueConstraint,
     false,
     func,
@@ -31,11 +32,16 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.enums import ProductReleaseEvidence
 from app.database import Base
 
 if TYPE_CHECKING:
     from app.models.product import Product
     from app.models.ticket_package_track import TicketPackageTrack
+
+_ADVISORY = ProductReleaseEvidence.ADVISORY.value
+_TRACK_RELEASE = ProductReleaseEvidence.TRACK_RELEASE.value
+_CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA.value
 
 
 class TicketPackageProduct(Base):
@@ -50,13 +56,19 @@ class TicketPackageProduct(Base):
     `eligibility_override_by_id` and `eligibility_override_at` are the
     override provenance, set exactly when `is_eligible_override` is
     (`chk_ticket_package_product_eligibility_override_provenance`).
-    `released_at` is the authoritative advisory-issued time, `NULL` until
-    Product release detection confirms an exact match. `deleted_at` is the
-    direct manual-exclusion marker; current actionability and lifecycle phase
-    are derived at read time and never persisted. The track and Product FKs
-    use the PostgreSQL default `NO ACTION` (#633 decision A3): tracks are
-    soft-deleted and Products are retained. The User FK of the provenance
-    uses `ON DELETE RESTRICT`: Users are never deleted.
+    `release_evidence` is Category B (`ProductReleaseEvidence`): the evidence
+    with which Product release detection established that the fix reached
+    the Product, `NULL` until established. `released_at` is the time of that
+    evidence (the advisory issued time or the release request acceptance
+    time) and `NULL` for `codestream_ga`, which has no time;
+    `chk_ticket_package_product_release_evidence_coherence` has one branch
+    per value, so it enforces this pairing and rejects unknown values.
+    `deleted_at` is the direct manual-exclusion marker; current actionability
+    and lifecycle phase are derived at read time and never persisted. The
+    track and Product FKs use the PostgreSQL default `NO ACTION` (#633
+    decision A3): tracks are soft-deleted and Products are retained. The
+    User FK of the provenance uses `ON DELETE RESTRICT`: Users are never
+    deleted.
     """
 
     __tablename__ = "ticket_package_product"
@@ -77,6 +89,18 @@ class TicketPackageProduct(Base):
             "AND eligibility_override_by_id IS NOT NULL "
             "AND eligibility_override_at IS NOT NULL)",
             name="chk_ticket_package_product_eligibility_override_provenance",
+        ),
+        # A release time exists only with evidence that has one
+        # (docs/data-model.md, TicketPackageProduct, CHECK constraints). The
+        # `IS NOT NULL` guard keeps a NULL `release_evidence` from making the
+        # `IN` branch NULL, which a CHECK would accept.
+        CheckConstraint(
+            "(release_evidence IS NULL AND released_at IS NULL) "
+            "OR (release_evidence IS NOT NULL "
+            f"AND release_evidence IN ('{_ADVISORY}', '{_TRACK_RELEASE}') "
+            "AND released_at IS NOT NULL) "
+            f"OR (release_evidence = '{_CODESTREAM_GA}' AND released_at IS NULL)",
+            name="chk_ticket_package_product_release_evidence_coherence",
         ),
         # Non-unique, non-partial (docs/data-model.md, TicketPackageProduct,
         # Indexes).
@@ -109,6 +133,7 @@ class TicketPackageProduct(Base):
     eligibility_override_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    release_evidence: Mapped[str | None] = mapped_column(String(20), nullable=True)
     released_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

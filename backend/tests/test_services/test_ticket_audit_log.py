@@ -125,7 +125,7 @@ class _Case:
     old_value: str | None = None
     new_value: str | None = None
     comment: str | None = None
-    detail: dict[str, str] | None = None
+    detail: dict[str, Any] | None = None
 
     def kwargs(self, ticket_id: uuid.UUID, user_id: uuid.UUID) -> dict[str, Any]:
         return {
@@ -180,7 +180,11 @@ _CANONICAL: dict[TicketAuditEventType, _Case] = {
         _T.PRODUCT_RELEASED,
         system=True,
         new_value="2026-09-01T10:00:00Z",
-        detail={**_PRODUCT, "advisory_id": "SUSE-SU-2026:1234-1"},
+        detail={
+            **_PRODUCT,
+            "evidence": "advisory",
+            "advisory_id": "SUSE-SU-2026:1234-1",
+        },
     ),
     _T.PRODUCT_EXCLUDED: _Case(
         _T.PRODUCT_EXCLUDED,
@@ -608,6 +612,147 @@ class TestProductEligibilityConditionals:
             "override_action": True,
         }
         await _reject(replace(self._BASE, detail=detail), "must be a string")
+
+
+_RELEASE_CONTEXTS: dict[str, tuple[str, str | int]] = {
+    "advisory": ("advisory_id", "SUSE-SU-2026:1234-1"),
+    "track_release": ("release_request_number", 404040),
+    "codestream_ga": ("ga_project", "SUSE:Fictional-15-SP6:GA"),
+}
+"""The context key and a fictional value of each `product_released`
+evidence (ticket-audit-log.md, `product_released` note)."""
+_RELEASED_AT_Z = "2026-09-01T10:00:00Z"
+
+
+@pytest.mark.unit
+class TestProductReleasedConditionals:
+    """`product_released` (ticket-audit-log.md, Notes): `evidence` is one of
+    `advisory`, `track_release`, or `codestream_ga`; exactly its context key
+    is present (`release_request_number` a positive integer); `new_value`
+    is set for `advisory` and `track_release` and `NULL` for
+    `codestream_ga`."""
+
+    _BASE = _CANONICAL[_T.PRODUCT_RELEASED]
+
+    def _with(self, evidence: str, new_value: str | None, **context: Any) -> _Case:
+        key, value = _RELEASE_CONTEXTS[evidence]
+        return replace(
+            self._BASE,
+            new_value=new_value,
+            detail={**_PRODUCT, "evidence": evidence, key: value, **context},
+        )
+
+    @pytest.mark.parametrize(
+        ("evidence", "new_value"),
+        [
+            ("advisory", _RELEASED_AT_Z),
+            ("track_release", _RELEASED_AT_Z),
+            ("codestream_ga", None),
+        ],
+    )
+    async def test_each_evidence_with_its_context_accepted(
+        self, evidence: str, new_value: str | None
+    ) -> None:
+        session = await _accept(self._with(evidence, new_value))
+        instance = session.add.call_args.args[0]
+        key, value = _RELEASE_CONTEXTS[evidence]
+        assert instance.detail == {**_PRODUCT, "evidence": evidence, key: value}
+        assert instance.new_value == new_value
+
+    @pytest.mark.parametrize("evidence", ["manual", "ADVISORY", "ga", ""])
+    async def test_evidence_outside_closed_set_rejected(self, evidence: str) -> None:
+        detail = {**_PRODUCT, "evidence": evidence, "advisory_id": "x"}
+        await _reject(
+            replace(self._BASE, detail=detail), "detail.evidence must be one of"
+        )
+
+    async def test_non_string_evidence_rejected(self) -> None:
+        detail = {**_PRODUCT, "evidence": 1, "advisory_id": "x"}
+        await _reject(replace(self._BASE, detail=detail), "detail.evidence must be")
+
+    @pytest.mark.parametrize("evidence", list(_RELEASE_CONTEXTS))
+    async def test_missing_context_key_rejected(self, evidence: str) -> None:
+        new_value = None if evidence == "codestream_ga" else _RELEASED_AT_Z
+        case = self._with(evidence, new_value)
+        assert case.detail is not None
+        key, _ = _RELEASE_CONTEXTS[evidence]
+        detail = {k: v for k, v in case.detail.items() if k != key}
+        await _reject(replace(case, detail=detail), "missing required keys")
+
+    @pytest.mark.parametrize(
+        ("evidence", "other"),
+        [
+            (evidence, other)
+            for evidence in _RELEASE_CONTEXTS
+            for other in _RELEASE_CONTEXTS
+            if other != evidence
+        ],
+        ids=_ids,
+    )
+    async def test_context_key_of_another_evidence_rejected(
+        self, evidence: str, other: str
+    ) -> None:
+        new_value = None if evidence == "codestream_ga" else _RELEASED_AT_Z
+        other_key, other_value = _RELEASE_CONTEXTS[other]
+        await _reject(
+            self._with(evidence, new_value, **{other_key: other_value}),
+            f"detail.{other_key} must be absent",
+        )
+
+    @pytest.mark.parametrize(
+        ("evidence", "other"),
+        [
+            (evidence, other)
+            for evidence in _RELEASE_CONTEXTS
+            for other in _RELEASE_CONTEXTS
+            if other != evidence
+        ],
+        ids=_ids,
+    )
+    async def test_only_the_context_key_of_another_evidence_rejected(
+        self, evidence: str, other: str
+    ) -> None:
+        new_value = None if evidence == "codestream_ga" else _RELEASED_AT_Z
+        other_key, other_value = _RELEASE_CONTEXTS[other]
+        detail = {**_PRODUCT, "evidence": evidence, other_key: other_value}
+        await _reject(
+            replace(self._BASE, new_value=new_value, detail=detail),
+            "missing required keys",
+        )
+
+    @pytest.mark.parametrize(
+        "number",
+        [0, -1, True, "404040", 404040.0, None],
+        ids=["zero", "negative", "boolean", "string", "float", "null"],
+    )
+    async def test_release_request_number_must_be_a_positive_integer(
+        self, number: object
+    ) -> None:
+        await _reject(
+            self._with("track_release", _RELEASED_AT_Z, release_request_number=number),
+            "release_request_number must be a positive integer",
+        )
+
+    @pytest.mark.parametrize("evidence", ["advisory", "codestream_ga"])
+    async def test_non_string_context_rejected(self, evidence: str) -> None:
+        new_value = None if evidence == "codestream_ga" else _RELEASED_AT_Z
+        key, _ = _RELEASE_CONTEXTS[evidence]
+        await _reject(
+            self._with(evidence, new_value, **{key: 42}),
+            f"detail.{key} must be a string",
+        )
+
+    @pytest.mark.parametrize("evidence", ["advisory", "track_release"])
+    async def test_null_new_value_rejected_for_timed_evidence(
+        self, evidence: str
+    ) -> None:
+        await _reject(self._with(evidence, None), "new_value is required")
+
+    async def test_new_value_rejected_for_codestream_ga(self) -> None:
+        await _reject(
+            self._with("codestream_ga", _RELEASED_AT_Z),
+            "new_value must be NULL for codestream_ga",
+        )
 
 
 @pytest.mark.unit

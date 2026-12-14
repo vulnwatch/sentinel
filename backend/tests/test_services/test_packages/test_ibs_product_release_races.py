@@ -31,7 +31,7 @@ the boundary's `async_session_factory`, a `task_publication.publish_task`
 recorder, and the fake download server under `TEST_BASE_URL`. A Product
 release never registers a Ticket convergence effect by itself (it only
 moves a Ticket forward), so the drain tests wrap
-`package_service.set_product_released_at()` to register one for the
+`package_service.record_product_release()` to register one for the
 released occurrence's Ticket after the real call. Concurrent changes are
 committed by an independent session between phase 1 (all repository I/O)
 and phase 2 (`between_phases()`), or by a holder of the Ticket lock.
@@ -57,7 +57,12 @@ from sqlalchemy.orm import Session
 from structlog.testing import capture_logs
 
 from app.config import settings
-from app.core.enums import PackageStatus, TicketStatus, WorkflowType
+from app.core.enums import (
+    PackageStatus,
+    ProductReleaseEvidence,
+    TicketStatus,
+    WorkflowType,
+)
 from app.models.ticket import Ticket
 from app.models.ticket_package import TicketPackage
 from app.models.ticket_package_product import TicketPackageProduct
@@ -92,6 +97,7 @@ from tests.support.ibs_product_release import (
     published,
     reconcile_from,
     register_after_release,
+    release_evidence,
     released_at,
     released_events,
     repository,
@@ -195,9 +201,9 @@ def _failing_for(
     *,
     after_call: bool = True,
 ) -> None:
-    """Make `set_product_released_at()` raise `error` for `occurrence`,
+    """Make `record_product_release()` raise `error` for `occurrence`,
     after (default) or instead of the real call; others are unchanged."""
-    original = package_service.set_product_released_at
+    original = package_service.record_product_release
 
     async def failing(db: AsyncSession, **kwargs: Any) -> Any:
         if kwargs["ticket_package_product_id"] != occurrence.id:
@@ -206,7 +212,7 @@ def _failing_for(
             await original(db, **kwargs)
         raise error
 
-    monkeypatch.setattr(package_service, "set_product_released_at", failing)
+    monkeypatch.setattr(package_service, "record_product_release", failing)
 
 
 # ---------------------------------------------------------------------------
@@ -215,13 +221,25 @@ def _failing_for(
 
 
 class TestConcurrentRelease:
+    @pytest.mark.parametrize(
+        ("evidence", "winner_at"),
+        [
+            pytest.param(ProductReleaseEvidence.ADVISORY, WINNER_AT, id="advisory"),
+            # Without a time: the locked reload tests the evidence, never
+            # `released_at` (ibs-product-release-detection.md, Local
+            # mutation and concurrency, step 3).
+            pytest.param(ProductReleaseEvidence.CODESTREAM_GA, None, id="ga"),
+        ],
+    )
     async def test_release_committed_between_phases_is_a_silent_no_op(
         self,
         world: ReleaseWorld,
         units: UnitSessions,
         monkeypatch: pytest.MonkeyPatch,
+        evidence: ProductReleaseEvidence,
+        winner_at: datetime | None,
     ) -> None:
-        """Another invocation committed `released_at` after this one's
+        """Another invocation committed release evidence after this one's
         repository I/O: the locked reload sees it, the unit rolls back,
         and the service is never called; no event, no warning."""
         (occurrence,) = await _seeded(world)
@@ -231,10 +249,10 @@ class TestConcurrentRelease:
                 world,
                 update(TicketPackageProduct)
                 .where(TicketPackageProduct.id == occurrence.id)
-                .values(released_at=WINNER_AT),
+                .values(release_evidence=evidence, released_at=winner_at),
             ),
         )
-        service = Spy(monkeypatch, "set_product_released_at")
+        service = Spy(monkeypatch, "record_product_release")
         hook = Outcomes()
 
         with capture_logs() as logs:
@@ -247,7 +265,8 @@ class TestConcurrentRelease:
         assert service.calls == []
         assert len(units.sessions) == 1
         assert logs == [run_completed(selected=1, no_op=1)]
-        assert await released_at(world, occurrence) == WINNER_AT
+        assert await released_at(world, occurrence) == winner_at
+        assert await release_evidence(world, occurrence) == evidence
         assert await events_of(world, occurrence.ticket_id) == []
 
     async def test_service_no_op_is_a_silent_no_op(
@@ -265,10 +284,11 @@ class TestConcurrentRelease:
             return package_service.ProductReleasedResult(
                 outcome=package_service.MutationOutcome.NO_OP,
                 ticket_package_product_id=kwargs["ticket_package_product_id"],
+                release_evidence=ProductReleaseEvidence.ADVISORY,
                 released_at=WINNER_AT,
             )
 
-        monkeypatch.setattr(package_service, "set_product_released_at", no_op)
+        monkeypatch.setattr(package_service, "record_product_release", no_op)
         hook = Outcomes()
 
         with capture_logs() as logs:
@@ -299,7 +319,9 @@ class TestConcurrentRelease:
         await holder.execute(
             update(TicketPackageProduct)
             .where(TicketPackageProduct.id == occurrence.id)
-            .values(released_at=WINNER_AT)
+            .values(
+                release_evidence=ProductReleaseEvidence.ADVISORY, released_at=WINNER_AT
+            )
         )
         hook = Outcomes()
 
@@ -341,7 +363,9 @@ class TestConcurrentRelease:
         await holder.execute(
             update(TicketPackageProduct)
             .where(TicketPackageProduct.id == occurrence.id)
-            .values(released_at=WINNER_AT)
+            .values(
+                release_evidence=ProductReleaseEvidence.ADVISORY, released_at=WINNER_AT
+            )
         )
 
         async with _server(occurrence).client() as client:
@@ -528,7 +552,7 @@ class TestScopeChanged:
             ],
         }
         between_phases(monkeypatch, lambda: _commit(world, *statements[change]))
-        service = Spy(monkeypatch, "set_product_released_at")
+        service = Spy(monkeypatch, "record_product_release")
         hook = Outcomes()
 
         with capture_logs() as logs:
@@ -918,7 +942,10 @@ class TestSiblingContinuation:
                 world,
                 update(TicketPackageProduct)
                 .where(TicketPackageProduct.id == released.id)
-                .values(released_at=WINNER_AT),
+                .values(
+                    release_evidence=ProductReleaseEvidence.ADVISORY,
+                    released_at=WINNER_AT,
+                ),
                 update(Ticket)
                 .where(Ticket.id == stale.ticket_id)
                 .values(

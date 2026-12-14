@@ -49,7 +49,14 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import DeliveryStatus, PackageStatus, Role, Scope, WorkflowType
+from app.core.enums import (
+    DeliveryStatus,
+    PackageStatus,
+    ProductReleaseEvidence,
+    Role,
+    Scope,
+    WorkflowType,
+)
 from app.models.product import Product
 from app.models.ticket import Ticket
 from app.models.ticket_package import TicketPackage
@@ -70,6 +77,7 @@ from app.services.ticket_convergence_registry import (
     pending_ticket_convergence_effects,
 )
 from app.services.ticket_visibility import TicketCaller
+from tests.support.product_release import release_columns
 from tests.support.ticket_mutations import (
     AFTER_EVAL,
     BEFORE_EVAL,
@@ -255,7 +263,9 @@ async def seed_occurrence(
         product_id=product.id,
         eligible=eligible,
         is_eligible_override=override,
-        released_at=RELEASED_AT if released else None,
+        **release_columns(
+            ProductReleaseEvidence.ADVISORY if released else None, RELEASED_AT
+        ),
         deleted_at=SEEDED_AT if excluded else None,
     )
     db.add(occurrence)

@@ -11,7 +11,8 @@ Packages Across Tickets), and docs/data-model.md (CveState Enum,
 CVESourceFetchStatus Enum, CVESourceType Python Enum,
 CVEExternalIdentifierSource Python Enum, CVESSVCAssessment,
 TicketAuditEventType Enum,
-ReferenceType Enum, IBSRequestState Enum, IBSRequestActionType Enum), and
+ReferenceType Enum, IBSRequestState Enum, IBSRequestActionType Enum,
+ProductReleaseEvidence Enum), and
 docs/features/tickets/tickets.md (Status Categories) and
 docs/features/tickets/ticket-mutations.md (State Machine Zones) for the
 Ticket status categories.
@@ -70,6 +71,7 @@ from app.core.enums import (
     MilestoneStatus,
     PackageSortField,
     PackageStatus,
+    ProductReleaseEvidence,
     ReferenceType,
     Role,
     Scope,
@@ -788,6 +790,19 @@ class TestDeliveryStatusEnum:
             "PENDING",
             "IN_PROGRESS",
             "RELEASED",
+        ]
+
+
+@pytest.mark.unit
+class TestProductReleaseEvidenceEnum:
+    """ProductReleaseEvidence stored values per data-model.md
+    (ProductReleaseEvidence Enum)."""
+
+    def test_exact_values(self) -> None:
+        assert [member.value for member in ProductReleaseEvidence] == [
+            "advisory",
+            "track_release",
+            "codestream_ga",
         ]
 
 

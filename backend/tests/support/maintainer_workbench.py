@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums import (
     DeliveryStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Role,
     Scope,
     Severity,
@@ -53,6 +54,7 @@ from app.models.ticket_package_track import TicketPackageTrack
 from app.models.user import User
 from app.models.user_role import UserRole
 from app.services.ticket_visibility import TicketCaller
+from tests.support.product_release import release_columns
 from tests.support.ticket_mutations import ignore_reason_for
 
 INSTANT: Final = datetime(2026, 9, 27, 12, 0, tzinfo=UTC)
@@ -90,7 +92,8 @@ class Prod:
     `eligible` is the persisted eligibility, `excluded` the occurrence's
     direct marker, `gs_end` the catalog Product's only lifecycle date
     (`None`: lifecycle unavailable, actionable; `EOL_GS_END`: `eol` on
-    `EVAL`), and `released` sets `released_at`."""
+    `EVAL`), and `released` records advisory release evidence with
+    `RELEASED_AT`."""
 
     eligible: bool = True
     excluded: bool = False
@@ -238,7 +241,10 @@ class WorkbenchSeed:
             ticket_package_track_id=track.id,
             product_id=catalog.id,
             eligible=product.eligible,
-            released_at=RELEASED_AT if product.released else None,
+            **release_columns(
+                ProductReleaseEvidence.ADVISORY if product.released else None,
+                RELEASED_AT,
+            ),
             deleted_at=EXCLUDED_AT if product.excluded else None,
         )
         self.session.add(occurrence)

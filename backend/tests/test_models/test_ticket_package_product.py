@@ -20,6 +20,7 @@ from sqlalchemy import CheckConstraint, UniqueConstraint, delete, insert, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import ProductReleaseEvidence
 from app.models.product import Product
 from app.models.ticket_package_product import TicketPackageProduct
 from app.models.ticket_package_track import TicketPackageTrack
@@ -39,6 +40,7 @@ _DOCUMENTED_COLUMNS = {
     "is_eligible_override",
     "eligibility_override_by_id",
     "eligibility_override_at",
+    "release_evidence",
     "released_at",
     "deleted_at",
     "created_at",
@@ -50,7 +52,9 @@ _TRACK_FK = "ticket_package_product_ticket_package_track_id_fkey"
 _PRODUCT_FK = "ticket_package_product_product_id_fkey"
 _SETTER_FK = "ticket_package_product_eligibility_override_by_id_fkey"
 _PROVENANCE_CHECK = "chk_ticket_package_product_eligibility_override_provenance"
+_EVIDENCE_CHECK = "chk_ticket_package_product_release_evidence_coherence"
 _OVERRIDE_SET_AT = datetime(2026, 3, 10, 15, 30, tzinfo=UTC)
+_RELEASED_AT = datetime(2026, 9, 1, 8, 30, tzinfo=UTC)
 
 
 @pytest.mark.integration
@@ -67,6 +71,7 @@ class TestTicketPackageProductCreation:
         assert occurrence.is_eligible_override is False
         assert occurrence.eligibility_override_by_id is None
         assert occurrence.eligibility_override_at is None
+        assert occurrence.release_evidence is None
         assert occurrence.released_at is None
         assert occurrence.deleted_at is None
         assert occurrence.created_at is not None
@@ -92,6 +97,7 @@ class TestTicketPackageProductCreation:
             is_eligible_override=True,
             eligibility_override_by_id=setter.id,
             eligibility_override_at=_OVERRIDE_SET_AT,
+            release_evidence=ProductReleaseEvidence.TRACK_RELEASE,
             released_at=released_at,
             deleted_at=excluded_at,
         )
@@ -106,6 +112,7 @@ class TestTicketPackageProductCreation:
         assert reloaded.is_eligible_override is True
         assert reloaded.eligibility_override_by_id == setter.id
         assert reloaded.eligibility_override_at == _OVERRIDE_SET_AT
+        assert reloaded.release_evidence == ProductReleaseEvidence.TRACK_RELEASE
         assert reloaded.released_at == released_at
         assert reloaded.deleted_at == excluded_at
 
@@ -127,7 +134,7 @@ class TestTicketPackageProductCreation:
                 "VALUES (:track_id, :product_id) "
                 "RETURNING id, eligible, is_eligible_override, "
                 "eligibility_override_by_id, eligibility_override_at, "
-                "released_at, deleted_at, created_at, updated_at"
+                "release_evidence, released_at, deleted_at, created_at, updated_at"
             ),
             {"track_id": track.id, "product_id": product.id},
         )
@@ -138,6 +145,7 @@ class TestTicketPackageProductCreation:
         assert row.is_eligible_override is False
         assert row.eligibility_override_by_id is None
         assert row.eligibility_override_at is None
+        assert row.release_evidence is None
         assert row.released_at is None
         assert row.deleted_at is None
         assert row.created_at.tzinfo is not None
@@ -148,8 +156,9 @@ class TestTicketPackageProductCreation:
 class TestTicketPackageProductSchemaShape:
     """Exactly the documented columns, constraints, and index (#633
     decision A2): no persisted actionability, lifecycle-phase, or
-    `non_actionable_reason` column, only the override provenance CHECK
-    constraint, and only `ix_ticket_package_product_product_id`."""
+    `non_actionable_reason` column, only the override provenance and release
+    evidence CHECK constraints, and only
+    `ix_ticket_package_product_product_id`."""
 
     def test_columns_match_documented_set(self) -> None:
         assert set(TicketPackageProduct.__table__.columns.keys()) == _DOCUMENTED_COLUMNS
@@ -163,12 +172,22 @@ class TestTicketPackageProductSchemaShape:
         }
         assert uniques == {(_UNIQUE, ("ticket_package_track_id", "product_id"))}
 
-    def test_only_the_provenance_check_constraint(self) -> None:
-        """Its behavior is the matrix of `TestEligibilityOverrideProvenance`
-        (docs/data-model.md, TicketPackageProduct, CHECK constraints)."""
+    def test_only_the_documented_check_constraints(self) -> None:
+        """Their behavior is the matrix of `TestEligibilityOverrideProvenance`
+        and `TestReleaseEvidenceCoherence` (docs/data-model.md,
+        TicketPackageProduct, CHECK constraints)."""
         table = TicketPackageProduct.metadata.tables["ticket_package_product"]
-        (check,) = [c for c in table.constraints if isinstance(c, CheckConstraint)]
-        assert check.name == _PROVENANCE_CHECK
+        checks = {c.name for c in table.constraints if isinstance(c, CheckConstraint)}
+        assert checks == {_PROVENANCE_CHECK, _EVIDENCE_CHECK}
+
+    def test_release_evidence_is_a_nullable_varchar_20(self) -> None:
+        """Category B (`ProductReleaseEvidence`): no single-column enum CHECK
+        and no index (docs/data-model.md, TicketPackageProduct)."""
+        column = TicketPackageProduct.__table__.c["release_evidence"]
+        assert column.nullable is True
+        assert column.type.length == 20  # type: ignore[attr-defined]
+        assert column.default is None
+        assert column.server_default is None
 
     def test_exact_index_set(self) -> None:
         """`ix_ticket_package_product_product_id`: non-unique, non-partial
@@ -305,18 +324,29 @@ class TestTicketPackageProductNotNullConstraints:
         with pytest.raises(IntegrityError, match="not-null"):
             await db_session.execute(insert(TicketPackageProduct).values(values))
 
-    @pytest.mark.parametrize("column", ["released_at", "deleted_at"])
     async def test_nullable_timestamp_accepts_null(
         self,
         db_session: AsyncSession,
         ticket_package_product_factory: TicketPackageProductFactory,
-        column: str,
     ) -> None:
-        occurrence = await ticket_package_product_factory(**{column: datetime.now(UTC)})
-        setattr(occurrence, column, None)
+        occurrence = await ticket_package_product_factory(deleted_at=datetime.now(UTC))
+        occurrence.deleted_at = None
         await db_session.flush()
         await db_session.refresh(occurrence)
-        assert getattr(occurrence, column) is None
+        assert occurrence.deleted_at is None
+
+    async def test_release_evidence_and_time_accept_null_together(
+        self,
+        db_session: AsyncSession,
+        ticket_package_product_factory: TicketPackageProductFactory,
+    ) -> None:
+        occurrence = await ticket_package_product_factory(released_at=datetime.now(UTC))
+        occurrence.release_evidence = None
+        occurrence.released_at = None
+        await db_session.flush()
+        await db_session.refresh(occurrence)
+        assert occurrence.release_evidence is None
+        assert occurrence.released_at is None
 
 
 @pytest.mark.integration
@@ -439,6 +469,86 @@ class TestEligibilityOverrideProvenance:
             await db_session.get(User, occurrence.eligibility_override_by_id)
             is not None
         )
+
+
+@pytest.mark.integration
+class TestReleaseEvidenceCoherence:
+    """`chk_ticket_package_product_release_evidence_coherence`: no evidence
+    and no time, `advisory` or `track_release` with a time, or
+    `codestream_ga` without one; any other value is rejected
+    (docs/data-model.md, TicketPackageProduct, CHECK constraints,
+    ProductReleaseEvidence Enum)."""
+
+    @pytest.mark.parametrize(
+        ("release_evidence", "released_at"),
+        [
+            pytest.param(None, None, id="unreleased"),
+            pytest.param("advisory", _RELEASED_AT, id="advisory-with-time"),
+            pytest.param("track_release", _RELEASED_AT, id="track-release-with-time"),
+            pytest.param("codestream_ga", None, id="ga-without-time"),
+        ],
+    )
+    async def test_coherent_row_is_accepted(
+        self,
+        db_session: AsyncSession,
+        product_factory: ProductFactory,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+        release_evidence: str | None,
+        released_at: datetime | None,
+    ) -> None:
+        track = await ticket_package_track_factory()
+        product = await product_factory()
+        occurrence = TicketPackageProduct(
+            ticket_package_track_id=track.id,
+            product_id=product.id,
+            release_evidence=release_evidence,
+            released_at=released_at,
+        )
+        db_session.add(occurrence)
+        await db_session.flush()
+        await db_session.refresh(occurrence)
+        assert occurrence.release_evidence == release_evidence
+        assert occurrence.released_at == released_at
+
+    @pytest.mark.parametrize(
+        ("release_evidence", "released_at"),
+        [
+            pytest.param(None, _RELEASED_AT, id="time-without-evidence"),
+            pytest.param("advisory", None, id="advisory-without-time"),
+            pytest.param("track_release", None, id="track-release-without-time"),
+            pytest.param("codestream_ga", _RELEASED_AT, id="ga-with-time"),
+            pytest.param("manual", _RELEASED_AT, id="unknown-value-with-time"),
+            pytest.param("manual", None, id="unknown-value-without-time"),
+            pytest.param("Advisory", _RELEASED_AT, id="case-variant"),
+        ],
+    )
+    async def test_incoherent_row_violates_the_check(
+        self,
+        db_session: AsyncSession,
+        product_factory: ProductFactory,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+        release_evidence: str | None,
+        released_at: datetime | None,
+    ) -> None:
+        track = await ticket_package_track_factory()
+        product = await product_factory()
+        db_session.add(
+            TicketPackageProduct(
+                ticket_package_track_id=track.id,
+                product_id=product.id,
+                release_evidence=release_evidence,
+                released_at=released_at,
+            )
+        )
+        with pytest.raises(IntegrityError, match=_EVIDENCE_CHECK):
+            await db_session.flush()
+
+    async def test_factory_defaults_the_evidence_of_a_release_time(
+        self, ticket_package_product_factory: TicketPackageProductFactory
+    ) -> None:
+        occurrence = await ticket_package_product_factory(released_at=_RELEASED_AT)
+
+        assert occurrence.release_evidence == ProductReleaseEvidence.ADVISORY
 
 
 @pytest.mark.integration

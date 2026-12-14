@@ -23,7 +23,11 @@ the first violation, before any row is added or flushed:
    - Other event types listed in the schema contract require a mapping
      with every required key, no undocumented key, and string values;
      `product_eligibility_changed` additionally enforces its closed
-     `reason` set and the conditional `override_action`.
+     `reason` set and the conditional `override_action`, and
+     `product_released` its closed `evidence` set, exactly the context key
+     of that evidence (`release_request_number` a positive integer, the
+     others strings), and a `new_value` that is `NULL` exactly for
+     `codestream_ga`.
    - Every other event type requires `NULL`.
 4. `detail` size: at most 4096 UTF-8 bytes of the deterministic compact
    serialization (sorted keys, `ensure_ascii=False`, `,`/`:` separators,
@@ -81,6 +85,7 @@ from sqlalchemy.orm import aliased
 
 from app.core.enums import (
     CVESourceType,
+    ProductReleaseEvidence,
     TicketAuditEventType,
     TicketIgnoreReason,
     TicketStatus,
@@ -172,7 +177,7 @@ _REQUIRED_DETAIL_KEYS: Final[frozendict[TicketAuditEventType, frozenset[str]]] =
             TicketAuditEventType.TRACK_STATUS_CHANGED: _TRACK_SUBJECT,
             TicketAuditEventType.TRACK_EXCLUDED: _TRACK_SUBJECT,
             TicketAuditEventType.TRACK_RESTORED: _TRACK_SUBJECT,
-            TicketAuditEventType.PRODUCT_RELEASED: _PRODUCT_SUBJECT | {"advisory_id"},
+            TicketAuditEventType.PRODUCT_RELEASED: _PRODUCT_SUBJECT | {"evidence"},
             TicketAuditEventType.PRODUCT_ELIGIBILITY_CHANGED: (
                 _PRODUCT_SUBJECT | {"reason"}
             ),
@@ -188,6 +193,17 @@ _REQUIRED_DETAIL_KEYS: Final[frozendict[TicketAuditEventType, frozenset[str]]] =
         }
     )
 )
+
+# The context key of each `product_released` evidence: required for that
+# evidence and absent for the others (ticket-audit-log.md, Notes).
+RELEASE_EVIDENCE_CONTEXT_KEYS: Final[frozendict[str, str]] = frozendict(
+    {
+        ProductReleaseEvidence.ADVISORY.value: "advisory_id",
+        ProductReleaseEvidence.TRACK_RELEASE.value: "release_request_number",
+        ProductReleaseEvidence.CODESTREAM_GA.value: "ga_project",
+    }
+)
+_RELEASE_REQUEST_NUMBER_KEY: Final = "release_request_number"
 
 ELIGIBILITY_REASONS: Final = frozenset(
     {"reactive_ltss", "threshold", "reactivation", "cvss", "va_override"}
@@ -303,6 +319,54 @@ def _validate_eligibility_conditionals(detail: Mapping[str, object]) -> None:
         )
 
 
+def _validate_product_released_detail(
+    new_value: str | None, detail: Mapping[str, object]
+) -> None:
+    """`product_released`: the Product subject and `evidence` as strings,
+    exactly the context key of that evidence (`release_request_number` a
+    positive integer, the others strings), and a `new_value` that is set
+    except for `codestream_ga` (ticket-audit-log.md, Notes)."""
+    event_type = TicketAuditEventType.PRODUCT_RELEASED
+    context_keys = frozenset(RELEASE_EVIDENCE_CONTEXT_KEYS.values())
+    _check_keys(
+        event_type,
+        {key: value for key, value in detail.items() if key not in context_keys},
+        _REQUIRED_DETAIL_KEYS[event_type],
+    )
+    evidence = str(detail["evidence"])
+    if evidence not in RELEASE_EVIDENCE_CONTEXT_KEYS:
+        raise ValueError(
+            "detail.evidence must be one of "
+            f"{sorted(RELEASE_EVIDENCE_CONTEXT_KEYS)}, got {evidence!r}"
+        )
+    context_key = RELEASE_EVIDENCE_CONTEXT_KEYS[evidence]
+    if context_key not in detail:
+        raise ValueError(
+            f"detail is missing required keys for event type '{event_type}': "
+            f"{[context_key]}"
+        )
+    foreign = sorted(context_keys & set(detail) - {context_key})
+    if foreign:
+        raise ValueError(
+            f"detail.{', detail.'.join(foreign)} must be absent when "
+            f"detail.evidence is {evidence!r}"
+        )
+    context = detail[context_key]
+    if context_key == _RELEASE_REQUEST_NUMBER_KEY:
+        if type(context) is not int or context <= 0:
+            raise ValueError(
+                "detail.release_request_number must be a positive integer, "
+                f"got {context!r}"
+            )
+    elif not isinstance(context, str):
+        raise ValueError(f"detail.{context_key} must be a string")
+    timeless = evidence == ProductReleaseEvidence.CODESTREAM_GA.value
+    if timeless and new_value is not None:
+        raise ValueError("new_value must be NULL for codestream_ga evidence")
+    if not timeless and new_value is None:
+        raise ValueError(f"new_value is required for {evidence} evidence")
+
+
 def _validate_detail_schema(
     event_type: TicketAuditEventType,
     user_id: uuid.UUID | None,
@@ -329,6 +393,8 @@ def _validate_detail_schema(
             event_type, detail, required, optional=frozenset({_OVERRIDE_ACTION_KEY})
         )
         _validate_eligibility_conditionals(detail)
+    elif event_type is TicketAuditEventType.PRODUCT_RELEASED:
+        _validate_product_released_detail(new_value, detail)
     else:
         _check_keys(event_type, detail, required)
 
@@ -446,7 +512,7 @@ class TicketAuditLog(BaseAuditLog):
         old_value: str | None = None,
         new_value: str | None = None,
         comment: str | None = None,
-        detail: Mapping[str, str] | None = None,
+        detail: Mapping[str, str | int] | None = None,
     ) -> None:
         """Create one `TicketAuditEvent` in the caller's transaction.
 

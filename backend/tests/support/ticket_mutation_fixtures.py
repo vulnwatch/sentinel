@@ -28,6 +28,7 @@ from app.models.ticket_package_track import TicketPackageTrack
 from app.models.user import User
 from app.models.user_role import UserRole
 from tests.support.cvss_chain import Assessment
+from tests.support.product_release import release_columns
 from tests.support.ticket_mutations import (
     AFTER_EVAL,
     BEFORE_EVAL,
@@ -113,7 +114,9 @@ def tree(
                 product_id=product.id,
                 eligible=spec.eligible,
                 is_eligible_override=spec.override,
-                released_at=RELEASED_AT if spec.released else None,
+                **release_columns(
+                    spec.evidence if spec.released else None, RELEASED_AT
+                ),
                 deleted_at=now if spec.excluded else None,
             )
         return track

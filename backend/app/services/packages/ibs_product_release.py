@@ -7,8 +7,8 @@ for the periodic fetcher and the per-Ticket catch-up of
 `detect_ibs_product_releases`:
 
 - `load_product_release_candidates()` is the read-only candidate selection:
-  unreleased occurrences below an IBS track of an active Ticket with a
-  CVE, each with its semantic locator, the Ticket CVE, the package name,
+  occurrences without release evidence below an IBS track of an active
+  Ticket with a CVE, each with its semantic locator, the Ticket CVE, the package name,
   and the current and historical repository names of its Product. VA
   exclusion, lifecycle, EOL, eligibility, affectedness, and delivery never
   narrow the scope.
@@ -19,10 +19,11 @@ for the periodic fetcher and the per-Ticket catch-up of
   transaction, so all repository I/O precedes every Ticket lock.
 - `_release_occurrence()` is the only function that takes the Ticket row
   lock: it reloads the occurrence under the lock, revalidates the selected
-  scope, treats an already-set `released_at` as a concurrent no-op, and
-  otherwise delegates to `package_service.set_product_released_at()`, the
-  sole owner of the mutation, its `product_released` event, and Ticket
-  reconciliation.
+  scope, treats already-recorded release evidence as a concurrent no-op,
+  and otherwise delegates to `package_service.record_product_release()`
+  with `advisory` evidence, the sole owner of the mutation, its
+  `product_released` event, and Ticket reconciliation. The track release
+  and codestream GA evidence of the specification are not evaluated yet.
 
 After a committed unit, the per-outcome hook (periodic metrics) runs
 before the session's Ticket convergence effects are drained; a broker
@@ -48,7 +49,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import ACTIVE_TICKET_STATUSES, WorkflowType
+from app.core.enums import (
+    ACTIVE_TICKET_STATUSES,
+    ProductReleaseEvidence,
+    WorkflowType,
+)
 from app.core.exceptions import TicketNotMutableError
 from app.database import async_session_factory
 from app.models.cve import CVE
@@ -129,7 +134,7 @@ async def load_product_release_candidates(
     """The occurrences in the detector's Scope, ordered by occurrence ID.
 
     Category B (read-only; no lock, write, commit, or rollback). Selects
-    every `TicketPackageProduct` with `released_at IS NULL` below a track
+    every `TicketPackageProduct` with `release_evidence IS NULL` below a track
     with `workflow_type = ibs` of an active Ticket that has a CVE; with
     `ticket_id`, only that Ticket's occurrences (none for a missing,
     inactive, or CVE-less Ticket). A repository association is current
@@ -156,7 +161,7 @@ async def load_product_release_candidates(
         .join(Ticket, Ticket.id == TicketPackage.ticket_id)
         .join(CVE, CVE.id == Ticket.cve_id)
         .where(
-            TicketPackageProduct.released_at.is_(None),
+            TicketPackageProduct.release_evidence.is_(None),
             TicketPackageTrack.workflow_type == WorkflowType.IBS.value,
             Ticket.status.in_(ACTIVE_TICKET_STATUSES),
         )
@@ -369,8 +374,9 @@ async def _release_occurrence(
 
     Returns `stale` when the Ticket, occurrence, track, package, Product,
     CVE, or IBS workflow no longer matches the selected evidence;
-    `no_op` when `released_at` is already set or the package service
-    observes a concurrent winner; `updated` for an effective release.
+    `no_op` when release evidence is already recorded or the package
+    service observes a concurrent winner; `updated` for an effective
+    release.
     `TicketNotMutableError` and database exceptions propagate.
     """
     ticket = (
@@ -386,7 +392,7 @@ async def _release_occurrence(
     row = (
         await db.execute(
             select(
-                TicketPackageProduct.released_at,
+                TicketPackageProduct.release_evidence,
                 TicketPackageProduct.product_id,
                 TicketPackageTrack.workflow_type,
                 TicketPackage.package_name,
@@ -418,15 +424,16 @@ async def _release_occurrence(
         or row.cve_id != candidate.cve_id
     ):
         return "stale"
-    if row.released_at is not None:
+    if row.release_evidence is not None:
         return "no_op"
 
-    result = await package_service.set_product_released_at(
+    result = await package_service.record_product_release(
         db,
         ticket_id=candidate.ticket_id,
         package_id=candidate.package_id,
         track_id=candidate.track_id,
         ticket_package_product_id=candidate.occurrence_id,
+        evidence=ProductReleaseEvidence.ADVISORY,
         released_at=match.issued_at,
         advisory_id=match.advisory_id,
     )

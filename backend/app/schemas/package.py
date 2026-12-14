@@ -24,7 +24,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.core.enums import PackageSortField, SortOrder
+from app.core.enums import PackageSortField, ProductReleaseEvidence, SortOrder
 from app.schemas.common import (
     PaginationMeta,
     SeverityValue,
@@ -110,10 +110,25 @@ class ProductDetail(BaseModel):
     eligibility_override_at: datetime | None = Field(
         description=_ELIGIBILITY_OVERRIDE_AT_DESCRIPTION
     )
+    release_evidence: ProductReleaseEvidence | None = Field(
+        description=(
+            "Evidence that established that the fix reached the Product: "
+            "`advisory` (a validated stable security advisory in the "
+            "Product's repositories names the CVE), `track_release` (a release "
+            "of the track that carries the fix reached the Product's "
+            "repositories), or `codestream_ga` (the track's GA project already "
+            "contains the fix); `null` while no evidence is established, which "
+            "does not prove that the Product lacks the fix."
+        )
+    )
     released_at: datetime | None = Field(
         description=(
-            "Issued time (UTC) of the validated stable security advisory that "
-            "established the Product release; `null` until confirmed."
+            "UTC time of the release evidence: the advisory issued time for "
+            "`advisory`, the acceptance time of the delivering release request "
+            "for `track_release`; `null` for `codestream_ga`, which has no "
+            "time, and while `release_evidence` is `null`. Test "
+            "`release_evidence`, not this field, to tell whether the Product "
+            "is released."
         )
     )
     lifecycle_phase: LifecyclePhaseValue | None = Field(

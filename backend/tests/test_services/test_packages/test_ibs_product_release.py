@@ -58,7 +58,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.config import settings
-from app.core.enums import DeliveryStatus, PackageStatus, TicketStatus, WorkflowType
+from app.core.enums import (
+    DeliveryStatus,
+    PackageStatus,
+    ProductReleaseEvidence,
+    TicketStatus,
+    WorkflowType,
+)
 from app.models.ticket import Ticket
 from app.models.ticket_package import TicketPackage
 from app.models.ticket_package_product import TicketPackageProduct
@@ -241,13 +247,31 @@ class TestSelection:
             == []
         )
 
-    async def test_released_occurrence_is_not_selected(
-        self, db_session: AsyncSession
+    @pytest.mark.parametrize(
+        ("evidence", "released_at"),
+        [
+            pytest.param(ProductReleaseEvidence.ADVISORY, ISSUED_AT, id="advisory"),
+            pytest.param(
+                ProductReleaseEvidence.TRACK_RELEASE, ISSUED_AT, id="track-release"
+            ),
+            # Selection tests the recorded evidence: `codestream_ga` has no
+            # `released_at` (ibs-product-release-detection.md, Scope).
+            pytest.param(ProductReleaseEvidence.CODESTREAM_GA, None, id="ga"),
+        ],
+    )
+    async def test_occurrence_with_release_evidence_is_not_selected(
+        self,
+        db_session: AsyncSession,
+        evidence: ProductReleaseEvidence,
+        released_at: datetime | None,
     ) -> None:
         seed = Seed(db_session)
         ticket = await seed.ticket()
         released = await seed.occurrence(
-            ticket, await seed.product(), released_at=ISSUED_AT
+            ticket,
+            await seed.product(),
+            released_at=released_at,
+            release_evidence=evidence,
         )
         unreleased = await seed.occurrence(ticket, await seed.product())
 
@@ -766,7 +790,7 @@ class TestOutcomes:
         first, second = await _seeded(world, 2)
         server = DownloadServer()
         server.add(REPOSITORY, repository(matching(first.cve_id, second.cve_id)))
-        original = package_service.set_product_released_at
+        original = package_service.record_product_release
 
         async def failing_second(db: AsyncSession, **kwargs: Any) -> Any:
             result = await original(db, **kwargs)
@@ -774,7 +798,7 @@ class TestOutcomes:
                 raise OperationalError("UPDATE", None, Exception(MARKER))
             return result
 
-        monkeypatch.setattr(package_service, "set_product_released_at", failing_second)
+        monkeypatch.setattr(package_service, "record_product_release", failing_second)
 
         result = await reconcile_from(server, [first.candidate(), second.candidate()])
 

@@ -52,6 +52,7 @@ from app.core.enums import (
     IBSRequestActionType,
     IBSRequestState,
     PackageStatus,
+    ProductReleaseEvidence,
     ReferenceType,
     Role,
     Severity,
@@ -761,6 +762,7 @@ _SP7_UPDATE: Final = "SUSE:FLES-15-SP7:Update"
 _SP5_UPDATE: Final = "SUSE:FLES-15-SP5:Update"
 _SP4_UPDATE: Final = "SUSE:FLES-15-SP4:Update"
 _SP3_UPDATE: Final = "SUSE:FLES-15-SP3:Update"
+_MICRO_6_2_UPDATE: Final = "SUSE:FLES-Micro-6.2:Update"
 _GIT, _IBS = WorkflowType.GIT, WorkflowType.IBS
 
 
@@ -835,7 +837,10 @@ _PACKAGES: Final[frozendict[str, _Package]] = frozendict(
                 14,
                 "fictional-libxml",
                 "asmith",
-                (_Track(_SP7_UPDATE, _IBS, (_SERVER_15_SP7,)),),
+                (
+                    _Track(_SP7_UPDATE, _IBS, (_SERVER_15_SP7, _LTSS_15_SP5)),
+                    _Track(_MICRO_6_2_UPDATE, _IBS, (_MICRO_6_2,)),
+                ),
                 ("dbrown",),
             ),
             _Package(
@@ -989,8 +994,15 @@ _DELETED_REFERENCE: Final = ManualReferenceCreateInput(
     type=ReferenceType.ARTICLE,
 )
 
+# The Product release records of `SNTL-14`, one of each kind of evidence
+# (Tickets, `SNTL-14`): an advisory at `T - 2d`, the track release of the
+# release request `900003` at its acceptance time `T - 3d` (IBS Requests),
+# and the codestream GA project, without a time.
 _RELEASE_ADVISORY: Final = "SUSE-SU-2099:0001-1"
 _RELEASED_DAYS_AGO: Final = 2
+_TRACK_RELEASE_REQUEST: Final = 900003
+_TRACK_RELEASED_DAYS_AGO: Final = 3
+_GA_PROJECT: Final = "SUSE:FLES-Micro-6.2:GA"
 
 # IBS Requests: number -> (type, incident, upstream created in days before T)
 _MI: Final = IBSRequestActionType.MAINTENANCE_INCIDENT
@@ -1904,21 +1916,40 @@ class _Load:
 
             await self.run(apply)
 
-    async def product_release(self, name: str, cpe: str) -> None:
-        """Product release detection confirms the release of `cpe` on the
-        package's SP7 track (a system operation)."""
+    async def product_release(
+        self, name: str, reference: str, cpe: str, evidence: ProductReleaseEvidence
+    ) -> None:
+        """Product release detection records the release of `cpe` on the
+        track `reference` of `name` with `evidence` and the fictional time
+        and context of that evidence (a system operation)."""
         ticket_id = self.ticket_ids[_PACKAGES[name].ticket]
+        released_at: datetime | None = None
+        advisory_id: str | None = None
+        release_request_number: int | None = None
+        ga_project: str | None = None
+        match evidence:
+            case ProductReleaseEvidence.ADVISORY:
+                released_at = self.now - timedelta(days=_RELEASED_DAYS_AGO)
+                advisory_id = _RELEASE_ADVISORY
+            case ProductReleaseEvidence.TRACK_RELEASE:
+                released_at = self.now - timedelta(days=_TRACK_RELEASED_DAYS_AGO)
+                release_request_number = _TRACK_RELEASE_REQUEST
+            case ProductReleaseEvidence.CODESTREAM_GA:
+                ga_project = _GA_PROJECT
 
         async def release(db: AsyncSession) -> None:
-            package_id, track_id = await _track(db, ticket_id, name, _SP7_UPDATE)
-            await package_service.set_product_released_at(
+            package_id, track_id = await _track(db, ticket_id, name, reference)
+            await package_service.record_product_release(
                 db,
                 ticket_id=ticket_id,
                 package_id=package_id,
                 track_id=track_id,
                 ticket_package_product_id=await _occurrence(db, track_id, cpe),
-                released_at=self.now - timedelta(days=_RELEASED_DAYS_AGO),
-                advisory_id=_RELEASE_ADVISORY,
+                evidence=evidence,
+                released_at=released_at,
+                advisory_id=advisory_id,
+                release_request_number=release_request_number,
+                ga_project=ga_project,
             )
 
         await self.run(release)
@@ -2232,7 +2263,25 @@ class _Load:
         await self.suse_assessment("CVE-2099-0014")
         await self.ibs_observations("fictional-libxml")
         await self.track_status("fictional-libxml", _SP7_UPDATE, fixed, None)
-        await self.product_release("fictional-libxml", _SERVER_15_SP7)
+        await self.track_status("fictional-libxml", _MICRO_6_2_UPDATE, fixed, None)
+        await self.product_release(
+            "fictional-libxml",
+            _SP7_UPDATE,
+            _SERVER_15_SP7,
+            ProductReleaseEvidence.ADVISORY,
+        )
+        await self.product_release(
+            "fictional-libxml",
+            _SP7_UPDATE,
+            _LTSS_15_SP5,
+            ProductReleaseEvidence.TRACK_RELEASE,
+        )
+        await self.product_release(
+            "fictional-libxml",
+            _MICRO_6_2_UPDATE,
+            _MICRO_6_2,
+            ProductReleaseEvidence.CODESTREAM_GA,
+        )
         # SNTL-15: the SUSE assessment, below the threshold of `Server LTSS
         # 15 SP5`, makes that Product not eligible without an override and
         # resolves the Ticket.

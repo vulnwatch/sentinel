@@ -1,16 +1,17 @@
-"""Independent-session tests for `set_product_released_at()`
+"""Independent-session tests for `record_product_release()`
 (backend/app/services/package_service.py).
 
 Owning specifications:
 
-- docs/features/packages/package-service.md (`set_product_released_at()`,
+- docs/features/packages/package-service.md (`record_product_release()`,
   including Idempotency, Irreversibility, Product-release composition, and
   Exceptions; Concurrency Control ("Product release detection likewise
   serializes concurrent first writes under the Ticket lock");
   Architectural Test Requirement bullets "Product release composition" and
   "Concurrent direct mutations").
 - docs/features/tickets/ticket-audit-log.md (Rules: `product_released` only
-  for an effective NULL-to-timestamp change, none for a concurrent no-op;
+  for an effective recording of release evidence, none for a concurrent
+  no-op;
   Cross-Event Ordering, Locking, and Rollback; Testing Requirement 7).
 - docs/features/tickets/tickets.md (Gate: Analyzed -> Resolved, clause
   (b)).
@@ -19,7 +20,7 @@ Owning specifications:
   synthesize an event); Service Functions (lock serialization)).
 
 The single-session behavior is covered by
-`tests/test_services/test_set_product_released_at.py`; this module adds
+`tests/test_services/test_record_product_release.py`; this module adds
 only what needs independent sessions and committed data:
 
 - an effective release, its one event, and the Ticket reconciliation commit
@@ -27,9 +28,9 @@ only what needs independent sessions and committed data:
   the caller's rollback leaves none of them, after which a retry commits
   exactly one event;
 - a waiter proven blocked on the Ticket lock observes the committed
-  winner's timestamp and returns `no_op` without a write, event, or
-  reconciliation; after a rolled-back holder it releases with its own
-  instant;
+  winner's evidence and timestamp, of the same or another kind, and returns
+  `no_op` without a write, event, or reconciliation; after a rolled-back
+  holder it releases with its own instant;
 - a repeated sequential call after commit is a `no_op`.
 
 Every committed Ticket is a CVE-associated `Analyzed` Ticket (CVE severity
@@ -59,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import (
     PackageStatus,
+    ProductReleaseEvidence,
     Severity,
     TicketAuditEventType,
     TicketStatus,
@@ -72,7 +74,7 @@ from app.services import package_service, ticket_mutations
 from app.services.package_service import (
     MutationOutcome,
     ProductReleasedResult,
-    set_product_released_at,
+    record_product_release,
 )
 from app.services.ticket_audit_log import TicketAuditLog
 from app.services.ticket_convergence_registry import (
@@ -105,6 +107,12 @@ ISSUED = datetime(2024, 3, 1, 12, 0, tzinfo=UTC)
 ISSUED_Z = "2024-03-01T12:00:00Z"
 LATER = datetime(2024, 3, 2, 8, 30, tzinfo=UTC)
 LATER_Z = "2024-03-02T08:30:00Z"
+
+GA_PROJECT = "SUSE:Example-15-SP9:GA"
+"""A fictional IBS GA project."""
+
+ADVISORY_EVIDENCE = ProductReleaseEvidence.ADVISORY
+CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
 
 ANALYZED = TicketStatus.ANALYZED.value
 RESOLVED = TicketStatus.RESOLVED.value
@@ -201,53 +209,87 @@ def _release(
     released_at: datetime = ISSUED,
     advisory_id: str = ADVISORY,
 ) -> Coroutine[Any, Any, ProductReleasedResult]:
-    """The service call as the release detector makes it, with the explicit
-    declared path, so the call issues no statement before its own lock."""
-    return set_product_released_at(
+    """The service call as the release detector makes it with advisory
+    evidence, with the explicit declared path, so the call issues no
+    statement before its own lock."""
+    return record_product_release(
         session,
         ticket_id=occurrence.ticket_id,
         package_id=occurrence.package_id,
         track_id=occurrence.track_id,
         ticket_package_product_id=occurrence.id,
+        evidence=ADVISORY_EVIDENCE,
         released_at=released_at,
         advisory_id=advisory_id,
+    )
+
+
+def _release_from_ga(
+    session: AsyncSession, occurrence: _Occurrence
+) -> Coroutine[Any, Any, ProductReleasedResult]:
+    """The service call with `codestream_ga` evidence, which has no time."""
+    return record_product_release(
+        session,
+        ticket_id=occurrence.ticket_id,
+        package_id=occurrence.package_id,
+        track_id=occurrence.track_id,
+        ticket_package_product_id=occurrence.id,
+        evidence=CODESTREAM_GA,
+        released_at=None,
+        ga_project=GA_PROJECT,
     )
 
 
 def _released_event(
     occurrence: _Occurrence, new_value: str = ISSUED_Z, advisory_id: str = ADVISORY
 ) -> EventRow:
-    """The system `product_released` event of `occurrence`."""
+    """The system `product_released` event of `occurrence` with advisory
+    evidence."""
     return EventRow(
         "product_released",
         None,
         None,
         new_value,
         None,
-        {**occurrence.subject, "advisory_id": advisory_id},
+        {**occurrence.subject, "evidence": "advisory", "advisory_id": advisory_id},
+    )
+
+
+def _ga_released_event(occurrence: _Occurrence) -> EventRow:
+    """The system `product_released` event of `occurrence` with
+    `codestream_ga` evidence: no `new_value`."""
+    return EventRow(
+        "product_released",
+        None,
+        None,
+        None,
+        None,
+        {**occurrence.subject, "evidence": "codestream_ga", "ga_project": GA_PROJECT},
     )
 
 
 @dataclass(frozen=True, slots=True)
 class _Committed:
     """The committed occurrence `released_at`, Ticket `(status,
-    assignee_id)`, and Ticket audit events."""
+    assignee_id)`, Ticket audit events, and occurrence
+    `release_evidence`."""
 
     released_at: datetime | None
     ticket: tuple[str, uuid.UUID | None]
     events: list[EventRow]
+    release_evidence: str | None = "advisory"
 
 
 async def _committed(world: CommittedWorld, occurrence: _Occurrence) -> _Committed:
     """The committed state, read through a fresh independent session."""
     probe = await world.open_session()
-    released_at = (
+    release_evidence, released_at = (
         await probe.execute(
-            select(TicketPackageProduct.released_at).where(
-                TicketPackageProduct.id == occurrence.id
-            )
+            select(
+                TicketPackageProduct.release_evidence, TicketPackageProduct.released_at
+            ).where(TicketPackageProduct.id == occurrence.id)
         )
-    ).scalar_one()
+    ).one()
     row = (
         await probe.execute(
             select(Ticket.status, Ticket.assignee_id).where(
@@ -257,10 +299,12 @@ async def _committed(world: CommittedWorld, occurrence: _Occurrence) -> _Committ
     ).one()
     events = await ticket_events_by_id(probe, occurrence.ticket_id)
     await probe.rollback()
-    return _Committed(released_at, (row.status, row.assignee_id), events)
+    return _Committed(
+        released_at, (row.status, row.assignee_id), events, release_evidence
+    )
 
 
-UNRELEASED = _Committed(None, (ANALYZED, None), [])
+UNRELEASED = _Committed(None, (ANALYZED, None), [], None)
 """The committed state of a module Ticket before any release."""
 
 
@@ -294,8 +338,28 @@ class TestAtomicComposition:
     """package-service.md, Architectural Test Requirement: Product release
     composition (an effective release timestamp, its one service-owned
     event, and Ticket reconciliation commit atomically; local failure rolls
-    back all three) and `set_product_released_at()` Exceptions;
+    back all three) and `record_product_release()` Exceptions;
     ticket-audit-log.md, Testing Requirement 7."""
+
+    async def test_ga_release_without_a_time_commits_and_resolves(
+        self, committed_world: CommittedWorld
+    ) -> None:
+        """A `codestream_ga` recording with `released_at = NULL` satisfies
+        clause (b) and resolves the Ticket (package-service.md, Architectural
+        Test Requirement: Product release composition)."""
+        _ticket, occurrence = await _analyzed_ticket(committed_world)
+        session = await committed_world.open_session()
+
+        result = await _release_from_ga(session, occurrence)
+        await session.commit()
+
+        assert (result.outcome, result.released_at) == (MutationOutcome.CHANGED, None)
+        assert await _committed(committed_world, occurrence) == _Committed(
+            None,
+            (RESOLVED, None),
+            [_ga_released_event(occurrence), RESOLUTION],
+            "codestream_ga",
+        )
 
     async def test_effective_release_commits_with_its_event_and_status(
         self, committed_world: CommittedWorld
@@ -390,7 +454,7 @@ class TestAtomicComposition:
 
 @pytest.mark.integration
 class TestConcurrentRelease:
-    """package-service.md, Concurrency Control and `set_product_released_at()`
+    """package-service.md, Concurrency Control and `record_product_release()`
     Q5 and Product-release composition: concurrent first writes serialize
     on the Ticket lock; a later caller observes the first committed value
     as an irreversible `no_op` and does not replace it, reconcile, or
@@ -435,6 +499,41 @@ class TestConcurrentRelease:
         await waiter.commit()
         assert await _committed(committed_world, occurrence) == _Committed(
             ISSUED, (RESOLVED, None), [_released_event(occurrence), RESOLUTION]
+        )
+
+    async def test_waiter_observes_a_committed_ga_winner_as_a_no_op(
+        self, committed_world: CommittedWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A winner recording `codestream_ga` evidence, which has no time,
+        keeps it: the waiter's advisory evidence never replaces another
+        kind (package-service.md, Irreversibility)."""
+        _ticket, occurrence = await _analyzed_ticket(committed_world)
+        winner = await committed_world.open_session()
+        waiter = await committed_world.open_session()
+        reconcile = Spy(monkeypatch, "reconcile_ticket_status")
+
+        first = await _release_from_ga(winner, occurrence)
+        with SessionStatementRecorder(waiter) as recorder:
+            task = committed_world.start(waiter, _release(waiter, occurrence))
+            await assert_lock_wait(task, waiter=waiter, blocked_by=winner)
+            await winner.commit()
+            result = await asyncio.wait_for(task, timeout=WAIT)
+        await waiter.commit()
+
+        assert first.outcome is MutationOutcome.CHANGED
+        assert result == ProductReleasedResult(
+            outcome=MutationOutcome.NO_OP,
+            ticket_package_product_id=occurrence.id,
+            release_evidence=CODESTREAM_GA,
+            released_at=None,
+        )
+        assert recorder.writes() == []
+        assert _sessions(reconcile, 1) == [winner]
+        assert await _committed(committed_world, occurrence) == _Committed(
+            None,
+            (RESOLVED, None),
+            [_ga_released_event(occurrence), RESOLUTION],
+            "codestream_ga",
         )
 
     async def test_waiter_after_a_rolled_back_holder_releases_its_own_instant(

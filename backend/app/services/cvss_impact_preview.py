@@ -341,7 +341,7 @@ def _page_statement(
                 TicketPackageProduct.deleted_at.is_not(None),
                 TicketPackageProduct.eligible,
                 TicketPackageProduct.is_eligible_override,
-                TicketPackageProduct.released_at.is_not(None),
+                TicketPackageProduct.release_evidence.is_not(None),
                 cast(Product.cvss_threshold, Text),
                 lifecycle_phase_expression(evaluation_date),
             )

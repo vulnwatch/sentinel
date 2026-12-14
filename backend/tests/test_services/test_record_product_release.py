@@ -1,11 +1,11 @@
-"""Single-session service integration tests for `set_product_released_at()`
+"""Single-session service integration tests for `record_product_release()`
 (backend/app/services/package_service.py).
 
 Owning specifications:
 
 - docs/features/packages/package-service.md (Transaction ownership;
   Semantic locators and locked ownership validation;
-  `set_product_released_at()`; Concurrency Control (the Ticket lock is
+  `record_product_release()`; Concurrency Control (the Ticket lock is
   compatible when the caller already holds it); Service Exceptions;
   Excluded and Non-Actionable Records; Architectural Test Requirement:
   Forward transitions, Nested ownership validation, Human-readable Product
@@ -13,18 +13,21 @@ Owning specifications:
   independence (Product release part)).
 - docs/features/packages/package-model.md (Product Release Confirmation;
   Ticket Lifecycle Integration).
+- docs/features/packages/ibs-product-release-detection.md (Release
+  Evidence: `advisory`, `track_release`, and `codestream_ga`, which has no
+  time).
 - docs/features/tickets/tickets.md (Gate: Analyzed -> Resolved, clause
-  (b)).
+  (b), which tests `release_evidence`, never `released_at`).
 - docs/features/tickets/ticket-audit-log.md (Event Type Contract:
-  `product_released`; Rules (effective NULL-to-timestamp only; Product
-  subject fields are event-time snapshots); detail JSONB Schema Contract;
-  Testing Requirements 1-9).
+  `product_released`; Rules (effective recording of release evidence only;
+  Product subject fields are event-time snapshots); detail JSONB Schema
+  Contract and its `product_released` note; Testing Requirements 1-9).
 - docs/features/platform/testing-strategy.md (Audit Trail Testing; Service
   Functions; Rollback Within a Test).
 - docs/conventions.md (Timestamps & Timezones).
 
 Independent-session behavior (committed atomicity and lock serialization)
-is covered by `tests/test_services/test_set_product_released_at_atomicity.py`.
+is covered by `tests/test_services/test_record_product_release_atomicity.py`.
 
 Unless a test states otherwise, a Ticket is CVE-less with
 `severity_manual = High` and each factory-built track carries Products in
@@ -50,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.enums import (
     DeliveryStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Scope,
     Severity,
     TicketStatus,
@@ -67,7 +71,7 @@ from app.services.package_service import (
     ProductNotFoundError,
     ProductReleasedResult,
     TrackNotFoundError,
-    set_product_released_at,
+    record_product_release,
 )
 from app.services.ticket_audit_log import list_ticket_events
 from app.services.ticket_convergence_registry import (
@@ -116,7 +120,32 @@ Requirement 9: retroactive advisory dates)."""
 ISSUED_Z = "2024-03-01T12:00:00Z"
 """`ISSUED` in UTC ISO 8601 with the `Z` suffix."""
 
+RELEASE_REQUEST = 404040
+"""A fictional IBS release request number (`track_release` context)."""
+
+GA_PROJECT = "SUSE:Example-15-SP9:GA"
+"""A fictional IBS GA project (`codestream_ga` context)."""
+
 NEXT_DAY = EVAL + timedelta(days=1)
+
+ADVISORY_EVIDENCE = ProductReleaseEvidence.ADVISORY
+TRACK_RELEASE = ProductReleaseEvidence.TRACK_RELEASE
+CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
+
+CONTEXT_KEYS: dict[ProductReleaseEvidence, str] = {
+    ADVISORY_EVIDENCE: "advisory_id",
+    TRACK_RELEASE: "release_request_number",
+    CODESTREAM_GA: "ga_project",
+}
+"""The context argument and audit key of each evidence, transcribed from
+package-service.md (`record_product_release()` parameters) and
+ticket-audit-log.md (`product_released` note)."""
+
+CONTEXTS: dict[ProductReleaseEvidence, str | int] = {
+    ADVISORY_EVIDENCE: ADVISORY,
+    TRACK_RELEASE: RELEASE_REQUEST,
+    CODESTREAM_GA: GA_PROJECT,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -133,8 +162,9 @@ def controlled_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 async def _release(
     db: AsyncSession,
     occurrence: TicketPackageProduct,
-    released_at: datetime = ISSUED,
+    released_at: datetime | None = ISSUED,
     *,
+    evidence: ProductReleaseEvidence = ADVISORY_EVIDENCE,
     ticket_id: uuid.UUID | None = None,
     package_id: uuid.UUID | None = None,
     track_id: uuid.UUID | None = None,
@@ -142,9 +172,16 @@ async def _release(
     advisory_id: str = ADVISORY,
 ) -> ProductReleasedResult:
     """Call the service as the release detector would, for `occurrence`'s
-    own path unless a locator level is overridden."""
+    own path unless a locator level is overridden, with `evidence` and its
+    context (`advisory_id` for `advisory`, `CONTEXTS` otherwise).
+    `codestream_ga` evidence ignores `released_at` and passes `None`."""
     own_ticket, own_package, own_track = await occurrence_path(db, occurrence)
-    return await set_product_released_at(
+    context: dict[str, Any] = {
+        CONTEXT_KEYS[evidence]: (
+            advisory_id if evidence is ADVISORY_EVIDENCE else CONTEXTS[evidence]
+        )
+    }
+    return await record_product_release(
         db,
         ticket_id=own_ticket if ticket_id is None else ticket_id,
         package_id=own_package if package_id is None else package_id,
@@ -152,9 +189,23 @@ async def _release(
         ticket_package_product_id=(
             occurrence.id if occurrence_id is None else occurrence_id
         ),
-        released_at=released_at,
-        advisory_id=advisory_id,
+        evidence=evidence,
+        released_at=None if evidence is CODESTREAM_GA else released_at,
+        **context,
     )
+
+
+async def _release_evidence(
+    db: AsyncSession, occurrence: TicketPackageProduct
+) -> str | None:
+    """The persisted `release_evidence` of an occurrence (a column read)."""
+    return (
+        await db.execute(
+            select(TicketPackageProduct.release_evidence).where(
+                TicketPackageProduct.id == occurrence.id
+            )
+        )
+    ).scalar_one()
 
 
 async def _released_at(
@@ -174,19 +225,26 @@ async def _released_at(
 async def _released_event(
     db: AsyncSession,
     occurrence: TicketPackageProduct,
-    new_value: str = ISSUED_Z,
+    new_value: str | None = ISSUED_Z,
     advisory_id: str = ADVISORY,
+    *,
+    evidence: ProductReleaseEvidence = ADVISORY_EVIDENCE,
 ) -> EventRow:
     """The system `product_released` event: `old_value` and `comment`
-    `NULL`, the UTC `Z` instant, and the Product subject plus
-    `advisory_id`."""
+    `NULL`, the UTC `Z` instant (`NULL` for `codestream_ga`), and the
+    Product subject plus `evidence` and its context key."""
+    context = advisory_id if evidence is ADVISORY_EVIDENCE else CONTEXTS[evidence]
     return EventRow(
         "product_released",
         None,
         None,
-        new_value,
+        None if evidence is CODESTREAM_GA else new_value,
         None,
-        {**await product_subject(db, occurrence), "advisory_id": advisory_id},
+        {
+            **await product_subject(db, occurrence),
+            "evidence": evidence.value,
+            CONTEXT_KEYS[evidence]: context,
+        },
     )
 
 
@@ -209,6 +267,7 @@ async def _assert_no_effects(
         return (
             [await ticket_state(db, t) for t in tickets],
             [await ticket_events(db, t) for t in tickets],
+            [await _release_evidence(db, o) for o in occurrences],
             [await _released_at(db, o) for o in occurrences],
             [await persisted_occurrence(db, o) for o in occurrences],
         )
@@ -247,7 +306,7 @@ async def _cve_ticket(
 
 
 # ---------------------------------------------------------------------------
-# Effective release (package-service.md, `set_product_released_at()`
+# Effective release (package-service.md, `record_product_release()`
 # steps 5-8; conventions.md, Timestamps & Timezones)
 # ---------------------------------------------------------------------------
 
@@ -271,7 +330,7 @@ INSTANTS = [
 
 @pytest.mark.integration
 class TestEffectiveRelease:
-    """package-service.md, `set_product_released_at()` steps 5-8 and Q4;
+    """package-service.md, `record_product_release()` steps 5-8 and Q4;
     ticket-audit-log.md, Event Type Contract `product_released` and Testing
     Requirements 1-7 and 9 (`new_value` equals the actual persisted
     `released_at`, including retroactive advisory dates)."""
@@ -361,7 +420,7 @@ class TestEffectiveRelease:
         ticket_factory: TicketFactory,
         tree: TreeBuilder,
     ) -> None:
-        """package-service.md, `set_product_released_at()` Q2: the Ticket
+        """package-service.md, `record_product_release()` Q2: the Ticket
         `FOR UPDATE` is compatible when the caller already holds it."""
         ticket = await cveless(ticket_factory)
         track = await tree(ticket, status=PackageStatus.ANALYSIS)
@@ -374,6 +433,78 @@ class TestEffectiveRelease:
         assert await _released_at(db_session, occurrence) == ISSUED
 
 
+EVIDENCE_KINDS = [
+    # (evidence, persisted `released_at`, audit `new_value`)
+    pytest.param(ADVISORY_EVIDENCE, ISSUED, ISSUED_Z, id="advisory"),
+    pytest.param(TRACK_RELEASE, ISSUED, ISSUED_Z, id="track-release"),
+    pytest.param(CODESTREAM_GA, None, None, id="codestream-ga"),
+]
+
+
+@pytest.mark.integration
+class TestEvidenceKinds:
+    """package-service.md, `record_product_release()` steps 5-6 and Q4;
+    ibs-product-release-detection.md, Release Evidence (`codestream_ga` has
+    no time); ticket-audit-log.md, `product_released` note (`evidence`,
+    exactly its context key, `new_value` `NULL` only for `codestream_ga`)."""
+
+    @pytest.mark.parametrize(("evidence", "stored", "new_value"), EVIDENCE_KINDS)
+    async def test_each_evidence_persists_its_time_and_one_event(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        tree: TreeBuilder,
+        evidence: ProductReleaseEvidence,
+        stored: datetime | None,
+        new_value: str | None,
+    ) -> None:
+        ticket = await cveless(ticket_factory)
+        track = await tree(ticket, status=PackageStatus.ANALYSIS)
+        occurrence = await only_occurrence(db_session, track)
+
+        result = await _release(db_session, occurrence, evidence=evidence)
+
+        assert result == ProductReleasedResult(
+            outcome=MutationOutcome.CHANGED,
+            ticket_package_product_id=occurrence.id,
+            release_evidence=evidence,
+            released_at=stored,
+        )
+        assert await _release_evidence(db_session, occurrence) == evidence.value
+        assert await _released_at(db_session, occurrence) == stored
+        events = await ticket_events(db_session, ticket)
+        assert events == [
+            await _released_event(db_session, occurrence, evidence=evidence)
+        ]
+        assert events[0].new_value == new_value
+        assert events[0].detail is not None
+        assert set(events[0].detail) - {
+            "track",
+            "package",
+            "product_name",
+            "product_cpe",
+        } == {"evidence", CONTEXT_KEYS[evidence]}
+
+    async def test_release_request_number_is_an_integer_in_the_event(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        tree: TreeBuilder,
+    ) -> None:
+        """ticket-audit-log.md, detail JSONB Schema Contract:
+        `release_request_number` (integer)."""
+        ticket = await cveless(ticket_factory)
+        track = await tree(ticket, status=PackageStatus.ANALYSIS)
+        occurrence = await only_occurrence(db_session, track)
+
+        await _release(db_session, occurrence, evidence=TRACK_RELEASE)
+
+        (event,) = await ticket_events(db_session, ticket)
+        assert event.detail is not None
+        assert event.detail["release_request_number"] == RELEASE_REQUEST
+        assert type(event.detail["release_request_number"]) is int
+
+
 # ---------------------------------------------------------------------------
 # Audit payload (ticket-audit-log.md, `product_released`)
 # ---------------------------------------------------------------------------
@@ -384,7 +515,7 @@ class TestAuditPayload:
     """ticket-audit-log.md, Event Type Contract `product_released` (system
     `user_id`, `old_value` and `comment` `NULL`), detail JSONB Schema
     Contract (exactly `track`, `package`, `product_name`, `product_cpe`,
-    `advisory_id`; `product_name` is `Product.display_name`, never
+    `evidence`, and its context key; `product_name` is `Product.display_name`, never
     `Product.name`; no internal UUID), the rule "Product subject fields are
     event-time snapshots", and Testing Requirements 6 and 8; package-service.md,
     Architectural Test Requirement: Human-readable Product audit subjects."""
@@ -451,6 +582,7 @@ class TestAuditPayload:
                     "package": "example-libwidget",
                     "product_name": "Example Widget Server 15 SP9",
                     "product_cpe": "cpe:/o:example:widget_server:15:sp9",
+                    "evidence": "advisory",
                     "advisory_id": "SUSE-SU-2024:4242-1",
                 },
             )
@@ -499,6 +631,7 @@ class TestAuditPayload:
                 "package": "example-libwidget",
                 "product_name": "Example Widget Server 15 SP9",
                 "product_cpe": "cpe:/o:example:widget_server:15:sp9",
+                "evidence": "advisory",
                 "advisory_id": ADVISORY,
             }
         ]
@@ -545,7 +678,7 @@ class TestAuditPayload:
 
 
 # ---------------------------------------------------------------------------
-# Caller contract (package-service.md, `set_product_released_at()` Q6)
+# Caller contract (package-service.md, `record_product_release()` Q6)
 # ---------------------------------------------------------------------------
 
 
@@ -564,7 +697,7 @@ class _NoOffset(tzinfo):
 
 @pytest.mark.integration
 class TestNaiveInstant:
-    """package-service.md, `set_product_released_at()` Q6: a naive
+    """package-service.md, `record_product_release()` Q6: a naive
     `released_at` raises `ValueError` before any database operation;
     conventions.md, Timestamps & Timezones (naive timestamps are
     ambiguous)."""
@@ -599,12 +732,13 @@ class TestNaiveInstant:
             StatementRecorder(db_session) as recorder,
             pytest.raises(ValueError, match="timezone-aware"),
         ):
-            await set_product_released_at(
+            await record_product_release(
                 db_session,
                 ticket_id=ticket_id,
                 package_id=package_id,
                 track_id=track_id,
                 ticket_package_product_id=occurrence.id,
+                evidence=ADVISORY_EVIDENCE,
                 released_at=released_at,
                 advisory_id=ADVISORY,
             )
@@ -616,6 +750,140 @@ class TestNaiveInstant:
         assert await ticket_state(db_session, ticket) == (TicketStatus.ANALYSIS, None)
 
 
+INCOHERENT = [
+    # (evidence, released_at, context arguments, message fragment)
+    pytest.param(
+        ADVISORY_EVIDENCE,
+        None,
+        {"advisory_id": ADVISORY},
+        "released_at is required",
+        id="advisory-without-time",
+    ),
+    pytest.param(
+        TRACK_RELEASE,
+        None,
+        {"release_request_number": RELEASE_REQUEST},
+        "released_at is required",
+        id="track-release-without-time",
+    ),
+    pytest.param(
+        CODESTREAM_GA,
+        ISSUED,
+        {"ga_project": GA_PROJECT},
+        "released_at must be None",
+        id="ga-with-time",
+    ),
+    pytest.param(
+        ADVISORY_EVIDENCE, ISSUED, {}, "advisory_id is required", id="no-advisory-id"
+    ),
+    pytest.param(
+        ADVISORY_EVIDENCE,
+        ISSUED,
+        {"advisory_id": ""},
+        "advisory_id is required",
+        id="empty-advisory-id",
+    ),
+    pytest.param(
+        TRACK_RELEASE,
+        ISSUED,
+        {},
+        "release_request_number must be a positive integer",
+        id="no-request-number",
+    ),
+    pytest.param(
+        TRACK_RELEASE,
+        ISSUED,
+        {"release_request_number": 0},
+        "release_request_number must be a positive integer",
+        id="zero-request-number",
+    ),
+    pytest.param(
+        TRACK_RELEASE,
+        ISSUED,
+        {"release_request_number": True},
+        "release_request_number must be a positive integer",
+        id="boolean-request-number",
+    ),
+    pytest.param(CODESTREAM_GA, None, {}, "ga_project is required", id="no-ga-project"),
+    pytest.param(
+        ADVISORY_EVIDENCE,
+        ISSUED,
+        {"advisory_id": ADVISORY, "release_request_number": RELEASE_REQUEST},
+        "release_request_number must be None",
+        id="advisory-with-request-number",
+    ),
+    pytest.param(
+        TRACK_RELEASE,
+        ISSUED,
+        {"release_request_number": RELEASE_REQUEST, "ga_project": GA_PROJECT},
+        "ga_project must be None",
+        id="track-release-with-ga-project",
+    ),
+    pytest.param(
+        CODESTREAM_GA,
+        None,
+        {"ga_project": GA_PROJECT, "advisory_id": ADVISORY},
+        "advisory_id must be None",
+        id="ga-with-advisory-id",
+    ),
+    pytest.param(
+        "manual",
+        ISSUED,
+        {"advisory_id": ADVISORY},
+        "is not a valid ProductReleaseEvidence",
+        id="unknown-evidence",
+    ),
+]
+
+
+@pytest.mark.integration
+class TestIncoherentEvidenceArguments:
+    """package-service.md, `record_product_release()` Preconditions and
+    Exceptions: incoherent evidence arguments raise `ValueError` before any
+    database operation."""
+
+    @pytest.mark.parametrize(
+        ("evidence", "released_at", "context", "message"), INCOHERENT
+    )
+    async def test_incoherent_arguments_raise_before_any_statement(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        tree: TreeBuilder,
+        monkeypatch: pytest.MonkeyPatch,
+        evidence: Any,
+        released_at: datetime | None,
+        context: dict[str, Any],
+        message: str,
+    ) -> None:
+        ticket = await cveless(ticket_factory)
+        track = await tree(ticket, status=PackageStatus.ANALYSIS)
+        occurrence = await only_occurrence(db_session, track)
+        ticket_id, package_id, track_id = await occurrence_path(db_session, occurrence)
+        reconcile = Spy(monkeypatch, "reconcile_ticket_status")
+
+        with (
+            StatementRecorder(db_session) as recorder,
+            pytest.raises(ValueError, match=message),
+        ):
+            await record_product_release(
+                db_session,
+                ticket_id=ticket_id,
+                package_id=package_id,
+                track_id=track_id,
+                ticket_package_product_id=occurrence.id,
+                evidence=evidence,
+                released_at=released_at,
+                **context,
+            )
+
+        assert recorder.statements == []
+        assert reconcile.calls == []
+        assert await _release_evidence(db_session, occurrence) is None
+        assert await _released_at(db_session, occurrence) is None
+        assert await ticket_events(db_session, ticket) == []
+
+
 # ---------------------------------------------------------------------------
 # Irreversible no-op and no auto-assignment
 # ---------------------------------------------------------------------------
@@ -623,7 +891,7 @@ class TestNaiveInstant:
 
 @pytest.mark.integration
 class TestIrreversibleNoOp:
-    """package-service.md, `set_product_released_at()` step 4,
+    """package-service.md, `record_product_release()` step 4,
     Idempotency, Irreversibility, and Callers (no auto-assignment);
     ticket-audit-log.md, Rules (idempotent no-op outcomes create no event)
     and Testing Requirement 12."""
@@ -704,6 +972,50 @@ class TestIrreversibleNoOp:
             await _released_event(db_session, occurrence)
         ]
 
+    @pytest.mark.parametrize(
+        ("first", "later"),
+        [
+            pytest.param(CODESTREAM_GA, ADVISORY_EVIDENCE, id="ga-then-advisory"),
+            pytest.param(TRACK_RELEASE, CODESTREAM_GA, id="track-release-then-ga"),
+            pytest.param(ADVISORY_EVIDENCE, TRACK_RELEASE, id="advisory-then-track"),
+        ],
+    )
+    async def test_another_evidence_never_replaces_the_first(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        tree: TreeBuilder,
+        monkeypatch: pytest.MonkeyPatch,
+        first: ProductReleaseEvidence,
+        later: ProductReleaseEvidence,
+    ) -> None:
+        """package-service.md, Idempotency and Irreversibility: a later kind
+        of evidence never replaces an earlier one, and the no-op returns the
+        first evidence and time without another event or reconciliation."""
+        ticket = await cveless(ticket_factory)
+        track = await tree(ticket, status=PackageStatus.ANALYSIS)
+        occurrence = await only_occurrence(db_session, track)
+        reconcile = Spy(monkeypatch, "reconcile_ticket_status")
+        stored = None if first is CODESTREAM_GA else ISSUED
+
+        await _release(db_session, occurrence, evidence=first)
+        second = await _release(
+            db_session, occurrence, ISSUED - timedelta(days=30), evidence=later
+        )
+
+        assert second == ProductReleasedResult(
+            outcome=MutationOutcome.NO_OP,
+            ticket_package_product_id=occurrence.id,
+            release_evidence=first,
+            released_at=stored,
+        )
+        assert await _release_evidence(db_session, occurrence) == first.value
+        assert await _released_at(db_session, occurrence) == stored
+        assert len(reconcile.calls) == 1
+        assert await ticket_events(db_session, ticket) == [
+            await _released_event(db_session, occurrence, evidence=first)
+        ]
+
     @pytest.mark.parametrize("assigned", [False, True], ids=["unassigned", "assigned"])
     async def test_effective_release_never_assigns(
         self,
@@ -745,7 +1057,7 @@ class TestIrreversibleNoOp:
 @pytest.mark.integration
 class TestNestedOwnership:
     """package-service.md, Semantic locators and locked ownership
-    validation, `set_product_released_at()` Preconditions and step 3,
+    validation, `record_product_release()` Preconditions and step 3,
     Service Exceptions, and Architectural Test Requirement: Nested
     ownership validation and Public Product identity
     (`ticket_package_product_id` is the package-tree occurrence, never the
@@ -923,7 +1235,7 @@ class TestNestedOwnership:
 
 @pytest.mark.integration
 class TestOperability:
-    """package-service.md, `set_product_released_at()` Preconditions and
+    """package-service.md, `record_product_release()` Preconditions and
     step 2 and Ticket-level operability: release detection does not apply
     to `Ignored` or `Duplicated` Tickets, and operability precedes the
     locked path reload and the no-op classification; every operable status,
@@ -1015,7 +1327,7 @@ class TestOperability:
 
 @pytest.mark.integration
 class TestNonActionableOccurrences:
-    """package-service.md, `set_product_released_at()` Preconditions (no
+    """package-service.md, `record_product_release()` Preconditions (no
     precondition on `deleted_at`; soft-deleted products are included) and
     Excluded and Non-Actionable Records (manually excluded and EOL records
     remain current with reality); package-model.md, Product Release
@@ -1092,7 +1404,7 @@ class TestNonActionableOccurrences:
 
 @pytest.mark.integration
 class TestReconciliation:
-    """package-service.md, `set_product_released_at()` step 7 (one
+    """package-service.md, `record_product_release()` step 7 (one
     `reconcile_ticket_status()` call for an effective release) and Derived
     actionability (one UTC evaluation date, captured once, including a
     workflow that crosses midnight UTC)."""
@@ -1192,6 +1504,32 @@ class TestForwardTransitions:
         ]
         assert pending_ticket_convergence_effects(db_session) == ()
 
+    @pytest.mark.parametrize("evidence", [TRACK_RELEASE, CODESTREAM_GA])
+    async def test_release_without_an_advisory_resolves(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        cve_with: CVEBuilder,
+        tree: TreeBuilder,
+        evidence: ProductReleaseEvidence,
+    ) -> None:
+        """package-service.md, Architectural Test Requirement: Product
+        release composition (a `codestream_ga` recording with
+        `released_at = NULL` satisfies clause (b) and resolves the Ticket);
+        tickets.md, Gate: Analyzed -> Resolved (the gate tests
+        `release_evidence`, never `released_at`)."""
+        ticket = await _cve_ticket(ticket_factory, cve_with)
+        track = await tree(ticket, status=PackageStatus.FIXED)
+        occurrence = await only_occurrence(db_session, track)
+
+        await _release(db_session, occurrence, evidence=evidence)
+
+        assert await ticket_state(db_session, ticket) == (TicketStatus.RESOLVED, None)
+        assert await ticket_events(db_session, ticket) == [
+            await _released_event(db_session, occurrence, evidence=evidence),
+            status_event(TicketStatus.ANALYZED, TicketStatus.RESOLVED),
+        ]
+
     async def test_unreleased_product_of_another_fixed_track_keeps_analyzed(
         self,
         db_session: AsyncSession,
@@ -1252,7 +1590,7 @@ class TestDimensionIndependence:
     @pytest.mark.parametrize(
         "delivery", [DeliveryStatus.PENDING, DeliveryStatus.IN_PROGRESS], ids=str
     )
-    async def test_release_changes_only_the_release_timestamp(
+    async def test_release_changes_only_the_release_evidence_and_time(
         self,
         db_session: AsyncSession,
         ticket_factory: TicketFactory,
@@ -1303,6 +1641,12 @@ class TestDimensionIndependence:
             None,
             None,
         ]
+        assert [await _release_evidence(db_session, o) for o in occurrences] == [
+            "advisory",
+            None,
+            None,
+            None,
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -1312,7 +1656,7 @@ class TestDimensionIndependence:
 
 @pytest.mark.integration
 class TestNoAuditHistoryRead:
-    """package-service.md, `set_product_released_at()` (never reads audit
+    """package-service.md, `record_product_release()` (never reads audit
     history); testing-strategy.md, Audit Trail Testing (audit history is
     never queried to determine current state or idempotency). An effective
     call only inserts into `ticket_audit_event`; a no-op never touches
@@ -1340,12 +1684,13 @@ class TestNoAuditHistoryRead:
         ticket_id, package_id, track_id = await occurrence_path(db_session, occurrence)
 
         with StatementRecorder(db_session) as recorder:
-            result = await set_product_released_at(
+            result = await record_product_release(
                 db_session,
                 ticket_id=ticket_id,
                 package_id=package_id,
                 track_id=track_id,
                 ticket_package_product_id=occurrence.id,
+                evidence=ADVISORY_EVIDENCE,
                 released_at=ISSUED,
                 advisory_id=ADVISORY,
             )

@@ -15,7 +15,7 @@ explicit system invocation context, the locked semantic-locator loader
 at the package, track, and Product levels) with the mutations
 `set_track_status()`, `set_product_eligibility()`, the system track
 delivery mutation `set_track_delivery_status()`, the system Product
-release confirmation `set_product_released_at()`, and the six direct
+release confirmation `record_product_release()`, and the six direct
 exclusion and restoration operations (`soft_delete_ticket_package[_track|
 _product]()`, `restore_ticket_package[_track|_product]()`), the
 cross-Ticket package search (`search_packages()`), and the four
@@ -102,6 +102,7 @@ from app.core.enums import (
     NonActionableReason,
     PackageSortField,
     PackageStatus,
+    ProductReleaseEvidence,
     Severity,
     SortOrder,
     TicketAuditEventType,
@@ -220,6 +221,8 @@ class ProductProjection:
     from the related catalog Product (`Product.cpe`, `Product.display_name`).
     `eligibility_override_by` and `eligibility_override_at` are the
     override provenance, both `None` without an override.
+    `release_evidence` is the recorded evidence of the Product release, and
+    `released_at` its time (`None` for `codestream_ga`).
     `lifecycle_phase` is evaluated for the response's `evaluation_date`.
     """
 
@@ -230,6 +233,7 @@ class ProductProjection:
     is_eligible_override: bool
     eligibility_override_by: PackageUserProjection | None
     eligibility_override_at: datetime | None
+    release_evidence: ProductReleaseEvidence | None
     released_at: datetime | None
     lifecycle_phase: LifecyclePhase | None
     deleted_at: datetime | None
@@ -365,6 +369,8 @@ def _products_json(evaluation_date: date) -> ColumnElement[Any]:
         _override_setter_json(),
         _key("eligibility_override_at"),
         TicketPackageProduct.eligibility_override_at,
+        _key("release_evidence"),
+        TicketPackageProduct.release_evidence,
         _key("released_at"),
         TicketPackageProduct.released_at,
         _key("lifecycle_phase"),
@@ -567,6 +573,7 @@ def _assemble_product(
     deleted_at = _timestamp(raw["deleted_at"])
     phase = raw["lifecycle_phase"]
     lifecycle_phase = LifecyclePhase(phase) if phase is not None else None
+    evidence = raw["release_evidence"]
     return ProductProjection(
         id=uuid.UUID(raw["id"]),
         product_cpe=raw["product_cpe"],
@@ -575,6 +582,9 @@ def _assemble_product(
         is_eligible_override=raw["is_eligible_override"],
         eligibility_override_by=_override_setter(raw["eligibility_override_by"]),
         eligibility_override_at=_timestamp(raw["eligibility_override_at"]),
+        release_evidence=(
+            ProductReleaseEvidence(evidence) if evidence is not None else None
+        ),
         released_at=_timestamp(raw["released_at"]),
         lifecycle_phase=lifecycle_phase,
         deleted_at=deleted_at,
@@ -617,7 +627,7 @@ def _assemble_track(
         track_actionable=actionable,
         has_actionable_eligible_product=bool(actionable_eligible),
         all_actionable_eligible_released=all(
-            p.released_at is not None for p in actionable_eligible
+            p.release_evidence is not None for p in actionable_eligible
         ),
         delivery_status=delivery_status,
         has_active_release_request=raw["has_active_release_request"],
@@ -662,7 +672,8 @@ def assemble_ticket_packages(
     `compute_due_dates()` (identical for every track); and each track's
     `milestones` and `current_phase` through `resolve_track_milestones()`
     from its affectedness, delivery, actionability, actionable eligible
-    Products and their `released_at`, and the correlated `um` RR evidence.
+    Products and their `release_evidence`, and the correlated `um` RR
+    evidence.
     Keeps each package's maintainers in their selected order. Pure:
     performs no I/O and persists nothing.
 
@@ -2331,21 +2342,37 @@ async def set_track_delivery_status(
 
 
 # ---------------------------------------------------------------------------
-# Product release confirmation (package-service.md, `set_product_released_at()`)
+# Product release confirmation (package-service.md, `record_product_release()`)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class ProductReleasedResult:
-    """Result of `set_product_released_at()`.
+    """Result of `record_product_release()`.
 
-    `outcome` is `changed` or `no_op`; `released_at` is the occurrence's
-    locked-current value (a concurrent winner's value on `no_op`).
+    `outcome` is `changed` or `no_op`; `release_evidence` and `released_at`
+    are the occurrence's locked-current values (a concurrent winner's on
+    `no_op`). `released_at` is `None` for `codestream_ga` evidence.
     """
 
     outcome: MutationOutcome
     ticket_package_product_id: uuid.UUID
-    released_at: datetime
+    release_evidence: ProductReleaseEvidence
+    released_at: datetime | None
+
+
+# The context argument and audit `detail` key of each kind of evidence
+# (package-service.md, `record_product_release()`; ticket-audit-log.md,
+# `product_released`). Mutation services import only the audit write
+# surface, so `TicketAuditLog.log_event()` validates the same pairing
+# independently.
+_RELEASE_CONTEXT_KEYS: Final[frozendict[ProductReleaseEvidence, str]] = frozendict(
+    {
+        ProductReleaseEvidence.ADVISORY: "advisory_id",
+        ProductReleaseEvidence.TRACK_RELEASE: "release_request_number",
+        ProductReleaseEvidence.CODESTREAM_GA: "ga_project",
+    }
+)
 
 
 def _format_utc_instant(value: datetime) -> str:
@@ -2354,29 +2381,89 @@ def _format_utc_instant(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-async def set_product_released_at(
+def _release_context(
+    evidence: ProductReleaseEvidence,
+    *,
+    released_at: datetime | None,
+    advisory_id: str | None,
+    release_request_number: int | None,
+    ga_project: str | None,
+) -> str | int:
+    """Validate the evidence arguments; return the context value.
+
+    The precondition of `record_product_release()`: `released_at` is aware
+    for `advisory` and `track_release` and `None` for `codestream_ga`, and
+    exactly the context argument of the evidence is set (a non-empty string,
+    or a positive integer for `release_request_number`). Raises
+    `ValueError` otherwise. Pure.
+    """
+    timed = evidence is not ProductReleaseEvidence.CODESTREAM_GA
+    if timed and released_at is None:
+        raise ValueError(f"released_at is required for {evidence.value} evidence")
+    if not timed and released_at is not None:
+        raise ValueError("released_at must be None for codestream_ga evidence")
+    if released_at is not None and (
+        released_at.tzinfo is None or released_at.utcoffset() is None
+    ):
+        raise ValueError("released_at must be timezone-aware")
+
+    supplied: dict[str, object] = {
+        "advisory_id": advisory_id,
+        "release_request_number": release_request_number,
+        "ga_project": ga_project,
+    }
+    key = _RELEASE_CONTEXT_KEYS[evidence]
+    others = [
+        name for name, value in supplied.items() if name != key and value is not None
+    ]
+    if others:
+        raise ValueError(
+            f"{', '.join(others)} must be None for {evidence.value} evidence"
+        )
+    value = supplied[key]
+    if key == "release_request_number":
+        if type(value) is not int or value <= 0:
+            raise ValueError(
+                "release_request_number must be a positive integer for "
+                "track_release evidence"
+            )
+        return value
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{key} is required for {evidence.value} evidence")
+    return value
+
+
+async def record_product_release(
     db: AsyncSession,
     *,
     ticket_id: uuid.UUID,
     package_id: uuid.UUID,
     track_id: uuid.UUID,
     ticket_package_product_id: uuid.UUID,
-    released_at: datetime,
-    advisory_id: str,
+    evidence: ProductReleaseEvidence,
+    released_at: datetime | None,
+    advisory_id: str | None = None,
+    release_request_number: int | None = None,
+    ga_project: str | None = None,
 ) -> ProductReleasedResult:
-    """Record the advisory-issued release time of one Product occurrence.
+    """Record the release evidence of one Product occurrence.
 
     Category A system mutation (package-service.md,
-    `set_product_released_at()`; package-model.md, Product Release
+    `record_product_release()`; package-model.md, Product Release
     Confirmation). Callers are the IBS Product release detection tasks
-    and the example dataset loader, which confirms a fictional release in
+    and the example dataset loader, which records a fictional release in
     their place (example-dataset.md); there is no user-attributed form and
     no auto-assignment.
 
     Q1: `ticket_id`, `package_id`, `track_id`, `ticket_package_product_id`
     are the declared semantic locator (the last is a
-    `TicketPackageProduct.id`). `released_at` is the selected advisory's
-    aware issued instant; `advisory_id` its validated identifier.
+    `TicketPackageProduct.id`). `evidence` is the kind of evidence;
+    `released_at` its aware time (the advisory issued time for
+    `advisory`, the release request acceptance time for `track_release`)
+    or `None` for `codestream_ga`. Exactly the context argument of the
+    evidence is set: `advisory_id` (the validated advisory identifier),
+    `release_request_number` (the positive number of the delivering
+    release request), or `ga_project` (the IBS GA project).
 
     Q2: the caller owns the transaction and has completed every external
     I/O. Locks: the Ticket `FOR UPDATE` as the first state-dependent
@@ -2384,30 +2471,39 @@ async def set_product_released_at(
 
     Q3: (2) `ensure_ticket_operable()`; (3) locked reload of the complete
     package/track/Product path, soft-deleted and EOL records included;
-    (4) `no_op` when `released_at` is already set (irreversible); (5) sets
-    `released_at` in UTC; (6) one `product_released` event (`user_id =
-    NULL`, `new_value` the UTC ISO 8601 `Z` instant, event-time Product
-    subject plus `advisory_id`); (7) `reconcile_ticket_status()` once;
-    (8) flushes. A no-op creates no event, reconciliation, or convergence
-    registration. Never commits, reads audit history, or performs
-    external I/O.
+    (4) `no_op` when `release_evidence` is already set (irreversible,
+    whatever the evidence and time of this call); (5) sets
+    `release_evidence` and `released_at` (in UTC); (6) one
+    `product_released` event (`user_id = NULL`, `new_value` the UTC ISO
+    8601 `Z` instant or `NULL` for `codestream_ga`, event-time Product
+    subject plus `evidence` and its context key); (7)
+    `reconcile_ticket_status()` once; (8) flushes. A no-op creates no
+    event, reconciliation, or convergence registration. Never commits,
+    reads audit history, or performs external I/O.
 
-    Q4: returns the outcome and the locked-current `released_at`.
+    Q4: returns the outcome and the locked-current evidence and time.
 
-    Q5: idempotent; a repeated or concurrent call observes the first
-    committed value and returns `no_op` without replacing it.
+    Q5: idempotent; a repeated or concurrent call, with the same or
+    another evidence, observes the first committed evidence and time and
+    returns `no_op` without replacing them.
 
-    Q6: raises `ValueError` before any database operation when
-    `released_at` is naive. Raises `TicketNotFoundError`,
-    `TicketNotMutableError` (`Ignored`/`Duplicated`),
-    `PackageNotFoundError`, `TrackNotFoundError`, or
+    Q6: raises `ValueError` before any database operation when the
+    evidence arguments are incoherent (`_release_context()`). Raises
+    `TicketNotFoundError`, `TicketNotMutableError` (`Ignored`/
+    `Duplicated`), `PackageNotFoundError`, `TrackNotFoundError`, or
     `ProductNotFoundError` without side effects. Audit, database, flush,
     and reconciliation exceptions propagate and roll back the caller's
     transaction.
     """
-    if released_at.tzinfo is None or released_at.utcoffset() is None:
-        raise ValueError("released_at must be timezone-aware")
-    released_utc = released_at.astimezone(UTC)
+    evidence = ProductReleaseEvidence(evidence)
+    context = _release_context(
+        evidence,
+        released_at=released_at,
+        advisory_id=advisory_id,
+        release_request_number=release_request_number,
+        ga_project=ga_project,
+    )
+    released_utc = released_at.astimezone(UTC) if released_at is not None else None
     evaluation_date = _utc_today()
 
     ticket = await _lock_system_ticket(db, ticket_id)
@@ -2421,13 +2517,15 @@ async def set_product_released_at(
         evaluation_date=evaluation_date,
     )
     occurrence = path.occurrence
-    if occurrence.released_at is not None:
+    if occurrence.release_evidence is not None:
         return ProductReleasedResult(
             outcome=MutationOutcome.NO_OP,
             ticket_package_product_id=occurrence.id,
+            release_evidence=ProductReleaseEvidence(occurrence.release_evidence),
             released_at=occurrence.released_at,
         )
 
+    occurrence.release_evidence = evidence.value
     occurrence.released_at = released_utc
     await TicketAuditLog.log_event(
         db,
@@ -2435,13 +2533,16 @@ async def set_product_released_at(
         event_type=TicketAuditEventType.PRODUCT_RELEASED,
         user_id=None,
         old_value=None,
-        new_value=_format_utc_instant(released_utc),
+        new_value=(
+            _format_utc_instant(released_utc) if released_utc is not None else None
+        ),
         detail={
             "track": path.track.reference,
             "package": path.package.package_name,
             "product_name": path.product.display_name,
             "product_cpe": path.product.cpe,
-            "advisory_id": advisory_id,
+            "evidence": evidence.value,
+            _RELEASE_CONTEXT_KEYS[evidence]: context,
         },
     )
     await reconcile_ticket_status(ticket, db, evaluation_date=evaluation_date)
@@ -2449,6 +2550,7 @@ async def set_product_released_at(
     return ProductReleasedResult(
         outcome=MutationOutcome.CHANGED,
         ticket_package_product_id=occurrence.id,
+        release_evidence=evidence,
         released_at=released_utc,
     )
 

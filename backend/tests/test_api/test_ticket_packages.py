@@ -34,6 +34,7 @@ from app.core.enums import (
     MilestoneStatus,
     NonActionableReason,
     PackageStatus,
+    ProductReleaseEvidence,
     Role,
     Severity,
     WorkflowType,
@@ -214,6 +215,7 @@ class TestListTicketPackagesEndpoint:
             is_eligible_override=True,
             eligibility_override_by_id=setter.id,
             eligibility_override_at=_OVERRIDE_SET_AT,
+            release_evidence=ProductReleaseEvidence.CODESTREAM_GA,
         )
 
         response = await authenticated_client.get(_url(ticket))
@@ -260,6 +262,7 @@ class TestListTicketPackagesEndpoint:
                                 "is_eligible_override": False,
                                 "eligibility_override_by": None,
                                 "eligibility_override_at": None,
+                                "release_evidence": None,
                                 "released_at": None,
                                 "lifecycle_phase": "general_support",
                                 "deleted_at": None,
@@ -281,6 +284,8 @@ class TestListTicketPackagesEndpoint:
                                     "avatar_url": None,
                                 },
                                 "eligibility_override_at": "2026-03-10T16:05:00Z",
+                                # `codestream_ga` evidence has no time.
+                                "release_evidence": "codestream_ga",
                                 "released_at": None,
                                 "lifecycle_phase": "eol",
                                 "deleted_at": None,
@@ -801,6 +806,23 @@ class TestOpenApiContract:
             "`product_eligibility_changed`"
             in (properties["eligibility_override_at"]["description"])
         )
+
+    def test_release_evidence_is_a_required_nullable_enum(self) -> None:
+        """tickets.md, ProductDetail: `release_evidence` is `advisory`,
+        `track_release`, `codestream_ga`, or `null`, published as an enum
+        (api-spec.md, Response Enums); `released_at` tells consumers to test
+        it instead."""
+        schemas_ = app.openapi()["components"]["schemas"]
+        product = schemas_["ProductDetail"]
+        properties = product["properties"]
+
+        assert {"release_evidence", "released_at"} <= set(product["required"])
+        (reference, null) = properties["release_evidence"]["anyOf"]
+        assert null == {"type": "null"}
+        name = reference["$ref"].rsplit("/", 1)[1]
+        assert schemas_[name]["enum"] == ["advisory", "track_release", "codestream_ga"]
+        assert "`codestream_ga`" in properties["released_at"]["description"]
+        assert "Test `release_evidence`" in properties["released_at"]["description"]
 
     def test_required_consumer_guidance_is_documented(self) -> None:
         schemas_ = app.openapi()["components"]["schemas"]

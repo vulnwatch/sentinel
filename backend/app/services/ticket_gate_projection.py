@@ -46,7 +46,8 @@ class GateProductInput:
     `lifecycle_phase` is the catalog Product's phase on the caller's
     `evaluation_date` (`None` when unavailable); `eligible` is the
     effective eligibility the gate observes; `released` states whether
-    `released_at` is set.
+    `release_evidence` is set (a `codestream_ga` release has no
+    `released_at`; tickets.md, Gate: Analyzed → Resolved).
     """
 
     excluded: bool
