@@ -241,6 +241,7 @@ erDiagram
         UUID product_id FK
         BOOLEAN eligible
         BOOLEAN is_eligible_override
+        VARCHAR release_evidence "nullable"
         TIMESTAMPTZ released_at "nullable"
     }
 
@@ -596,10 +597,12 @@ flowchart LR
         REPOS["Current repositories,<br/>then historical fallback"]
         UINFO["Validate repomd + updateinfo<br/>integrity and resource bounds"]
         MATCH["Stable security advisory<br/>+ exact CVE/source package"]
+        TRACK_EV["No advisory: IBS track releases<br/>that reached the Product,<br/>then codestream GA project"]
         PKG_SVC["package_service<br/>atomic mutation + audit"]
-        PR_REL["Product released_at set<br/>to advisory-issued UTC time"]
+        PR_REL["Product release_evidence set<br/>(advisory, track_release, codestream_ga)"]
 
         PROD_PERIODIC --> REPOS --> UINFO --> MATCH --> PKG_SVC --> PR_REL
+        MATCH -->|no match| TRACK_EV --> PKG_SVC
     end
 
     subgraph request_delivery["IBS Request and Delivery Reconciliation"]
@@ -693,13 +696,12 @@ flowchart TD
 
 **Resolved gate**: every actionable `TicketPackageTrack` is
 resolution-complete: (a) `NOT_AFFECTED`/`WONT_FIX`, or (b) `FIXED`, with all
-actionable eligible Products having `released_at IS NOT NULL` when the Ticket
-has a CVE and no release requirement when it is CVE-less, or
-(c) `AFFECTED` with no actionable eligible Products. Actionability combines
-manual hierarchical exclusion with derived Product EOL; it is not persisted.
-Delivery status
-(`PENDING`/`IN_PROGRESS`/`RELEASED`) is tracked independently for workflow
-visibility but is not a gate condition.
+actionable eligible Products having `release_evidence IS NOT NULL` when the
+Ticket has a CVE and no release requirement when it is CVE-less, or (c)
+`AFFECTED` with no actionable eligible Products. Actionability combines manual
+hierarchical exclusion with derived Product EOL; it is not persisted. Delivery
+status (`PENDING`/`IN_PROGRESS`/`RELEASED`) is tracked independently for
+workflow visibility but is not a gate condition.
 
 Assignment is serialized separately from Ticket status. Only a user eligible
 to be the assignee can own a Ticket: active, not a bot account, holding
@@ -926,11 +928,11 @@ other feature:
 | [cvss-scoring](features/tickets/cvss-scoring.md) | Ingestion | Multi-provider CVSS assessment and severity derivation |
 | [references](features/tickets/ticket-references.md) | Ingestion | External links on tickets (auto and manual) |
 | [cpe-package-mapping](features/packages/cpe-package-mapping.md) | Ingestion | CPE-to-package resolution via static mapping file |
-| [ibs-integration](features/integrations/ibs-integration.md) | Integration | IBS API client for source info, diffs, and requests |
+| [ibs-integration](features/integrations/ibs-integration.md) | Integration | IBS API client for source info, diffs, requests, and project metadata |
 | [ibs-rabbitmq-integration](features/integrations/ibs-rabbitmq-integration.md) | Integration | Real-time IBS track-release and request/submission acceleration via RabbitMQ |
 | [ibs-submission-tracking](features/packages/ibs-submission-tracking.md) | Integration | Current IBS request actions, exact track correlation, and delivery reconciliation |
 | [ibs-track-release-detection](features/packages/ibs-track-release-detection.md) | Integration | Existing-track reconciliation via expanded IBS source state and per-track checkpoints |
-| [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches |
+| [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases and codestream GA projects |
 | [package-maintainership](features/packages/package-maintainership.md) | Integration | SMELT package maintainer acquisition and durable package associations |
 | [maintained-package-names](features/packages/maintained-package-names.md) | Integration | Daily snapshot of the source package names that SMELT maintains and their case-insensitive search |
 | [identity-provisioning](features/identity/identity-provisioning.md) | Identity | External identity provisioning (not yet active) |

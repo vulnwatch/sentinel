@@ -43,7 +43,7 @@ event type.
 | `package_excluded` | Package directly soft-deleted by an authorized acting user. Child tracks and Products are not modified and do not generate events; they become effectively excluded through the hierarchy | Acting user | Package name | `NULL` | `NULL` | `NULL` |
 | `package_restored` | Directly excluded package restored to ticket. Only the package record is restored — child records are not modified | Acting user | `NULL` | Package name | `NULL` | `NULL` |
 | `track_status_changed` | Track status changed (authorized user action, including CVE-less `manage_packages` or unrestricted `admin_ticket_ops` FIXED, or release detection) | Acting user for user-attributed changes, `NULL` for automatic transitions (e.g., release detected sets FIXED) | Old status | New status | `NULL` | `{"track": "...", "package": "..."}` (see detail contract) |
-| `product_released` | Product release detected via updateinfo.xml | `NULL` | `NULL` | Advisory-issued `released_at` timestamp in UTC ISO 8601 format | `NULL` | Product subject plus `advisory_id` (see detail contract) |
+| `product_released` | Product release evidence recorded: an advisory, a track release, or the codestream GA project | `NULL` | `NULL` | Recorded `released_at` timestamp in UTC ISO 8601 format; `NULL` for codestream GA evidence, which has no time | `NULL` | Product subject plus `evidence` and its context (see detail contract) |
 | `ticket_created` | Ticket created (CVE ingestion or manual creation) | `NULL` for automatic creation, creating user for manual creation | `NULL` | `NULL` | Exactly `Ticket created manually`, or `CVE ingested from {source}` using the canonical source label in `cve-service.md` | `NULL` |
 | `cve_associated` | CVE associated with a ticket that previously had no CVE | Acting user for explicit association; creating user or `NULL` when included in Ticket creation | `NULL` | CVE-ID string (e.g., `"CVE-2024-1234"`) | `NULL` | `NULL` |
 | `title_changed` | The Ticket's own title set, changed, or cleared, including when supplied at manual creation (see `tickets.md`, Title and Description) | Acting user (creating user at creation) | Previous title or `NULL` | New title or `NULL` | `NULL` | `NULL` |
@@ -89,17 +89,18 @@ event type.
   assignment and auto-assignment, is defined once in
   `docs/features/identity/rbac.md` (Business Rule 10); this contract names no
   role.
-- `product_released` is created only for an effective NULL-to-timestamp
-  Product release mutation. No-match, malformed or retracted advisory,
-  repository failure, duplicate evidence, and idempotent or concurrent no-op
-  outcomes create no Ticket audit event.
+- `product_released` is created only for an effective recording of Product
+  release evidence, which changes `release_evidence` from NULL. No-match, an
+  evaluation without evidence, malformed or retracted advisory, repository or
+  IBS failure, duplicate evidence, and idempotent or concurrent no-op outcomes
+  create no Ticket audit event.
 - `delivery_status` changes create no `TicketAuditEvent`. Request/action
   provenance and the persisted track value are their domain evidence; no
   `delivery_status_changed` event exists.
 - A database loaded with the example dataset holds the same events with
   fictional data: `package_maintainer_added` from fictional maintainer emails
-  instead of package resolution, and `product_released` from a fictional
-  advisory instead of `updateinfo.xml`
+  instead of package resolution, and `product_released` from fictional
+  advisory, track release, and codestream GA evidence instead of IBS
   (`docs/features/platform/example-dataset.md`, Attribution). The events of
   its aged Tickets keep the times of the load, later than their backdated
   creation time (`docs/features/platform/example-dataset.md`, Aged Tickets).
@@ -396,7 +397,7 @@ types not listed here MUST set `detail` to `NULL`.
 | `track_status_changed` | `track` (string), `package` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl"}` |
 | `track_excluded` | `track` (string), `package` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl"}` |
 | `track_restored` | `track` (string), `package` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl"}` |
-| `product_released` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string), `advisory_id` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6", "advisory_id": "SUSE-SU-2025:1234-1"}` |
+| `product_released` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string), `evidence` (string) | `advisory_id` (string), `release_request_number` (integer), `ga_project` (string); exactly one, conditionally required | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6", "evidence": "advisory", "advisory_id": "SUSE-SU-2025:1234-1"}` |
 | `product_eligibility_changed` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string), `reason` (string) | `override_action` (string; conditionally required) | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6", "reason": "threshold"}` |
 | `product_excluded` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6"}` |
 | `product_restored` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6"}` |
@@ -438,6 +439,20 @@ types not listed here MUST set `detail` to `NULL`.
   with the base `log_event()` contract in
   `docs/features/platform/audit-trail-infrastructure.md` for other kwarg
   validation failures.
+- `product_released`: `evidence` is the recorded `release_evidence` value,
+  exactly `advisory`, `track_release`, or `codestream_ga`. Its context key is
+  required for that value and absent for the others: `advisory_id`, the
+  validated advisory identifier, for `advisory`; `release_request_number`, the
+  positive number of the IBS release request that delivered the fix, for
+  `track_release`; and `ga_project`, the IBS GA project whose source contains
+  the fix, for `codestream_ga`. `new_value` is the recorded `released_at` for
+  `advisory` and `track_release` and `NULL` for `codestream_ga`.
+  `TicketAuditLog.log_event()` MUST reject an `evidence` value outside the three
+  values, a missing context key, a context key of another evidence, a
+  non-positive or non-integer `release_request_number`, and a `new_value` that
+  is `NULL` for `advisory` or `track_release` or set for `codestream_ga`,
+  raising `ValueError`. An event recorded before `evidence` existed keeps its
+  `advisory_id` without `evidence`; it records advisory evidence.
 - `priority_changed`: a direct override event (non-NULL `user_id`) requires
   `detail = {"override_action": ...}` with exactly `set` (no override to a
   value), `changed` (one override value to another), or `cleared` (a value to
@@ -975,7 +990,10 @@ required event sequence or explicit no-event outcome. For audited mutations:
    TicketPackageProduct UUID as the subject. `product_name` equals
    `Product.display_name` at mutation time, never `Product.name`
 9. `product_released.new_value` equals the actual persisted `released_at`
-   timestamp, including retroactive advisory dates
+   timestamp, including retroactive advisory and track release times, and is
+   `NULL` for codestream GA evidence; `detail.evidence` equals the persisted
+   `release_evidence` with exactly its context key, and `log_event()` rejects
+   each invalid combination listed in the `product_released` note
 10. Authorized-user eligibility events distinguish `override_action` values `set`,
     `changed`, and `cleared`; automatic events omit that key
 11. Maintainer acquisition creates one `package_maintainer_added` event per new

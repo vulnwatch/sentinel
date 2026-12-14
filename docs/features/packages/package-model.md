@@ -24,7 +24,7 @@ independent from both. The dimensions may be observed together only at
 the following exhaustive boundaries:
 
 - Ticket gate evaluation combines affectedness, eligibility,
-  actionability, and Product `released_at` as defined in `tickets.md`;
+  actionability, and Product `release_evidence` as defined in `tickets.md`;
   track `delivery_status` is not a gate input;
 - presentation fields and views may project multiple persisted values,
   including `delivery_relevant`; the maintainer workbench may additionally use
@@ -36,8 +36,8 @@ the following exhaustive boundaries:
 - the read-only SLA milestone projection in
   `docs/features/tickets/ticket-deadlines.md` may combine affectedness,
   delivery (track `delivery_status`, correlated release-request state, and
-  Product `released_at`), persisted Product eligibility, and actionability to
-  report per-track milestone statuses, the Ticket current phase, the
+  Product `release_evidence`), persisted Product eligibility, and actionability
+  to report per-track milestone statuses, the Ticket current phase, the
   `overdue` and `current_phase` list filters, and the current-due-date sort,
   without writing or suppressing any dimension; and
 - post-mutation Ticket reconciliation may observe the gate-relevant
@@ -113,9 +113,10 @@ Delivery progress is tracked independently from affectedness:
   tracks the fix through the maintenance pipeline (PENDING →
   IN_PROGRESS → RELEASED), derived from authoritative IBS request-action and
   source-history evidence
-- **Product release confirmation** (`released_at` on
-  `TicketPackageProduct`): confirms the fix appeared in the product's
-  update repository via `updateinfo.xml` verification
+- **Product release confirmation** (`release_evidence` and `released_at` on
+  `TicketPackageProduct`): confirms that the fix reached the product, through
+  an `updateinfo.xml` advisory, a track release that reached the product's
+  repositories, or the codestream's GA project
 
 The `delivery_status` is persisted as a column (not computed from request-action
 joins at query time) because request reconciliation, presentation, and anomaly
@@ -363,7 +364,8 @@ eligibility and delivery confirmation.
 | `is_eligible_override` | BOOLEAN | NOT NULL, DEFAULT false | True if an authorized acting user manually set the eligibility |
 | `eligibility_override_by_id` | UUID | FK(user.id) ON DELETE RESTRICT, nullable | User who set the current eligibility override; `NULL` exactly when `is_eligible_override` is false. See [Override Model](#override-model) |
 | `eligibility_override_at` | TIMESTAMPTZ | nullable | When the current eligibility override was set; `NULL` exactly when `is_eligible_override` is false |
-| `released_at` | TIMESTAMPTZ | nullable | Authoritative stable security advisory-issued time in UTC; NULL until Product release detection confirms a match |
+| `release_evidence` | VARCHAR(20) | nullable | ProductReleaseEvidence: `advisory`, `track_release`, or `codestream_ga`; NULL until Product release detection establishes that the fix reached the Product. See [Product Release Confirmation](#product-release-confirmation) |
+| `released_at` | TIMESTAMPTZ | nullable | UTC time of the release evidence: advisory issued time or release request acceptance time; NULL without evidence and for `codestream_ga` |
 | `deleted_at` | TIMESTAMPTZ | nullable | Direct manual-exclusion timestamp. NULL = not directly excluded |
 | `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record creation timestamp |
 | `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record update timestamp |
@@ -441,7 +443,7 @@ missing calculation results in a visible product rather than a silently
 hidden one, consistent with the CVSS 10.0 fallback principle). If
 eligibility calculation is skipped due to a bug, falsely-eligible
 products block ticket resolution (the Resolved gate requires
-`released_at IS NOT NULL` for all `eligible = true` products under
+`release_evidence IS NOT NULL` for all `eligible = true` products under
 FIXED tracks). This is the intended safety net — blocked resolution is
 visible and correctable; silent omission of eligible products is not.
 
@@ -505,17 +507,20 @@ an override skip, never as a projected mutation.
 ### Axis 3: Delivery and Release Observation
 
 Factual observation of the fix's progress through the SUSE maintenance
-pipeline (request-action/incident provenance at the track level,
-`updateinfo.xml` advisory detection at the product level). Delivery tracking
+pipeline (request-action/incident provenance at the track level, advisory,
+track-release, and GA evidence at the product level). Delivery tracking
 records what Sentinel has established from IBS evidence; it is independent of
 whether the code is vulnerable (affectedness) or whether the product meets
 threshold criteria (eligibility).
 
 This axis has two distinct persisted facts: track `delivery_status` records
-maintenance-pipeline progress, while Product `released_at` confirms repository
-publication for one Product occurrence. Neither fact derives the other, and
-neither changes affectedness or eligibility. Only Product `released_at`, not
-track `delivery_status`, participates in the Resolved gate.
+maintenance-pipeline progress, while Product `release_evidence` confirms that
+the fix reached one Product occurrence. Neither fact derives the other, and
+neither changes affectedness or eligibility. Product release detection reads
+IBS evidence itself, including track source and release requests; it never
+reads persisted `delivery_status` or track affectedness. Only Product
+`release_evidence`, not track `delivery_status`, participates in the Resolved
+gate.
 
 | State | Meaning |
 |-------|---------|
@@ -629,7 +634,7 @@ RR accepted, release to the track proven --> delivery: RELEASED
 Fix evidence appears in track source     --> affectedness: FIXED (automatic, via expanded source diff)
         |
         v
-Fix lands in Product repositories (updateinfo.xml) --> released_at set
+Fix lands in Product repositories           --> release_evidence set
 ```
 
 The two axes are managed independently:
@@ -647,24 +652,38 @@ Product publication detection.
 
 #### Product Release Confirmation
 
-Product-level release is confirmed independently via `updateinfo.xml`:
+Product-level release is confirmed independently by
+`detect_ibs_product_releases`, which records one kind of evidence in
+`release_evidence`. It evaluates advisories first, then one track decision
+that records either `track_release` or `codestream_ga`:
 
-- `detect_ibs_product_releases` traverses current Product repository
-  associations first and retained historical associations as fallback.
-- A completely validated stable security advisory must reference the exact
-  Ticket CVE and contain an exact validated `src` or `nosrc` source-package
-  entry for the occurrence.
-- Matching completes independently for each `TicketPackageProduct`; one
-  Product/package match never suppresses an unresolved sibling package.
-- `released_at` is the earliest valid advisory-issued UTC time in the first
-  successfully matching repository, not Sentinel's observation time.
+- `advisory`: a validated stable security advisory in one of the Product's
+  repositories names the Ticket CVE and the occurrence's source package;
+  `released_at` is its issued time.
+- `track_release`: a release of the occurrence's IBS track that carries the
+  Ticket CVE reached one of the Product's repositories; `released_at` is the
+  acceptance time of the delivering release request.
+- `codestream_ga`: the track's GA project already contains the Ticket CVE;
+  `released_at` stays `NULL`.
 
-Observation remains visible through the package-tree row's `updated_at` and the
-`product_released` audit event's `created_at`. `released_at` is irreversible;
-later retraction, correction, disappearance, or no-match does not clear or
-replace a successful factual observation. See
-`ibs-product-release-detection.md` for repository, integrity, resource-safety,
-and concurrency rules.
+Matching completes independently for each `TicketPackageProduct`; one
+Product/package match never suppresses an unresolved sibling package. No
+recorded time is Sentinel's observation time. `release_evidence IS NULL` does
+not prove that the Product lacks the fix. Observation remains visible through
+the package-tree row's `updated_at` and the `product_released` audit event's
+`created_at`. Irreversibility is defined by `package-service.md`
+(`record_product_release()`). See `ibs-product-release-detection.md` for the
+complete evidence, repository, integrity, resource-safety, IBS, and
+concurrency rules.
+
+The migration that adds `release_evidence` sets it to `advisory` on every
+existing row whose `released_at` is set, before it adds the coherence CHECK
+(`docs/data-model.md`, TicketPackageProduct): until then, Product release
+detection, and the example dataset loader in its place, recorded only
+advisory evidence. The migration creates no audit event, leaves earlier
+`product_released` events unchanged, and reconciles no Ticket:
+`release_evidence IS NOT NULL` holds exactly where `released_at IS NOT NULL`
+held, so no gate result changes.
 
 Codestream/track delivery tracking and product release confirmation are
 independent and complementary mechanisms. Track delivery tracks the
@@ -1281,8 +1300,8 @@ EOL Product is non-actionable without any mutation. See
 When a Product is added beneath an existing track, the track retains its
 current affectedness and delivery statuses. The Product therefore inherits
 the track's affectedness through the hierarchy. Its eligibility is calculated
-independently at creation time, and its Product-level `released_at` starts as
-`NULL`.
+independently at creation time, and its Product-level `release_evidence` and
+`released_at` start as `NULL`.
 
 **Idempotency**: the function is safe to call multiple times for the
 same package. If SMELT adds new tracks or products for a package after
@@ -1554,7 +1573,7 @@ The following event types are defined:
 | User-attributed or system change to track status | `track_status_changed` | Acting user for user-attributed changes; `NULL` for automatic release detection | `old_value`/`new_value`: old and new status; `detail`: `track`, `package` |
 | Authorized user overrides or resets Product eligibility | `product_eligibility_changed` | Acting user | `old_value`/`new_value`: old and new eligibility; `detail`: `track`, `package`, `product_name`, `product_cpe`, `reason = va_override`, `override_action` |
 | Ticket created | `ticket_created` | `NULL` for automatic creation; creating user for manual creation | `comment`: `Ticket created manually` or `CVE ingested from {source}` |
-| Product release detected | `product_released` | `NULL` | `new_value`: UTC `released_at`; `detail`: `track`, `package`, `product_name`, `product_cpe`, `advisory_id` |
+| Product release detected | `product_released` | `NULL` | `new_value`: UTC `released_at`, or `NULL` for GA evidence; `detail`: `track`, `package`, `product_name`, `product_cpe`, `evidence`, and one of `advisory_id`, `release_request_number`, or `ga_project` |
 | Product eligibility recalculated | `product_eligibility_changed` | `NULL` | `old_value`/`new_value`: old and new eligibility; `detail`: `track`, `package`, `product_name`, `product_cpe`, `reason` |
 
 - `user_id = NULL` indicates an automatic system action. For
@@ -1599,7 +1618,8 @@ affected package:
    `zypper`). See
    `docs/features/packages/ibs-product-release-detection.md` for the
    full detection mechanism (deterministic repository traversal, validated
-   updateinfo advisories, and exact source-package matching).
+   updateinfo advisories, exact source-package matching, and track release
+   and GA evidence).
 
 The two levels are detected through different mechanisms and update
 different data:
@@ -1610,14 +1630,15 @@ different data:
 - The track level updates `TicketPackageTrack.delivery_status` to
   `RELEASED` when IBS submission tracking proves the release to that
   codestream (see [Axis 3](#axis-3-delivery-and-release-observation)).
-- The product level sets `TicketPackageProduct.released_at` when the
-  fix appears in that specific product's update repository.
+- The product level sets `TicketPackageProduct.release_evidence`, and
+  `released_at` when the evidence has a time, when the fix reaches that
+  specific product.
 
 The track-level automatic transition applies only when the current
 status is `AFFECTED` or `ANALYSIS` (see Automatic Transitions above).
-The product-level `released_at` timestamp is set regardless of
-affectedness status — it records a factual observation about the
-product's update repository.
+The product-level release evidence is set regardless of affectedness
+status — it records a factual observation of IBS evidence about the
+product, never the persisted track status.
 
 ---
 
@@ -1673,14 +1694,14 @@ The following concerns are workflow-specific (service layer only):
 |---------|-------------|-------------|
 | Track + product resolution | SMELT v2 `maintained` (same endpoint) | SMELT v2 `maintained` (same endpoint) |
 | Release detection (track) | IBS expanded source-state diff with a per-track checkpoint | TBD |
-| Release detection (product) | updateinfo.xml | TBD |
+| Release detection (product) | updateinfo.xml advisories, track releases, and GA projects | TBD |
 | Real-time events | IBS RabbitMQ | TBD |
 | Submission tracking (SR/RR) | IBS submission tracking | TBD |
 
 No Git track or Product release detection is specified
 (`git-track-release-detection.md`, `git-product-release-detection.md`), so
-Sentinel never sets a Git track to `FIXED` automatically and never sets
-`released_at` for a Product below a Git track. On a Ticket with a CVE, a Git
+Sentinel never sets a Git track to `FIXED` automatically and never records
+release evidence for a Product below a Git track. On a Ticket with a CVE, a Git
 track becomes `FIXED` only through a user-attributed change with
 `admin_ticket_ops` (see [Manual Transitions](#manual-transitions)), and a
 `FIXED` Git track with an actionable eligible Product does not satisfy clause
@@ -1689,7 +1710,7 @@ Resolved). The Ticket can then reach `Resolved` only when every such Product
 leaves `AEP(t)` (exclusion, an `eligible = false` override, automatic
 ineligibility, or EOL) or the track becomes `NOT_AFFECTED` or `WONT_FIX`. Each
 of these records its own domain fact; none records Git publication. On a
-CVE-less Ticket, `FIXED` is resolution-complete without `released_at`.
+CVE-less Ticket, `FIXED` is resolution-complete without release evidence.
 
 Maintainership is not represented as workflow-specific because it is
 package-wide within a `TicketPackage`; its discovery and identity rules are in
@@ -1717,7 +1738,7 @@ mutation.
 
 Product-level IBS processing is scoped to a `TicketPackageProduct` occurrence
 through its parent `TicketPackageTrack.workflow_type = ibs`. A catalog Product
-may occur below both IBS and Git tracks; an IBS advisory updates only the
+may occur below both IBS and Git tracks; IBS release evidence updates only the
 occurrences below IBS tracks. No workflow discriminator is added to the global
 `Product` catalog.
 
@@ -1733,7 +1754,7 @@ IBS polling and RabbitMQ processing consider active Tickets only (`New`,
 contribute monitored tracks or Product occurrences. Within an active Ticket,
 manual exclusion, lifecycle actionability, and EOL do not narrow factual release
 or delivery observation. A consumer may omit records already in a conclusive
-state of its own dimension, such as `released_at IS NOT NULL` or track
+state of its own dimension, such as `release_evidence IS NOT NULL` or track
 affectedness statuses that automatic release detection cannot change.
 
 ### Acceleration and permanent recovery ownership
@@ -1747,7 +1768,7 @@ mechanisms. The permanent ownership boundary is:
 | Maintainership | Every successful package-target resolution, including a package-tree no-op | A later invocation of the same idempotent package-resolution operation; no periodic owner | Every TicketPackage occurrence, package-wide across IBS and Git/SLFO tracks |
 | SR/RR discovery and correlation | New-IBS-track generic per-Ticket catch-up; IBS RabbitMQ request events | Complete daily `sync_ibs_requests` reconciliation | IBS tracks of active Tickets |
 | Track release observation | IBS RabbitMQ `package.commit` | `detect_ibs_track_releases` | IBS tracks of active Tickets |
-| Product advisory observation | None | `detect_ibs_product_releases` | Product occurrences below IBS tracks of active Tickets |
+| Product release observation | None | `detect_ibs_product_releases` | Product occurrences below IBS tracks of active Tickets |
 
 The first normal run after a feature is first enabled or re-enabled uses the
 same owning fetcher's algorithm; enabling a fetcher has no separate hook. Each
@@ -1801,7 +1822,7 @@ eligibility for a final manual-zone-exit gate result.
 The workflow recovers current authoritative facts needed to represent the
 active Ticket; it does not reproduce every external transition that occurred
 while the Ticket was inactive. For example, an already-published valid
-advisory sets `released_at` to its original issue time, and an SR/RR catch-up
+advisory or track release records its original time, and an SR/RR catch-up
 recovers current authoritative request actions and resulting delivery status
 rather than every intermediate request state.
 
@@ -2762,8 +2783,9 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   full procedure. When a release is detected, sets
   `TicketPackageTrack.status = FIXED`.
 - `detect_ibs_product_releases`: periodic task (daily at 04:00 UTC) that
-  validates `updateinfo.xml` stable security advisories for unreleased
-  `TicketPackageProduct` occurrences and sets `released_at`. See
+  records release evidence for `TicketPackageProduct` occurrences without it,
+  from validated `updateinfo.xml` stable security advisories, track releases,
+  and codestream GA projects. See
   `docs/features/packages/ibs-product-release-detection.md` for the
   full procedure. Scope is Product occurrences below IBS tracks of active
   Tickets.

@@ -302,7 +302,7 @@ the VA decides `NOT_AFFECTED` or `WONT_FIX`, the later phases become
 | `triage` | Track status is not `ANALYSIS` |
 | `submission` | Track `delivery_status` is `IN_PROGRESS` or `RELEASED` |
 | `um` | An `IBSRequestActionTrack` correlates the track to a `maintenance_release` action whose `IBSRequest.state` is `new`, `review`, or `accepted`, or the track `delivery_status` is `RELEASED` |
-| `qa` | Every actionable eligible Product under the track has `released_at IS NOT NULL` |
+| `qa` | Every actionable eligible Product under the track has `release_evidence IS NOT NULL` |
 
 Request states and correlation are owned by
 [ibs-submission-tracking.md](../packages/ibs-submission-tracking.md). The
@@ -357,7 +357,7 @@ covered: statuses `Analyzed` and `Resolved` count as triage completed. The
 meaning is always "past due and not completed", never "completed late". For
 example, `overdue=qa` returns Tickets past their final deadline that still have
 an applicable CVE-associated IBS track with an actionable eligible Product
-lacking `released_at`.
+lacking release evidence.
 
 `Ignored` and `Duplicated` Tickets never match because their dates and
 statuses are `null`. `Resolved` Tickets never match. Once the Ticket status is
@@ -541,14 +541,14 @@ each key of `priority_then_current_due` under each `sort_order`, and that
 ## Dimension Governance
 
 A milestone status combines affectedness, delivery (track `delivery_status`,
-correlated RR state, and Product `released_at`), persisted Product eligibility,
-and actionability. It is the read-only SLA milestone projection listed among the
-permitted observation boundaries in
+correlated RR state, and Product `release_evidence`), persisted Product
+eligibility, and actionability. It is the read-only SLA milestone projection
+listed among the permitted observation boundaries in
 [package-model.md](../packages/package-model.md#design-rationale). The Ticket
-current phase, the `current_phase` filter, and the
-[current due date](#current-due-date) observe these statuses together with the
-Ticket status and belong to the same projection. The projection never
-writes, derives, or suppresses any dimension.
+current phase, the `current_phase` filter, and the [current due
+date](#current-due-date) observe these statuses together with the Ticket status
+and belong to the same projection. The projection never writes, derives, or
+suppresses any dimension.
 
 ## Pure Resolution Functions
 
@@ -723,7 +723,9 @@ Tests MUST cover:
    and without an actionable eligible Product; `not_applicable` for
    `NOT_AFFECTED` and `WONT_FIX`; each completion evidence, including every RR
    state (`new`, `review`, `accepted` versus `declined`, `revoked`,
-   `superseded`, `deleted`), an uncorrelated RR, and SR-only evidence;
+   `superseded`, `deleted`), an uncorrelated RR, SR-only evidence, and `qa`
+   completion for each `release_evidence` value, including `codestream_ga`
+   with `released_at = NULL`, in both the SQL and pure paths;
    monotonic completion including `triage` on an `ANALYSIS` track; the
    `due_at < evaluation_instant` boundary (equal instant is `pending`).
 6. Every `current_phase` outcome, including `null` reached before a pending

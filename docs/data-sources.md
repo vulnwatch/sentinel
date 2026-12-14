@@ -523,8 +523,9 @@ product-specific update repositories.
 IBS is the primary source for Sentinel's release and maintenance-request
 tracking: Sentinel queries IBS to determine whether security fixes have landed
 in source codestreams, how relevant request actions relate to represented
-tracks, and whether update advisories have been published to product
-repositories.
+tracks, and whether a fix has reached product repositories, through a
+published update advisory, a release of the codestream, or the codestream's
+GA project.
 
 - **Relevant data**: expanded source package checksums, source diffs with
   structured CVE and Bugzilla references, linked-package context, normalized
@@ -532,7 +533,8 @@ repositories.
   build results, and Product repository metadata. Product detection consumes bounded
   `repomd.xml` integrity metadata and `updateinfo.xml.gz` stable security
   advisories with exact CVE, issued-time, and `src`/`nosrc` source-package
-  fields
+  fields, and, through the API, project metadata, codestream source history,
+  and the accepted release requests of a package into a codestream
 - **Product channel projects**:
   - `SUSE:Channels` contains the current declarative IBS delivery mapping.
     Each `_channel` file associates source packages and binaries from one or
@@ -562,11 +564,16 @@ repositories.
     expanded source diff. Track release detection uses canonical CVE identity
     from `issue.label`, accepts `added` and `changed`, and ignores `bnc` for CVE
     matching; submission tracking reads the current issue set of a codestream
-    package with the same operation
+    package with the same operation, and Product release detection also the
+    issue sets of historical codestream revisions and of GA project packages
   - `GET /search/request/id?match={typed_narrow_predicate}` — complete ID-only
     discovery for a bounded maintenance action, state, and package-prefix
     scope. Every returned number is point-fetched; an inconsistent count is
     incomplete evidence, not a negative result
+  - `GET /search/request?match={typed_release_predicate}` — the complete
+    accepted release requests of one package into one codestream, used only by
+    Product release detection; a count that differs from `matches` is
+    incomplete evidence
   - `GET /request/{request_number}` — authoritative current request state and
     complete REST action representation. Request-event state and action arrays
     are not used as domain evidence
@@ -577,10 +584,13 @@ repositories.
   - `GET /source/{project}/{package}/_history[?rev={revision}]` — complete
     unpaged source history, or an exact revision or checksum lookup, with
     revision, checksum, time, and optional request-number provenance used for
-    request delivery reconciliation
+    request delivery reconciliation and for the release revisions of Product
+    release detection
   - `GET /source/{project}/{package}?deleted=1` — whether IBS deleted a
     package, used after the source history of an incident package, or the
     release diff or exact lookup of a release action, answers 404
+  - `GET /source/{project}/_meta` — the project link and lock state, used by
+    Product release detection to find a codestream's locked GA project
 - **Integration status**: **Active**. Codestream-level release detection
   uses two complementary mechanisms: the `IBSEventConsumer` (real-time
   via IBS RabbitMQ, see `docs/features/integrations/ibs-rabbitmq-integration.md`) and
@@ -590,8 +600,10 @@ repositories.
   UTC; request RabbitMQ events and generic catch-up only accelerate that same
   reconciliation. Product-level release detection remains polling-only:
   `detect_ibs_product_releases` runs daily at 04:00 UTC as a periodic
-  anonymous `BaseFetcher` subclass and validates current associations before
-  retained historical associations.
+  `BaseFetcher` subclass. It validates anonymous repository advisories of
+  current associations before retained historical associations and, for an
+  occurrence without an advisory, uses the IBS API to establish track release
+  or codestream GA evidence.
   All IBS package operations require a parent track whose persisted
   `workflow_type` is `ibs`; a Git reference is never interpreted as an IBS
   project. IBS owner/person/group endpoints are not consumed for package
@@ -628,12 +640,16 @@ repositories.
     with and without their incident project; and
   - on 2026-11-25, the release diffs and exact lookups of release actions
     whose target package or `opackage` IBS deleted, and the deleted package
-    lookup of those packages.
+    lookup of those packages; and
+  - on 2026-12-14, the project metadata, source-info link context, release
+    request collection search, and historical issue sets used by Product
+    release detection.
 
   Verified shapes, fields verified only through OBS source inspection, and
-  the remaining unverified details of the track-release, authentication, and
-  request-operation contracts are recorded in the Authentication,
-  Track-Release, and Request Contract Verification Status sections of
+  the remaining unverified details of the track-release, authentication,
+  request-operation, and Product-release contracts are recorded in the
+  Authentication, Track-Release, Request, and Product-Release Contract
+  Verification Status sections of
   `docs/features/integrations/ibs-integration.md`
 - **See also**: `docs/features/integrations/ibs-integration.md`,
   `docs/features/integrations/ibs-rabbitmq-integration.md`,
@@ -1546,7 +1562,7 @@ feature documentation (not its implementation status):
 | `sync_aimaas_lifecycle` | AIMAAS | Daily at 02:15 UTC | None | N/A (internal) | Product lifecycle dates via paginated list with `all_fields=true`; field-level clearing on null change; lifecycle dates retained on product disappearance | [product-catalog.md](features/packages/product-catalog.md#fetcher-sync_aimaas_lifecycle) | Complete |
 | `sync_aimaas_thresholds` | AIMAAS | Daily at 02:45 UTC | None | N/A (internal) | CVSS thresholds per product via in-memory join (product list + threshold list); threshold clearing to NULL on disappearance with eligibility re-evaluation | [product-catalog.md](features/packages/product-catalog.md#fetcher-sync_aimaas_thresholds) | Complete |
 | `detect_ibs_track_releases` | IBS | Daily at 02:00 UTC | SSH signature (dedicated IBS account) | N/A (internal) | Reconciles existing active-Ticket IBS tracks from targeted expanded source state; one successfully examined checkpoint per track | [ibs-track-release-detection.md](features/packages/ibs-track-release-detection.md#fetcher-detect_ibs_track_releases) | Complete |
-| `detect_ibs_product_releases` | IBS Product repositories | Daily at 04:00 UTC | None | N/A (internal) | Reconciles unreleased occurrences below active-Ticket IBS tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries | [ibs-product-release-detection.md](features/packages/ibs-product-release-detection.md#fetcher-detect_ibs_product_releases) | Complete |
+| `detect_ibs_product_releases` | IBS Product repositories and IBS | Daily at 04:00 UTC | None for repository downloads; SSH signature (dedicated IBS account) for the IBS API | N/A (internal) | Records release evidence for occurrences below active-Ticket IBS tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from track releases that reached the Product and codestream GA projects | [ibs-product-release-detection.md](features/packages/ibs-product-release-detection.md#fetcher-detect_ibs_product_releases) | Complete |
 | `evaluate_lifecycle_transitions` | Local (no external source) | Daily at 04:15 UTC | N/A | N/A | Reconciles automatic eligibility and Ticket gate state from derived Product lifecycle and package-tree actionability | [product-lifecycle-transitions.md](features/packages/product-lifecycle-transitions.md#fetcher-evaluate_lifecycle_transitions) | Complete |
 | `sync_ibs_requests` | IBS | Daily at 02:30 UTC | SSH signature (dedicated IBS account) | N/A (internal) | Cursorless complete state scan of active-Ticket IBS tracks; reconciles normalized request actions, exact track correlations, provenance, and delivery, with generic package-add/Ticket-convergence catch-up and RabbitMQ request-number acceleration using the same boundary | [ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md#fetcher-sync_ibs_requests) | Complete |
 | `sync_cisa_kev` | CISA KEV | 4x daily (`0 4,10,18,22 * * *`) | None | None (single JSON file) | KEV date_added, reference_url, CWE classifications | [cve-sync-kev.md](features/tickets/cve-sync-kev.md#fetcher-definition) | Complete |

@@ -229,11 +229,12 @@ example dataset load.
 
 The loader also stands in for the external sources and system processes of a
 real installation. Where a specification names a source or process as the
-origin of a fact or event — SMELT for package trees, maintainers, and the
-names of maintained packages, an advisory in `updateinfo.xml` for a Product
-release, a fetcher for an external identifier, the CVE Program CNA list for
-the name, types, and scope of a CNA, or IBS for request evidence — a dataset
-backend holds the same fact or event with fictional data from the loader.
+origin of a fact or event — SMELT for package trees, maintainers, and the names
+of maintained packages, an advisory in `updateinfo.xml`, an IBS track release,
+or a codestream GA project for a Product release, a fetcher for an external
+identifier, the CVE Program CNA list for the name, types, and scope of a CNA,
+or IBS for request evidence — a dataset backend holds the same fact or event
+with fictional data from the loader.
 
 ### Isolation
 
@@ -775,7 +776,7 @@ named user is a system operation (Attribution).
 | `SNTL-11` | `bwilson` adds `fictional-curl` (Packages, Tracks, and Maintainers). `bwilson` sets the `fles-16.0` track to `AFFECTED`. `bwilson` adds the eleven further packages of `SNTL-11`, in the order of their table |
 | `SNTL-12` | `bwilson` assigns the Ticket to `asmith`. `bwilson` sets the priority override `P1`. `asmith` adds, edits, and deletes the manual references of `SNTL-12` (References). `asmith` adds `fictional-openssl` and `fictional-zlib`, sets the track of each to `AFFECTED`, and adds the SUSE assessment |
 | `SNTL-13` | `asmith` adds `fictional-httpd`, sets its track to `AFFECTED`, adds the SUSE assessment, and sets the priority override `P3`. The IBS observations of `SNTL-13` are applied in order (IBS Requests) |
-| `SNTL-14` | `asmith` adds `fictional-libxml`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-14` are applied in order. Track release detection sets the track to `FIXED`. Product release detection confirms the release of `Server 15 SP7` at `T − 2d` with the advisory `SUSE-SU-2099:0001-1` |
+| `SNTL-14` | `asmith` adds `fictional-libxml`, sets its `SUSE:FLES-15-SP7:Update` track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-14` are applied in order. Track release detection sets both tracks to `FIXED`. Product release detection records one release of each kind of evidence (`docs/features/packages/ibs-product-release-detection.md`, Release Evidence): on `SUSE:FLES-15-SP7:Update`, `Server 15 SP7` with the advisory `SUSE-SU-2099:0001-1` at `T − 2d` and `Server LTSS 15 SP5` with the track release of the release request `900003` at its acceptance time `T − 3d`; on `SUSE:FLES-Micro-6.2:Update`, `Micro 6.2` with the codestream GA project `SUSE:FLES-Micro-6.2:GA`, without a time |
 | `SNTL-15` | `bwilson` adds `fictional-sudo`, sets the `fles-16.0` track to `NOT_AFFECTED`, the `SUSE:FLES-15-SP4:Update` track to `WONT_FIX`, and the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, and adds the SUSE assessment |
 | `SNTL-16` | `asmith` adds `fictional-kernel`, sets the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, excludes the `SUSE:FLES-15-SP4:Update` track, and excludes `Server 15 SP7` from the `SUSE:FLES-15-SP5:Update` track. `asmith` adds `fictional-kernel-firmware` and excludes it, then adds `fictional-kernel-compat`. `asmith` excludes and restores `fictional-kernel-compat`, then excludes and restores the `SUSE:FLES-15-SP3:Update` track of `fictional-kernel`, then excludes and restores `Server 15 SP3` on that track. `asmith` adds the SUSE assessment, then sets the eligibility override `eligible = false` on `Server LTSS 15 SP5` of the `SUSE:FLES-15-SP5:Update` track |
 | `SNTL-17` | `eblack` ignores the Ticket with the reason `not_shipped`. `jdoe` then deactivates `eblack` with the reason `example dataset`, which unassigns `SNTL-9` and keeps its status, and keeps `eblack` the assignee of the `Ignored` `SNTL-17` (`docs/features/identity/user-service.md`, `deactivate_user()`) |
@@ -794,7 +795,7 @@ The operations use `assign_ticket()`, `deactivate_user()`,
 `set_priority_override()`, `create_reference()`, `update_reference()`,
 `delete_reference()`, `ignore_ticket()`, `grant_access()`, `revoke_access()`,
 `set_confidentiality()`, `mark_as_duplicate()`, `update_ticket()`,
-`set_product_released_at()`,
+`record_product_release()`,
 `soft_delete_ticket_package()`, `soft_delete_ticket_package_track()`,
 `soft_delete_ticket_package_product()`, `restore_ticket_package()`,
 `restore_ticket_package_track()`, `restore_ticket_package_product()`,
@@ -817,8 +818,12 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
   in `ANALYSIS`.
 - `SNTL-12`, `SNTL-13`, `SNTL-26`, and `SNTL-27` are `Analyzed`: each has an
   `AFFECTED` track with the eligible, unreleased Product `Server 15 SP7`.
-- `SNTL-14` is `Resolved` through a `FIXED` track whose only eligible Product
-  is released.
+- `SNTL-14` is `Resolved` through two `FIXED` tracks whose three eligible
+  Products are released. Its `SUSE:FLES-Micro-6.2:Update` track is in
+  `ANALYSIS` until track release detection, so the Ticket stays in `Analysis`
+  until then, and it becomes `Resolved` with the last of the three release
+  records. A client can show each `release_evidence` value, and a
+  `released_at` of `null` beside the `codestream_ga` evidence of `Micro 6.2`.
 - `SNTL-15` is `Resolved` through `NOT_AFFECTED` and `WONT_FIX` tracks and an
   `AFFECTED` track without an eligible actionable Product: its SUSE score
   `5.5` is below the threshold `7.0` of `Server LTSS 15 SP5`, which no
@@ -1008,7 +1013,8 @@ status is `PENDING` unless IBS Requests changes it.
 | `SNTL-12` | `fictional-openssl` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `PENDING` | `dbrown`, `ghill` |
 | | `fictional-zlib` | `git` | `fles-16.0` | `Server 16.0`, `Micro 6.2` | `AFFECTED` | `PENDING` | `ghill` |
 | `SNTL-13` | `fictional-httpd` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | `dbrown` |
-| `SNTL-14` | `fictional-libxml` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7`, released | `FIXED` | `RELEASED` | `dbrown` |
+| `SNTL-14` | `fictional-libxml` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` and `Server LTSS 15 SP5`, each released | `FIXED` | `RELEASED` | `dbrown` |
+| | | `ibs` | `SUSE:FLES-Micro-6.2:Update` | `Micro 6.2`, released | `FIXED` | `PENDING` | |
 | `SNTL-15` | `fictional-sudo` | `git` | `fles-16.0` | `Server 16.0`, `Micro 6.2` | `NOT_AFFECTED` | `PENDING` | — |
 | | | `ibs` | `SUSE:FLES-15-SP4:Update` | `Server LTSS 15 SP4`, not eligible | `WONT_FIX` | `PENDING` | |
 | | | `ibs` | `SUSE:FLES-15-SP5:Update` | `Server LTSS 15 SP5`, not eligible | `AFFECTED` | `PENDING` | |
