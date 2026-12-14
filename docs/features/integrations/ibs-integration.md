@@ -217,10 +217,12 @@ Not verified: the exact window within which IBS accepts `created`.
 
 The following credentialed IBS API endpoints are used by Sentinel for
 codestream-level release detection (see
-`docs/features/packages/ibs-track-release-detection.md`) and submission request
-tracking (see `docs/features/packages/ibs-submission-tracking.md`). Product-level
-release detection uses the separate anonymous repository-download boundary
-below, not these API endpoints.
+`docs/features/packages/ibs-track-release-detection.md`), submission request
+tracking (see `docs/features/packages/ibs-submission-tracking.md`), and the
+track release and codestream GA evidence of Product-level release detection
+(see `docs/features/packages/ibs-product-release-detection.md`, Track Release
+Evidence). Product-level advisory evidence uses the separate anonymous
+repository-download boundary below, not these API endpoints.
 
 #### Project Source Info
 
@@ -238,9 +240,20 @@ Consumed fields:
 
 - `package` — requested logical source package name;
 - `srcmd5` — checksum of the current **expanded** source tree;
-- optional `lsrcmd5` — local link revision, used only as link context; and
+- optional `lsrcmd5` — local link revision, used only as link context;
 - optional `linked` children — source packages contributing to the expanded
-  state, used only as link context.
+  state, used only as link context; and
+- optional `originproject` child — the project that provides a package which
+  the requested project does not contain itself but inherits through its
+  project link, used only as link context. An entry has at most one, and its
+  text is a non-empty IBS name (see [Request Point
+  Detail](#request-point-detail)); a duplicate or invalid `originproject` makes
+  that package's entry invalid.
+
+A present `lsrcmd5` attribute or `linked` child counts as link context
+whatever its content. Product release detection uses the link context
+(`docs/features/packages/ibs-product-release-detection.md`, Track Source and
+Codestream GA Evidence); track release detection does not consume it.
 
 `verifymd5`, `lsrcmd5`, and revision numbers are not persisted release
 checkpoints. For a linked package, `srcmd5` can change when a target changes
@@ -296,7 +309,16 @@ Example response:
 
 Parameters:
 - `orev` — the previous expanded `srcmd5`, or `0` for an empty source tree
-- `rev` — the current expanded `srcmd5`
+- `rev` — the current expanded `srcmd5`, or, for Product release detection, the
+  `srcmd5` of a revision from the [Package Source
+  History](#package-source-history), which `expand=1` expands like the current
+  link state
+
+Product release detection reads the issue set of one source state with
+`orev=0`: of the current state of a codestream package, of each historical
+revision that a decision requires, and of a GA project package
+(`docs/features/packages/ibs-product-release-detection.md`, Track Release
+Evidence).
 
 For track release detection, only `tracker="cve"` with `state="added"` or
 `state="changed"` enters CVE matching. `label` is the canonical CVE identity;
@@ -465,7 +487,9 @@ entry is structurally valid, IDs are distinct, and the returned count equals
 `matches`. A count mismatch, malformed successful response, or ambiguous
 candidate set is incomplete evidence, never a negative result. This ID-only
 search applies no upstream result limit; the configured result limit of IBS
-applies only to the full request search, which Sentinel does not use. After
+applies only to the full request search, which only the
+[Release Request Collection Search](#release-request-collection-search) uses,
+under its own completeness check. After
 shared rate-limit handling, any 4xx from this read-only search except `401` or
 `403`, such as a rejected predicate, is an incomplete `RequestEvidenceResult`. An
 authentication failure raises `IBSAuthenticationError` (see
@@ -485,6 +509,56 @@ action, logical package, and codestream under
 Identity). In particular, Sentinel does not include `target/@releaseproject` in
 the search predicate because the deployed search engine rejects that predicate;
 it validates the field from point detail instead.
+
+#### Release Request Collection Search
+
+```text
+GET /search/request?match={typed_release_predicate}
+```
+
+This full request search returns, in one response, the complete
+representation of every accepted release request of one logical package into
+one codestream. Only Product release detection uses it
+(`docs/features/packages/ibs-product-release-detection.md`, Release
+Revisions); submission tracking keeps the ID search and point detail. Sentinel
+builds the predicate from two typed inputs, the codestream `C`, a `SUSE:`
+project, and the logical package `L`, both IBS names (see
+[Request Point Detail](#request-point-detail)); callers never supply XPath:
+
+```text
+action[@type='maintenance_release' and target/@project='{C}' and starts-with(target/@package,'{L}.')] and state/@name='accepted'
+```
+
+The action type, target project, and target-package prefix belong to the same
+action. An IBS name contains no quote, so each value is a valid XPath string
+literal, and the query value is percent-encoded. Sentinel sends no `limit` or
+`offset`.
+
+The response is an XML `<collection>` with a required non-negative `matches`
+count and zero or more `<request>` entries. Each entry is parsed exactly like
+the response of [Request Point Detail](#request-point-detail), with its own
+`id` as the request number: the same required parent fields, supported action
+shapes, IBS names, acceptinfo attributes, replacement of projects outside the
+`SUSE:` namespace, and semantic action identities. The result is complete only
+when every entry is a complete request detail in state `accepted`, the request
+numbers are distinct, and the number of entries equals `matches`. IBS applies a
+configured result limit to this search and then still reports the total in
+`matches`, so a truncated response is incomplete rather than a smaller result.
+IBS matches package names case-insensitively, so an entry can name a package
+that differs from `{L}.` only in letter case; the consumer decides exact
+identity from the typed actions. Entries carry no order.
+
+A malformed or interrupted body, a root other than `<collection>`, a missing or
+invalid `matches`, a count mismatch, an entry that point detail would make
+incomplete, a duplicate number, an entry in another state, and every other 4xx
+except `401` or `403` after shared rate-limit handling make the result an
+incomplete `RequestEvidenceResult`; it never proves that a release does not
+exist. An authentication failure raises `IBSAuthenticationError`, and a `403`
+propagates as an HTTP error. The entries carry actor attributes, descriptions,
+reviews, and history of every request; none is consumed, persisted, returned,
+or logged. The parser keeps only the consumed fields of each entry and
+discards the rest of the entry once they are typed, so that memory does not
+grow with the unconsumed content of a large response.
 
 `GET /request?view=collection` may apply `limit` and `offset` without a stable
 ordering. Sentinel MUST NOT use it as a global scan, a pagination cursor, or
@@ -868,6 +942,37 @@ HTTP 400. Like every operation, an HTTP 401 follows
 project whose source access is disabled, and every other final non-2xx response
 propagate.
 
+#### Project Metadata
+
+```text
+GET /source/{project}/_meta
+```
+
+Product release detection reads the metadata of a codestream project to find
+its GA project, and of that GA project to establish that it is locked
+(`docs/features/packages/ibs-product-release-detection.md`, Codestream GA
+Evidence). `project` is a `SUSE:` project and an IBS name (see
+[Request Point Detail](#request-point-detail)).
+
+The response is one completely consumed `<project>` document whose `name`
+equals the requested project. Sentinel consumes:
+
+| Field | Contract |
+|---|---|
+| `link/@project` | Each `link` child names one linked project, an IBS name. Zero, one, or several links are valid; the consumer decides what their number means. As in point detail, a linked project outside the `SUSE:` namespace is replaced by `_redacted_`. Other `link` attributes, such as `vrevmode`, are not consumed |
+| `lock` | The project is **locked** only when it has exactly one `lock` child whose only child is one `enable` element without attributes. A missing `lock` element, or any other `lock` content, means not locked |
+
+Other elements, such as the title, description, repositories, build flags, and
+the `person` and `group` roles, are not consumed. Roles name accounts and are
+personal identifiers: they are never persisted, returned, or logged.
+
+A complete result contains the linked projects in document order and the lock
+state. HTTP 404, a document whose root or `name` differs, a malformed or
+interrupted body, and a `link` without a valid IBS name make the result an
+incomplete `RequestEvidenceResult`. An authentication failure raises
+`IBSAuthenticationError`, and a `403` and every other final non-2xx response
+propagate.
+
 #### Request Contract Verification Status
 
 Sanitized read-only verification against the IBS API on 2026-09-08,
@@ -1096,6 +1201,56 @@ IBS does not guarantee indefinite retention of detail, diff, or source history.
 The resulting unavailable-evidence outcomes are part of the contract, not an
 authorization to infer a negative result.
 
+#### Product-Release Contract Verification Status
+
+Sanitized read-only verification against the IBS API on 2026-12-14 established
+the operations of the Product track and GA evidence. Request numbers,
+checksums, and personal fields were not recorded in the repository.
+
+- **Project metadata:** eight codestream projects, from SLE 11 SP4 to SLE 15
+  SP7 and including two product update projects, had exactly one `link`, to
+  their GA or product base project. The GA and base projects checked had
+  `<lock><enable/></lock>`; the codestream projects had no `lock`. The GA
+  projects of SLE 12 SP5 and SLE 15 SP1, SP4, and SP7 link to the codestream of
+  the preceding service pack, and one root GA project had no link. Project
+  metadata carries `person` roles.
+- **Source info link context:** a package that a project inherits through its
+  project link carried `originproject` and `linked` children, also in a
+  codestream that SMELT names for the package; a package that a GA project
+  contains itself had neither and no `lsrcmd5`; a package that a project
+  neither contains nor inherits had an entry with an `error` child and
+  `linked` children.
+- **Release request collection:** the predicate above returned a
+  `<collection>` whose `matches` equalled its number of `<request>` entries,
+  from 27 for one package to 3,633, in about 33 MB, for a broad prefix. With an
+  explicit `limit`, `matches` kept the total while fewer entries were returned.
+  Entries had the point-detail shape, including the `creator` attribute and
+  other actor data. Every request number of the sampled codestream histories
+  was among the entries. Release requests carry `maintenance_release` actions
+  of the incident's patchinfo, whose source package was `patchinfo`,
+  `patchinfo.livepatch`, or `patchinfo_livepatch`, to `SUSE:Updates:`
+  repositories named exactly as the Product catalog stores them; patchinfo
+  also targets the codestream itself, and kernel release requests also carry
+  `submit` actions, among them to `SUSE:Channels`. A few release requests
+  released several packages, or one package into two codestreams, with one set
+  of patchinfo targets. The `state/@when` of an accepted release request,
+  offset-less UTC, followed the time of the codestream history revision that it
+  created by 2 to 532 seconds. A target-package prefix in another letter case
+  returned the same requests.
+- **Historical issue sets:** a source diff from `orev=0` to the history
+  checksum of a codestream revision, with `expand=1`, returned the same issue
+  set as to the expanded checksum of the same state, and revisions from 2019 to
+  2026 expanded. Without `expand=1`, the same request returned an empty issue
+  set. One codestream history carried one release request number in two
+  consecutive revisions.
+
+Documentation-only, not verified: HTTP 401 and 403 responses of the release
+request collection search and of project metadata; which requests the
+collection search returns to Sentinel's dedicated account, since verification
+used personal exploratory accounts; the `orev=0` issue set of a history
+revision whose release package IBS deleted; and a project link outside the
+`SUSE:` namespace.
+
 ### Data Model
 
 IBS-related data is stored in the following tables (see `docs/data-model.md`):
@@ -1122,8 +1277,10 @@ IBS-related data is stored in the following tables (see `docs/data-model.md`):
   (e.g., `SUSE:SLE-15-SP6:Update`) as a string. Tracks are not
   maintained as a separate table.
 - `ProductRepository.repo_name`: stores SMELT repository project names
-  that map to anonymous IBS Product repository URLs. Used by
-  `detect_ibs_product_releases`.
+  that map to anonymous IBS Product repository URLs and equal the target
+  projects of release requests. Used by `detect_ibs_product_releases`.
+- `TicketPackageProduct.release_evidence` and `released_at`: the Product release
+  evidence recorded by `detect_ibs_product_releases`.
 
 ### Service Layer
 
@@ -1138,10 +1295,14 @@ Methods:
 - `get_source_info(project: str, packages: Collection[str]) -> Mapping[str,
   SourceInfoResult]`: calls targeted
   `GET /source/{project}?view=info&nofilename=1` with one repeatable `package`
-  parameter per requested logical package. It returns one validated expanded
-  `srcmd5` result or one explicit validation failure per requested package;
-  malformed document-level XML raises an IBS response-data error for the whole
-  call. An empty package collection is rejected without an HTTP request.
+  parameter per requested logical package. It returns one validated result or
+  one explicit validation failure per requested package; malformed
+  document-level XML raises an IBS response-data error for the whole call. A
+  validated result carries the expanded `srcmd5` and the link context: the
+  optional `lsrcmd5`, the `linked` packages, and the optional origin project. A
+  failure carries one bounded reason that distinguishes an error-bearing entry
+  from a missing, duplicate, or otherwise invalid one. An empty package
+  collection is rejected without an HTTP request.
 - `get_diff_issues(project: str, package: str, old_md5: str,
   new_md5: str) -> list[DiffIssue]`: calls the source diff endpoint with
   `expand=1` (`old_md5` is either a 32-character expanded checksum or the
@@ -1166,6 +1327,19 @@ Methods:
   Each prefix must be an IBS name (see
   [Request Point Detail](#request-point-detail)). A complete result contains
   distinct positive request numbers and the reported match count.
+- `search_release_requests(codestream: str, logical_package: str) ->
+  RequestEvidenceResult[ReleaseRequestCollection]`: performs the
+  [Release Request Collection Search](#release-request-collection-search). It
+  rejects a codestream that does not start with `SUSE:` and names that are not
+  IBS names before HTTP I/O. A complete result contains the reported match
+  count and one typed `IBSRequestDetail` per entry, validated as `get_request()`
+  validates a point detail.
+- `get_project_meta(project: str) -> RequestEvidenceResult[ProjectMeta]`:
+  performs the [Project Metadata](#project-metadata) lookup. It rejects a
+  project that does not start with `SUSE:` or is not an IBS name before HTTP
+  I/O. A complete result contains the linked projects in document order, with
+  each project outside the `SUSE:` namespace replaced by `_redacted_`, and
+  whether the project is locked.
 - `get_request(request_number: int) ->
   RequestEvidenceResult[IBSRequestDetail]`: point-fetches one positive request
   number. A complete result contains the typed parent plus every supported
@@ -1235,6 +1409,8 @@ The methods have these escaping outcomes:
 | Request ID search receives a 4xx other than 401 or 403 after shared rate-limit handling, including a predicate rejection | Incomplete `RequestEvidenceResult`; it never proves a negative |
 | Request detail is 404, has an unknown state or an action type outside the eight IBS types, has an invalid supersession relationship, omits a required supported-action field, has an invalid consumed field or IBS name, or has two supported actions with one semantic identity, including through project replacement | Incomplete `RequestEvidenceResult` |
 | Request detail contains only actions of the six ignored types | Complete typed parent with an empty supported-action collection |
+| Release request collection has a malformed or interrupted body, a root other than `<collection>`, a missing or invalid `matches`, a count different from `matches`, a duplicate number, an entry in a state other than `accepted`, an entry that point detail would make incomplete, or receives a 4xx other than 401 or 403 | Incomplete `RequestEvidenceResult`; it never proves that a release does not exist |
+| Project metadata is 404, has another root or `name`, a `link` without a valid IBS name, or a malformed or interrupted body | Incomplete `RequestEvidenceResult` |
 | Request action diff cannot be requested (missing form input, or a project outside the `SUSE:` namespace), returns HTTP 400 or 404, or is malformed, interrupted, or partial, including an issue without a non-empty `tracker` or `state` | Incomplete `RequestEvidenceResult`; retained correlation and delivery evidence is not invalidated |
 | Source history is 404, an exact lookup returns no entry, an unpaged history is not complete under [Package Source History](#package-source-history), or an entry is malformed, duplicated, conflicting, or does not match the lookup | Incomplete `RequestEvidenceResult` |
 | Deleted package lookup returns HTTP 400 or 404, another root, a missing or different `name`, or a malformed or interrupted body | Incomplete `RequestEvidenceResult`; it is never evidence that the package exists or never existed |
@@ -1243,7 +1419,8 @@ The methods have these escaping outcomes:
 `IBSResponseDataError` and `IBSHistoricalRevisionUnavailable` are internal
 integration exceptions caught by the Track detector; submission reconciliation,
 which reads current release evidence through `get_source_info()` and
-`get_diff_issues()` against the empty tree, catches `IBSResponseDataError`.
+`get_diff_issues()` against the empty tree, and the Product detector, which
+reads issue sets the same way, catch `IBSResponseDataError`.
 They never reach an API handler.
 `IBSCredentialsNotConfiguredError` and `IBSAuthenticationError` are
 internal integration exceptions that every method can raise. Each consuming
@@ -1256,8 +1433,9 @@ evidence into a no-match. `IBSHistoricalRevisionUnavailable` is raised only
 when every condition of [Unavailable Old Revision](#unavailable-old-revision)
 holds, and it carries no response content.
 
-All request-search, point-detail, request-action-diff, source-history, and
-deleted-package XML uses the same incremental parsing safety boundary as source
+All request-search, release-request-collection, point-detail,
+request-action-diff, source-history, deleted-package, and project-metadata XML
+uses the same incremental parsing safety boundary as source
 release data: DTDs, external entities, and parser network access are disabled,
 and no result is accepted until the complete document has parsed. Raw XML, response bodies,
 actor data, free text, and project names outside the `SUSE:` namespace never
@@ -1305,8 +1483,10 @@ the following overrides:
 #### Product Repository Download Boundary
 
 `detect_ibs_product_releases` uses the shared `BaseFetcher` HTTP client for
-anonymous GET requests rooted at `IBS_DOWNLOAD_BASE_URL`; it does not use
-`IBSClient`. It requests and validates:
+anonymous GET requests rooted at `IBS_DOWNLOAD_BASE_URL`; these downloads never
+use `IBSClient`. For its track release and codestream GA evidence, the detector
+uses a separate `IBSClient` instance and the API operations above. It requests
+and validates:
 
 - `repodata/repomd.xml`: exact repomd namespace, one optional updateinfo data
   entry, artifact location, compressed/open checksums and sizes, and metadata
@@ -1363,8 +1543,9 @@ path use this same boundary. Full behavior is documented in
   discovery Celery task. See
   `docs/features/packages/ibs-submission-tracking.md`.
 - `detect_ibs_product_releases`: periodic `BaseFetcher` task (daily at 04:00
-  UTC) that reconciles unreleased Product occurrences through the anonymous
-  Product repository download boundary. See
+  UTC) that reconciles Product occurrences without release evidence through the
+  anonymous Product repository download boundary and, for its track release and
+  codestream GA evidence, the IBS API. See
   `docs/features/packages/ibs-product-release-detection.md`.
 
 ### Business Rules
@@ -1385,16 +1566,16 @@ path use this same boundary. Full behavior is documented in
    reconciles its package tree, then runs targeted source-specific catch-up
 6. Track release detection reconciles only existing represented tracks. It
    never discovers CVEs or creates Tickets, packages, tracks, or Products
-7. Request search, point detail, action diff, source history, and the deleted
-   package lookup are read-only evidence operations. They never create or
-   modify an IBS request, and the deleted package lookup never restores a
-   package
+7. Request search, the release request collection search, point detail, action
+   diff, source history, the deleted package lookup, and project metadata are
+   read-only evidence operations. They never create or modify an IBS request or
+   project, and the deleted package lookup never restores a package
 8. Incomplete, unavailable, retention-limited, malformed, or ambiguous request
    evidence preserves previously established local request and delivery state;
    only a complete observation may prove a negative
 9. Submission request reconciliation does not modify track affectedness,
-   Product eligibility, or Product `released_at`; those contracts remain owned
-   by their settled detectors and package services
+   Product eligibility, or Product release evidence; those contracts remain
+   owned by their settled detectors and package services
 
 ## OBS Public Integration
 

@@ -45,7 +45,7 @@ The detector never:
 - creates a Ticket;
 - calls `add_package_to_ticket()`;
 - creates a package, track, or Product occurrence;
-- changes `delivery_status` or Product `released_at`; or
+- changes `delivery_status` or Product release evidence; or
 - creates `ticket_created` or `package_added` audit events.
 
 CVE ingestion and package association remain owned by the CVE and package

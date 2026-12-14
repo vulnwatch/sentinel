@@ -10,9 +10,10 @@ equivalent of `ibs-product-release-detection.md` for IBS products.
 This specification will define how Sentinel confirms that a security fix
 has been published to the update repository of a product served by a git
 track. When confirmed, the corresponding `TicketPackageProduct` will have
-its `released_at` timestamp set.
+its release evidence recorded.
 
-For IBS products, this confirmation is done via `updateinfo.xml` parsing.
+For IBS products, this confirmation is done via `updateinfo.xml` parsing,
+IBS track releases, and codestream GA projects.
 The IBS repository, redirect, advisory, and source-package contracts are
 source-specific and are not presumed to apply to Git/SLFO Products. This
 specification requires its own upstream evidence before selecting a mechanism.
@@ -37,5 +38,6 @@ specification extends.
   (owning specification)
 - `docs/features/packages/ibs-product-release-detection.md` — IBS
   equivalent of this specification
-- `docs/data-model.md` — TicketPackageProduct entity with `released_at`
+- `docs/data-model.md` — TicketPackageProduct entity with `release_evidence`
+  and `released_at`
   field

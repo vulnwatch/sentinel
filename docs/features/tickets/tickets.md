@@ -531,7 +531,7 @@ OR (
     t.status = FIXED
     AND (
         Ticket.cve_id IS NULL
-        OR every Product in AEP(t) has released_at IS NOT NULL
+        OR every Product in AEP(t) has release_evidence IS NOT NULL
     )
 )
 OR (t.status = AFFECTED AND AEP(t) is empty)
@@ -548,7 +548,7 @@ A track is **resolution-complete** when any of:
 - **(a)** `status` is `NOT_AFFECTED` or `WONT_FIX`, OR
 - **(b)** `status = FIXED` AND either the Ticket has no CVE, or every
   actionable eligible Product (`eligible = true`) under it has
-  `released_at IS NOT NULL`, OR
+  `release_evidence IS NOT NULL`, OR
 - **(c)** `status = AFFECTED` AND it has no actionable eligible Products (all
   actionable Products have `eligible = false`, or no actionable Product
   exists).
@@ -556,7 +556,9 @@ A track is **resolution-complete** when any of:
 A track in `ANALYSIS` is never resolution-complete.
 
 The gate observes affectedness, derived actionability, Product eligibility, and
-Product `released_at` exactly as listed above. Track `delivery_status` is not an
+Product `release_evidence` exactly as listed above. A Product whose release
+evidence is the codestream GA project has no `released_at`; the gate never
+tests `released_at`. Track `delivery_status` is not an
 input to this gate or to the Analyzed gate. It records independent maintenance
 pipeline evidence and may be projected alongside gate-relevant fields without
 constraining them.
@@ -565,9 +567,11 @@ For a Ticket with a CVE, clause (b) uses universal quantification over
 actionable eligible Products. If a `FIXED` track has no actionable eligible
 Products, the publication condition is vacuously true. For a Ticket without a
 CVE, `FIXED` itself is the available source-fix confirmation and the track is
-resolution-complete regardless of Product `released_at`. This exception never
-writes or fabricates publication evidence: every `released_at` remains `NULL`
-until its owning detector establishes a real advisory. Associating a CVE later
+resolution-complete regardless of Product release evidence. This exception
+never writes or fabricates publication evidence: every `release_evidence`
+remains `NULL` until its owning detector establishes real evidence
+(`docs/features/packages/ibs-product-release-detection.md`, Release Evidence).
+Associating a CVE later
 immediately restores the ordinary publication condition and may regress the
 Ticket until every then-actionable eligible Product is confirmed released.
 
@@ -691,7 +695,7 @@ final reconciliation boundary:
 | CVE severity, canonical-SUSE presence, and CVSS-originated automatic eligibility | CVSS mutation/default-version chains in `ticket_mutations` | The owning chain, at most once after all effective Product changes |
 | Track affectedness | `package_service.set_track_status()` | The same function after an effective change |
 | Product eligibility override or automatic Product-originated recalculation | `package_service` | The owning package mutation after all Product changes |
-| Product `released_at` | `package_service.set_product_released_at()` | The same function after the first effective release observation |
+| Product `release_evidence` | `package_service.record_product_release()` | The same function after the first effective release observation |
 | Package, track, or Product direct exclusion/restoration | `package_service` | The same direct-marker mutation using its one evaluation date |
 | Package-tree creation | `package_service.add_package_records()` | The same function when at least one package-tree record is created |
 | Lifecycle-derived actionability or passage of the UTC date | `package_service.reconcile_lifecycle_actionability_for_ticket()` | One reconciliation for the selected gate-zone Ticket |
@@ -1251,7 +1255,7 @@ features behave differently:
 | Priority | Automatic value uses `severity_manual` with no exploitation evidence (`NULL` while `severity_manual` is unset); the manual override applies normally |
 | Remediation deadlines | Due dates use `severity_manual` (the 30-day tier while it is unset); track `triage` milestones apply, while later milestones are `null` because delivery and release evidence is not observable (see [ticket-deadlines.md](ticket-deadlines.md#observability-of-later-phases)); the Ticket `current_phase` is therefore `null` while the Ticket is `Analyzed` with an actionable track (see [ticket-deadlines.md](ticket-deadlines.md#ticket-current-phase)) |
 | Release tracking (track) | Not applicable — track-level detection relies on CVE-ID in IBS diffs |
-| Release tracking (product) | Not applicable — product-level detection relies on CVE-ID in `updateinfo.xml` |
+| Release tracking (product) | Not applicable — product-level detection relies on the CVE-ID in `updateinfo.xml` advisories and in IBS source diffs |
 | CVE rejection handling | Not applicable — no CVE means no `cve_state` changes |
 | CVE rejection revert handling | Not applicable |
 | Ignore reason `cve_rejected` | Not applicable — Ignore Ticket rejects it with `409 TICKET_CVE_NOT_REJECTED` |
@@ -1263,7 +1267,7 @@ normally. An authorized acting user can set affectedness statuses and the ticket
 progress through the full lifecycle. A caller with `manage_packages` may set a
 track to `FIXED` from any affectedness state while the locked-current Ticket is
 CVE-less; `admin_ticket_ops` may do so for any Ticket. On a CVE-less Ticket,
-an actionable `FIXED` track is resolution-complete without `released_at`.
+an actionable `FIXED` track is resolution-complete without release evidence.
 Sentinel does not invent release evidence. Associating a CVE later restores the
 ordinary CVE-backed publication gate and may regress the Ticket.
 
@@ -1762,7 +1766,8 @@ ascending Unicode code point of `cwe_id`:
 | `is_eligible_override` | boolean | `true` if an authorized acting user manually set eligibility |
 | `eligibility_override_by` | UserSummary \| null | Current profile of the user who set the current eligibility override, including `active = false` when deactivated; `null` when `is_eligible_override` is `false`. See `docs/features/packages/package-model.md` (Override Model) |
 | `eligibility_override_at` | datetime \| null | When the current eligibility override was set (UTC): the time of the change that set its current value, equal to the `created_at` of that change's `product_eligibility_changed` event; `null` when `is_eligible_override` is `false` |
-| `released_at` | datetime \| null | Authoritative issued time of the validated stable security advisory that established Product release, serialized in UTC; `null` until confirmed |
+| `release_evidence` | string \| null | Evidence that established that the fix reached the Product: `advisory` (a validated stable security advisory in the Product's repositories names the CVE), `track_release` (a release of the track that carries the fix reached the Product's repositories), or `codestream_ga` (the track's GA project already contains the fix); `null` while no evidence is established, which does not prove that the Product lacks the fix. See `docs/features/packages/ibs-product-release-detection.md` (Release Evidence) |
+| `released_at` | datetime \| null | UTC time of the release evidence: the advisory issued time for `advisory`, the acceptance time of the delivering release request for `track_release`; `null` for `codestream_ga`, which has no time, and while `release_evidence` is `null`. Test `release_evidence`, not this field, to tell whether the Product is released |
 | `lifecycle_phase` | string \| null | Current Product lifecycle phase for the response's UTC evaluation date |
 | `deleted_at` | datetime \| null | Direct manual-exclusion timestamp |
 | `actionable` | boolean | Whether the Product currently participates in operational decisions |

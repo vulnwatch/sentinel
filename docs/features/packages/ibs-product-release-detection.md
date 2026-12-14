@@ -2,14 +2,18 @@
 
 ## Purpose
 
-Detect when a security fix for an existing Ticket package occurrence is
-published in an IBS Product repository. The detector validates RPM repository
-metadata and stable security advisories, then records the advisory-issued UTC
-time in `TicketPackageProduct.released_at`.
+Detect when a security fix for an existing Ticket package occurrence has
+reached an IBS Product. The detector records which evidence established the
+release in `TicketPackageProduct.release_evidence` and, when the evidence has a
+time, that UTC time in `TicketPackageProduct.released_at`. It accepts three
+kinds of evidence ([Release Evidence](#release-evidence)): a validated stable
+security advisory, a release of the package's IBS track that reached the
+Product, and the track's GA project.
 
 This is Product-level factual reconciliation. It does not discover CVEs,
 Tickets, packages, tracks, or Products, and it does not infer affectedness or
-eligibility. Track-level source reconciliation is defined in
+eligibility. It reads IBS evidence itself and never consumes track affectedness
+or `delivery_status`. Track-level source reconciliation is defined in
 `ibs-track-release-detection.md`.
 
 ## Scope
@@ -17,7 +21,7 @@ eligibility. Track-level source reconciliation is defined in
 The reconciliation unit is one existing `TicketPackageProduct` occurrence. An
 occurrence is selected when all of the following are true:
 
-- `released_at IS NULL`;
+- `release_evidence IS NULL`;
 - its parent `TicketPackageTrack.workflow_type` is `ibs`;
 - its parent Ticket is active (`New`, `Analysis`, or `Analyzed`); and
 - the Ticket has a CVE.
@@ -32,16 +36,46 @@ Completion is per occurrence, not per Product, repository, package name, or
 Ticket. A match for one occurrence never suppresses processing of another
 unreleased occurrence, including a sibling package below the same Product.
 
+## Release Evidence
+
+The detector records exactly one kind of evidence for an occurrence:
+
+| Evidence | `release_evidence` | `released_at` | Defined in |
+|---|---|---|---|
+| A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | [Source Authority](#source-authority) to [Exact Source-Package Match](#exact-source-package-match) |
+| A release of the track whose source contains the Ticket CVE reached a repository of the Product, and the Product's last build from the track still carries the CVE | `track_release` | Acceptance time of the first release of the Product's latest unbroken run of such builds | [Track Release Evidence](#track-release-evidence) |
+| The track's GA project contains the Ticket CVE, and the Product received no build of the package from the track without it | `codestream_ga` | `NULL` | [Codestream GA Evidence](#codestream-ga-evidence) |
+
+The advisory evidence is evaluated first. An occurrence reaches the IBS
+evidence only after its advisory evidence completed without a match: every
+current and historical repository produced a complete outcome. An occurrence
+whose advisory evaluation is incomplete fails for the invocation and receives
+no IBS evaluation, because a later IBS result could record a later time than an
+advisory that the incomplete repository holds. An advisory match takes
+precedence and keeps its issued time even when a track release delivered the
+fix earlier. The track release and GA evidence share one decision
+([Track Release Decision](#track-release-decision)), which records
+`codestream_ga` rather than `track_release` when the Product has carried the
+fix since its GA build.
+
+`release_evidence IS NULL` means only that no evidence has been established.
+It never proves that the Product lacks the fix: the Product may have received
+it in a way that none of the three kinds observes
+([Accepted Limitations](#accepted-limitations)).
+
 ## Source Authority
 
-The detector uses the `ProductRepository` associations retained by the Product
-catalog and the RPM `repomd.xml` and `updateinfo.xml.gz` resources they identify.
-It does not query the SMELT maintained-package endpoint during release
-detection. That endpoint describes current package topology and could exclude a
-historical repository that still contains the authoritative advisory.
+The advisory evidence uses the `ProductRepository` associations retained by
+the Product catalog and the RPM `repomd.xml` and `updateinfo.xml.gz` resources
+they identify. The track and GA evidence use the authenticated IBS API
+operations of [Track Release Evidence](#track-release-evidence) and the same
+`ProductRepository` associations. The detector does not query the SMELT
+maintained-package endpoint during release detection. That endpoint describes
+current package topology and could exclude a historical repository that still
+contains the authoritative advisory.
 
-A Product release candidate is authoritative only when all of these conditions
-hold:
+An advisory release candidate is authoritative only when all of these
+conditions hold:
 
 1. the repository and metadata snapshot pass every path, HTTP, integrity,
    resource, gzip, and XML validation in this specification;
@@ -81,7 +115,11 @@ Repository requests use the combined TLS trust store from `networking.md`.
 Product-repository downloads are anonymous. The detector never sends
 `IBS_USERNAME`, `IBS_SSH_PRIVATE_KEY`, a signature derived from it, an IBS API
 session cookie, an `Authorization` header, or another credential to the
-configured base or to a redirect target.
+configured base or to a redirect target. The track and GA evidence use a
+separate `IBSClient` instance, which authenticates only to the `IBS_API_URL`
+origin (`../integrations/ibs-integration.md`, Origins and Authentication); the
+download client and the IBS API client share no credential, cookie, or
+connection.
 
 ### Repository qualification and URL construction
 
@@ -122,7 +160,8 @@ Absolute URLs and normalized alternatives are rejected rather than repaired.
 
 ## Repository Traversal
 
-For each occurrence, traverse eligible repositories in two tiers:
+For the advisory evidence of each occurrence, traverse eligible repositories
+in two tiers:
 
 1. associations whose `catalog_last_seen_at` belongs to the latest complete
    Product catalog snapshot; then
@@ -155,8 +194,12 @@ Repository outcomes affect traversal as follows:
 | HTTP 404 for `repomd.xml` | Repository is a successful non-match; continue |
 | Valid `repomd.xml` with no updateinfo entry | Repository is a successful non-match; continue |
 | Valid updateinfo snapshot with no matching authoritative advisory | Continue |
-| Valid match | Complete this occurrence and stop its traversal |
-| Transport failure, timeout, 403, other non-success response, unsafe redirect/path, malformed metadata, integrity failure, resource-limit failure, gzip failure, or XML failure | Mark the occurrence incomplete; do not treat a lower-priority repository as definitive |
+| Valid match | Complete this occurrence with advisory evidence and stop its traversal |
+| Transport failure, timeout, 403, other non-success response, unsafe redirect/path, malformed metadata, integrity failure, resource-limit failure, gzip failure, or XML failure | Mark the occurrence incomplete; do not treat a lower-priority repository as definitive, and do not evaluate its IBS evidence |
+
+When every current and historical repository completes without a match, the
+advisory evidence of the occurrence is a complete no-match and the occurrence
+continues with [Track Release Evidence](#track-release-evidence).
 
 An absent repository or updateinfo entry is not interpreted as Product
 lifecycle, deprecation, or access-policy evidence.
@@ -166,9 +209,9 @@ invocation; neither later repositories in the same tier nor the historical tier
 may produce a mutation. A persistently failing higher-priority repository can
 therefore defer the occurrence indefinitely until that repository produces a
 complete outcome. This conservative availability trade-off is accepted because
-`released_at` is irreversible. It is observable through occurrence failures and
-`FetcherRun` history; there is no timeout-based downgrade, operator override,
-or persisted failure counter.
+recorded release evidence is irreversible. It is observable through occurrence
+failures and `FetcherRun` history; there is no timeout-based downgrade,
+operator override, or persisted failure counter.
 
 ## HTTP and Redirect Contract
 
@@ -389,6 +432,240 @@ selection, and `primary.xml` fallback are not used. The contract intentionally
 prefers a visible, retryable false negative over an irreversible false-positive
 release mutation.
 
+## Track Release Evidence
+
+A release of an IBS codestream package publishes the update of its incident to
+the repositories that the release request names, and each release contains
+every earlier fix of the package. A Product whose repositories received a build
+that carries the Ticket CVE therefore holds the fix even when no advisory in
+those repositories names the CVE: an advisory names only the CVEs of its own
+incident, and a release can skip a Product, which then receives the fix with a
+later release.
+
+### Applicability
+
+The track and GA evidence apply only to an occurrence whose advisory evidence
+completed without a match (Release Evidence). The detector groups these
+occurrences by **track source**: the IBS project of the parent
+`TicketPackageTrack.reference` (the codestream, `C` below) and the parent
+`TicketPackage.package_name` (the logical package, `L`). Occurrences of
+several Tickets and Products can share one track source and its IBS evidence;
+each keeps its own Ticket CVE (`X`), Product, and outcome.
+
+The **Product repositories** of an occurrence are the qualified names
+(Repository qualification and URL construction) of every current and retained
+historical `ProductRepository` association of its Product. Tiering does not
+apply: a release that reached any of them reached the Product. A Product
+without a qualified repository has no Product repository, so no release
+reaches it.
+
+A CVE is **present** in a source state when the issue set of the expanded
+source diff from the empty tree (`orev=0`) to that state contains an issue with
+`tracker="cve"`, `state` `added` or `changed`, and canonical `label` equal to
+`X`, under the issue rules of `ibs-track-release-detection.md` (Authoritative
+IBS Evidence). With `orev=0`, every reference of the state is `added`.
+
+### IBS Operations
+
+The track and GA evidence use these read-only `IBSClient` operations
+(`../integrations/ibs-integration.md`, Key API Operations), each authenticated
+to `IBS_API_URL`:
+
+| Operation | Purpose | Reused within one invocation per |
+|---|---|---|
+| Project Source Info of `C` | Current expanded `srcmd5` of `L`, and whether `L` is a package of `C` or inherited through its project link | `C`; one request may name every `L` of the invocation |
+| Source Diff with Issue Extraction, from `orev=0` | The CVEs present in one source state | Project, package, and source checksum |
+| Package Source History of `L` in `C` | Every revision of `L` in `C`, with its checksum and request number | Track source |
+| Release Request Collection Search | The accepted release requests of `L` into `C`, with their actions | Track source |
+| Request Point Detail | A request of the history that the collection does not contain | Request number |
+| Project Metadata | The GA project of a codestream, and whether a project is locked | Project |
+| Project Source Info of the GA project | Whether `L` is a self-contained package of the GA project | GA project |
+
+### Track Source
+
+1. When `C` does not start with `SUSE:`, every occurrence of the track source
+   fails with the bounded reason category `outside_suse_namespace`, and when
+   `C` or `L` is not an IBS name (`../integrations/ibs-integration.md`,
+   Request Point Detail), with `invalid_identity`, before any IBS request, as
+   in submission tracking (`ibs-submission-tracking.md`, Required Roots and
+   Structured Logs).
+2. Read the source info of `L` in `C`. A failed package result fails every
+   occurrence of the track source.
+3. When the valid result has an origin project, `L` is not a package of `C`: `C`
+   inherits it through its project link and has made no release of it. If the
+   origin project is the GA project of `C` (Codestream GA Evidence), each
+   occurrence is decided by Codestream GA Evidence alone; otherwise each
+   completes without evidence.
+4. Otherwise `L` is a package of `C`. An occurrence whose `X` is not present in
+   the current expanded `srcmd5` of `L` completes without evidence: the track
+   does not contain the fix now.
+5. For every other occurrence, read the complete source history of `L` in `C`
+   and the release request collection of the track source, and apply the
+   Track Release Decision.
+
+### Release Revisions
+
+A history revision of `L` in `C` is a **release revision** when its request is
+`accepted` and has a `maintenance_release` action that is **matching** for the
+logical package `L` and the codestream `C` under `ibs-submission-tracking.md`
+(Package and Codestream Identity): its source project is exactly
+`SUSE:Maintenance:{n}` and its target is exactly `{L}.{n}` in `C`. The detail
+of the request comes from the complete collection; a revision whose request
+number the collection does not contain is point-fetched
+(`../integrations/ibs-integration.md`, Request Point Detail), because a
+missing entry does not prove that no release exists. A revision is not a
+release revision when it has no request number, when the complete detail of
+its request is `declined`, `revoked`, `superseded`, or `deleted`, or when it is
+`accepted` without a matching action: it delivered no build, as a commit left
+by a failed acceptance and the revision that reverts it show
+(`../integrations/ibs-integration.md`, Package Source History). A request in
+`new` or `review` is an acceptance in progress: IBS writes the codestream
+revision before the request becomes `accepted`, so the evaluation is
+incomplete and a later run decides. A request with an **unresolved** action
+for `L` in `C` under the same section, or whose point detail is incomplete,
+also makes the evaluation incomplete. Classifying `J` needs every revision
+that carries a request number, so such an incomplete result fails every
+occurrence of the track source that reaches the Track Release Decision.
+Several revisions can carry one request number; each is a release revision of
+that request.
+
+The **reach** of a release revision is the set of target projects of every
+`maintenance_release` action of its request. A release publishes its update to
+each of them, and a target repository of a Product that ships `L` from `C`, as
+package resolution placed it, receives the build of `L` that `C` received. One
+request can also release other packages or other codestreams with the same
+targets (Accepted Limitations). A target project is compared with the Product
+repositories by exact, case-sensitive equality. The **acceptance time** of a
+release revision is the current-state time of its accepted request
+(`state/@when`), the time at which IBS executed the release; an accepted
+request never changes state again.
+
+### Track Release Decision
+
+For one occurrence, let `J` be the release revisions whose reach contains one
+of its Product repositories, in ascending revision order: the builds of `L`
+from `C` that the Product received.
+
+1. If `J` is empty, the occurrence records `codestream_ga` when Codestream GA
+   Evidence holds and otherwise completes without evidence.
+2. Otherwise let `m` be the last revision of `J`, the build that the Product
+   received last. If `X` is not present in `m`, the occurrence completes
+   without evidence.
+3. Otherwise let `k` be the earliest revision of `J` such that `X` is present
+   in `k` and in every later revision of `J`: the start of the Product's latest
+   unbroken run of builds that carry the fix.
+   - When `k` is the first revision of `J` and Codestream GA Evidence holds,
+     the occurrence records `codestream_ga`: the Product has carried the fix
+     since its GA build.
+   - Otherwise it records `track_release`, with `released_at` equal to the
+     acceptance time of `k` and the request number of `k` as audit context.
+
+Presence is evaluated only in revisions of `J`. A release that skipped the
+Product does not change the build that the Product holds, so a Product whose
+last build carries the fix is released even when a later release that it did
+not receive removed the reference, provided that a still later release
+restored it (Track Source, step 4). When a GA evaluation that step 3 needs is
+incomplete, the occurrence fails: recording `track_release` could record a
+time that the GA evidence precedes.
+
+### Codestream GA Evidence
+
+The **GA project** of `C` is the project to which the project metadata of `C`
+links. For an `:Update` codestream it is its GA project, and for a product
+update project the product's base project. GA evidence holds for `L` and `X`
+only when all of the following hold:
+
+1. the project metadata of `C` has exactly one link, and it names a `SUSE:`
+   project; zero or several links, or a link to any other project, mean that
+   `C` has no GA project;
+2. the project metadata of the GA project declares it locked, so that its
+   sources no longer change;
+3. the source info of `L` in the GA project is a valid result without an origin
+   project, a local link checksum (`lsrcmd5`), or a linked package: `L` is a
+   self-contained package of the GA project rather than one inherited from, or
+   linked to, a project that still changes; and
+4. `X` is present in the expanded `srcmd5` of that result.
+
+An unmet condition is a complete negative. An error-bearing source-info entry
+for `L` in the GA project is a negative too: it occurs for a package that the
+GA project neither contains nor inherits, and a self-contained package of a
+locked project has no link whose expansion could fail. A failed metadata,
+source-info, or diff request, a missing, duplicate, or otherwise invalid
+source-info entry, and a document-level failure make the GA evaluation
+incomplete.
+
+### IBS Evidence Outcomes
+
+| IBS result | Effect |
+|---|---|
+| Every result that the decision of an occurrence requires is complete | The occurrence records its evidence or completes without evidence as above |
+| A required result is incomplete: a transport failure, timeout, HTTP error, `IBSResponseDataError`, incomplete `RequestEvidenceResult`, `IBSCredentialsNotConfiguredError`, or `IBSAuthenticationError` | The occurrence fails for this invocation; no other evidence replaces the missing result |
+| The track source is outside the `SUSE:` namespace or not a valid identity (Track Source, step 1) | The occurrence fails for this invocation without an IBS request |
+
+A result fails only the occurrences whose decision requires it. A failure of
+one track source never fails another track source, and an occurrence that
+completed without evidence before the failed result was needed keeps its
+successful outcome.
+
+### Reuse and Cost
+
+Each IBS result is obtained at most once per reuse key within one invocation
+and reused by every occurrence that needs it. One track source with at least
+one remaining occurrence costs one source-history request and one collection
+request, its share of one source-info request per codestream, one issue-set
+request for the current state, and one for each distinct last build `m`. A
+revision whose request the collection lacks adds one point detail. A GA
+evaluation adds at most one metadata request per project and one source-info
+and one issue-set request per GA project and package. Only an occurrence that
+reaches step 3 of the Track Release Decision examines the earlier revisions of
+its `J`. An occurrence that records evidence then leaves the scope, while one
+that fails in step 3 repeats that examination on every run until it records
+evidence. A track source whose occurrences complete without evidence repeats
+only its constant cost on later runs.
+
+No IBS response, parsed document, or result is retained across invocations.
+
+### Accepted Limitations
+
+- **Fix through other repositories only.** A Product that received the fix only
+  through repositories that the Product catalog does not associate with it, such
+  as the module repositories of its General Support period, and no later build
+  of `L` from `C` in its own repositories, has no evidence. Its occurrence stays
+  without evidence and keeps the Ticket below `Resolved`.
+- **Inherited packages.** When `C` inherits `L` through its project link from
+  a project other than its GA project, such as the codestream of the preceding
+  service pack, the track source has no evidence, although releases of that
+  other codestream may reach the Product.
+- **Removed reference.** When the current source of `L` in `C` no longer
+  contains the Ticket CVE, the track source has no evidence, although a
+  Product's last build may still carry the fix.
+- **Package topology.** The track evidence relies on package resolution, which
+  placed the Product below `C` (`package-model.md`, SMELT Query for Package
+  Resolution): the build of `L` that a release of `C` publishes to the
+  Product's repositories is the build that the Product ships. A release
+  request that also releases another codestream or package publishes one
+  update to the union of their target repositories; a Product that the
+  catalog places below `C` and below another of those codestreams for `L` is
+  counted as receiving the build of `C`.
+- **Reference evidence.** Presence is the CVE reference of the package's
+  changes file, the evidence of track release detection.
+- **Advisory precedence per observation.** An advisory evaluated as a
+  complete no-match, for example because its repository metadata was not yet
+  published when the run read it, does not prevent track release or GA
+  evidence in the same run; an advisory published later never replaces the
+  recorded evidence.
+- **GA window.** Codestream GA Evidence does not examine the revisions of `C`
+  that did not reach the Product. A Product whose first build of `L` was made
+  from a revision of `C` that had dropped the reference, and that received no
+  later build, is treated as carrying the fix of the GA project.
+- **Unavailable history.** When IBS no longer serves a revision that a decision
+  requires, for example because it deleted the release package of a build, or
+  the request detail that a revision names, the occurrences that need it fail
+  on every run until the evidence returns.
+- **Time.** A `track_release` time is the acceptance time of the release that
+  delivered the fix to the Product's own repositories. The Product may have had
+  the fix earlier through other repositories. `codestream_ga` has no time.
+
 ## Reconciliation Boundary
 
 Periodic execution and per-Ticket catch-up apply the same system-only,
@@ -399,42 +676,61 @@ occurrence:
 
 | Outcome | Meaning |
 |---|---|
-| `updated` | This invocation changed `released_at` from NULL to the selected issued time |
-| `no_op` | The occurrence completed without mutation: no match, or concurrent work had already set it |
-| `failed` | Repository reconciliation or a pre-finalization local operation did not complete. Commit exception/ambiguity is a whole-invocation failure, not this outcome |
+| `updated` | This invocation recorded release evidence, changing `release_evidence` from NULL |
+| `no_op` | The occurrence completed without mutation: every applicable evidence completed without establishing the release, or concurrent work had already recorded it |
+| `failed` | Repository reconciliation, a required IBS result, or a pre-finalization local operation did not complete. Commit exception/ambiguity is a whole-invocation failure, not this outcome |
 
 The result ordering is not significant and is not persisted or exposed by an
 API. Repository results and parsed updateinfo documents are deduplicated by
 exact repository identity within one invocation and reused for all dependent
-occurrences. The required R1/R2 consistency fetches and one permitted restart
-do not violate this rule. No response body, parsed document, validator, cursor,
-or no-match result is retained across invocations in PostgreSQL, Redis, or the
-local filesystem.
+occurrences, and IBS results by the reuse keys of
+[IBS Operations](#ibs-operations). The required R1/R2 consistency fetches and
+one permitted restart do not violate this rule. No response body, parsed
+document, validator, cursor, or no-match result is retained across invocations
+in PostgreSQL, Redis, or the local filesystem.
 
 Candidate selection also retains the expected Ticket, package occurrence, and
 track occurrence for each Product occurrence. Together these values form the
 semantic locator passed to the package mutation boundary after I/O. Its concrete
 in-memory representation is an implementation choice.
 
-Known repository, advisory, scope-race, and pre-finalization per-occurrence
-database failures are converted to per-occurrence outcomes so siblings
-continue. Commit exception/ambiguity is excluded from this conversion.
+Known repository, advisory, IBS, scope-race, and pre-finalization
+per-occurrence database failures are converted to per-occurrence outcomes so
+siblings continue. Commit exception/ambiguity is excluded from this conversion.
 `SoftTimeLimitExceeded`, `MemoryError`, failure to enumerate a trustworthy
 candidate set, and unexpected failures that prevent trustworthy outcomes
 propagate to the workflow owner.
 
 ### Local mutation and concurrency
 
-All repository I/O, decompression, parsing, and candidate selection complete
-before any Ticket lock. Each matching occurrence is then an independent
-caller-owned transaction:
+External I/O never runs while a Ticket lock is held. One invocation has two
+evaluation stages:
+
+1. **Advisory stage.** The repository I/O, decompression, parsing, and
+   candidate selection of every selected occurrence complete before any Ticket
+   lock. Each occurrence with an advisory match is then an independent
+   transaction.
+2. **IBS stage.** The occurrences whose advisory evidence completed without a
+   match are evaluated one track source at a time, in ascending code-point
+   order of codestream and then package name. The IBS I/O of one track source
+   completes before the transactions of its occurrences that established
+   evidence, and those transactions complete before the IBS I/O of the next
+   track source begins.
+
+The outcomes of one track source therefore persist even when a later track
+source fails or the run ends at its time limit (Fetcher: Algorithm). Each
+occurrence that established evidence is an independent caller-owned
+transaction:
 
 1. reload the occurrence and lock its parent Ticket;
 2. verify its Ticket, CVE, package, Product, and IBS workflow scope still match
    the selected evidence;
-3. if `released_at` is already non-NULL, return a concurrent/idempotent no-op;
-4. otherwise call `package_service.set_product_released_at()` with the complete
-   semantic locator, selected UTC issued time, and advisory ID; and
+3. if `release_evidence` is already non-NULL, return a concurrent/idempotent
+   no-op;
+4. otherwise call `package_service.record_product_release()` with the complete
+   semantic locator and the evidence: for `advisory`, the selected UTC issued
+   time and advisory ID; for `track_release`, the acceptance time and request
+   number of the selected release; and for `codestream_ga`, the GA project; and
 5. flush the complete occurrence, commit once, and close the session.
 
 `package_service` is the only owner of the mutation, Ticket reconciliation, and
@@ -448,16 +744,16 @@ becomes `Resolved`, consistent with the operable-Ticket factual-update
 contract.
 
 Concurrent periodic, catch-up, or retry invocations serialize on the Ticket
-lock. Only the first effective NULL-to-timestamp change mutates or emits an
-event; later invocations receive the package service's `no_op` result and
-preserve the first committed timestamp. Irreversibility means that contemporaneous
-snapshots cannot replace the committed value.
+lock. Only the first effective recording of release evidence mutates or emits
+an event; later invocations receive the package service's `no_op` result and
+preserve the first committed evidence and time. Irreversibility means that
+contemporaneous snapshots cannot replace the committed values.
 
 After a successful commit, periodic execution records the occurrence's terminal
 and update metrics immediately, before any awaitable post-commit action;
 catch-up has no `FetcherRun` metric. The detector then closes the session,
 detaches, and attempts any Ticket convergence effect registered by
-`set_product_released_at()` before it begins the next occurrence. A
+`record_product_release()` before it begins the next occurrence. A
 `kombu.exceptions.OperationalError` follows the shared automatic best-effort
 policy in `ticket-service.md`: it is logged once and absorbed without changing
 the committed occurrence outcome or metrics.
@@ -467,21 +763,23 @@ nothing, records no terminal or update metric for that occurrence, and
 terminates the complete invocation rather than becoming a per-occurrence
 failure. After the database outcome is established, use the explicit complete
 Ticket rerun when the commit succeeded and publication was lost; a detector
-retry cannot republish an occurrence whose `released_at` is already committed.
+retry cannot republish an occurrence whose release evidence is already
+committed.
 
 ## Irreversibility, Audit, and Observability
 
-`released_at` irreversibility is defined by
-`package_service.set_product_released_at()`. The detector never attempts to
-clear or replace a committed value. Current non-stable advisories are ignored
-for new mutations.
+The irreversibility of `release_evidence` and `released_at` is defined by
+`package_service.record_product_release()`. The detector never attempts to
+clear or replace a committed value, and a later kind of evidence never replaces
+an earlier one. Current non-stable advisories are ignored for new mutations.
 
 An effective mutation emits exactly one system-attributed `product_released`
-event through `package_service`, with the selected issued time and advisory ID
-defined in `ticket-audit-log.md`. No-match, malformed or retracted advisory,
-repository failure, duplicate evidence, and idempotent/concurrent no-op outcomes
-create no Ticket audit event and no durable state. Audit history is never used
-as current release state.
+event through `package_service`, with the evidence, its time when it has one,
+and its audit context (advisory ID, release request number, or GA project)
+defined in `ticket-audit-log.md`. No-match, an evaluation without evidence,
+malformed or retracted advisory, repository or IBS failure, duplicate evidence,
+and idempotent/concurrent no-op outcomes create no Ticket audit event and no
+durable state. Audit history is never used as current release state.
 
 Operational logging is structured and bounded:
 
@@ -489,17 +787,22 @@ Operational logging is structured and bounded:
 |---|---|---|
 | `ibs_product_release_repository_failed` | WARNING | Once per failed repository validation per invocation; `repository`, `affected_occurrence_count`, `reason_category`, optional `http_status` |
 | `ibs_product_release_advisories_ignored` | WARNING | At most once per repository and reason category per invocation; `repository`, `reason_category`, `advisory_count` |
-| `ibs_product_release_occurrence_failed` | WARNING | At most once per selected failed occurrence per invocation; `ticket_package_product_id`, `ticket_id`, `fetcher_name`, `repository`, `reason_category` |
+| `ibs_product_release_track_source_failed` | WARNING | Once per track source and reason category per invocation whose IBS evaluation failed for at least one occurrence; `codestream` (only when it is a `SUSE:` project), `package_name`, `affected_occurrence_count`, `reason_category` |
+| `ibs_product_release_occurrence_failed` | WARNING | At most once per selected failed occurrence per invocation; `ticket_package_product_id`, `ticket_id`, `fetcher_name`, `repository` (the failed repository, or `null` for an IBS failure), `reason_category` |
 | `ibs_product_release_occurrence_stale` | WARNING | At most once per selected occurrence per invocation whose local transaction found the Ticket non-operable or the selected scope changed; `ticket_package_product_id`, `ticket_id`, `reason_category` |
 | `ibs_product_release_run_completed` | INFO | Once per periodic invocation, including an empty run, and once per catch-up invocation that selects at least one occurrence; selected, updated, no-match/no-op, and failed occurrence counts |
 
 `reason_category` is a bounded internal value. It distinguishes at least
 transport, timeout, HTTP status, redirect, unsafe path, content type, size,
 checksum, gzip, XML structure, resource limit, snapshot changed, malformed
-advisory, scope changed, Ticket not operable, and database/audit failure. Logs
-never include raw response bodies, XML text, advisory titles, unsafe source
-values, URLs containing configuration, credentials, or personal identifiers.
-Advisory IDs are included only in the service-owned audit event after full
+advisory, IBS credentials not configured, IBS authentication, IBS response
+data, incomplete IBS evidence, a track source outside the `SUSE:` namespace
+(`outside_suse_namespace`) or with an invalid identity (`invalid_identity`),
+scope changed, Ticket not operable, and database/audit failure. Logs never
+include raw response bodies, XML text, advisory titles, unsafe source values,
+URLs containing configuration, credentials, request creators or other actor
+data, or personal identifiers. Advisory IDs, release request numbers, and GA
+projects are included only in the service-owned audit event after full
 validation.
 
 ## Fetcher: `detect_ibs_product_releases`
@@ -509,15 +812,15 @@ validation.
 | Fetcher name | `detect_ibs_product_releases` |
 | Class name | `DetectIbsProductReleases` |
 | Base class | `BaseFetcher` |
-| Description | Reconcile unreleased active-Ticket IBS Product occurrences against validated updateinfo advisories |
+| Description | Reconcile unreleased active-Ticket IBS Product occurrences against validated updateinfo advisories, track releases, and codestream GA projects |
 | Schedule | Daily at 04:00 UTC (`0 4 * * *`) |
-| Source | Anonymous IBS Product download infrastructure (`IBS_DOWNLOAD_BASE_URL`) |
-| Scope | Unreleased Product occurrences below IBS tracks of active Tickets with a CVE; exclusion, eligibility, affectedness, delivery, EOL, and actionability do not narrow scope |
-| Auth | None |
+| Source | Anonymous IBS Product download infrastructure (`IBS_DOWNLOAD_BASE_URL`) and the IBS API (`IBS_API_URL`) |
+| Scope | Product occurrences without release evidence below IBS tracks of active Tickets with a CVE; exclusion, eligibility, affectedness, delivery, EOL, and actionability do not narrow scope |
+| Auth | None for repository downloads; SSH signature (dedicated IBS account) for the IBS API |
 | `participates_in_catch_up` | `True` — custom per-Ticket catch-up |
 | Custom settings | None |
-| HTTP read timeout | 120 seconds per request |
-| `default_request_delay` | 0 s — no rate limit is documented for the download front door (`docs/data-sources.md`, Fetcher Registry); see [Request Delay](#request-delay) |
+| HTTP read timeout | 120 seconds per repository download request; IBS API requests use the `IBSClient` timeouts (`../integrations/ibs-integration.md`, Service Layer) |
+| `default_request_delay` | 0 s — no rate limit is documented for the download front door or the IBS API (`docs/data-sources.md`, Fetcher Registry); see [Request Delay](#request-delay) |
 
 ### Algorithm
 
@@ -526,15 +829,22 @@ validation.
 1. Select and snapshot the occurrence IDs and source identities in [Scope](#scope).
 2. Build current and historical repository tiers and deterministic order for
    every occurrence.
-3. Reconcile occurrences under the shared repository, metadata, advisory,
-   source-match, and per-occurrence transaction contracts above, reusing each
-   validated repository result within the invocation.
-4. Commit or roll back each matching occurrence independently. Continue after
-   known pre-finalization per-occurrence failures; never mutate from a partial
-   repository parse. A commit exception/ambiguity or non-operational
-   post-commit publication exception terminates the invocation under the local
-   mutation contract above.
-5. Return normally after mixed outcomes. Periodic metrics were recorded per
+3. Advisory stage: reconcile occurrences under the shared repository,
+   metadata, advisory, source-match, and per-occurrence transaction contracts
+   above, reusing each validated repository result within the invocation.
+   Commit or roll back each matching occurrence independently.
+4. IBS stage: create one `IBSClient` for the invocation and evaluate the
+   occurrences whose advisory evidence completed without a match, one track
+   source at a time ([Local mutation and
+   concurrency](#local-mutation-and-concurrency)), under
+   [Track Release Evidence](#track-release-evidence). Commit or roll back each
+   occurrence that established evidence independently. Close the client before
+   the invocation ends, on every outcome.
+5. Continue after known pre-finalization per-occurrence failures; never mutate
+   from a partial repository parse or an incomplete IBS result. A commit
+   exception/ambiguity or non-operational post-commit publication exception
+   terminates the invocation under the local mutation contract above.
+6. Return normally after mixed outcomes. Periodic metrics were recorded per
    unit immediately after each successful commit or pre-finalization terminal
    failure. A whole-run failure that prevents trustworthy candidate enumeration
    or outcomes escapes to `BaseFetcher`.
@@ -543,57 +853,93 @@ This state-based complete scan is also first-run, re-enable, and long-gap
 recovery. It has no distinct backfill mode, cursor, temporal window, or
 persistent cache.
 
+A first run over many Tickets, such as after a bulk import, can need more IBS
+requests than one run's time limit allows. A run that reaches its soft time
+limit is finalized as `failure` with the sanitized timeout message of
+`docs/features/platform/fetcher-infrastructure.md` (`SoftTimeLimitExceeded`
+handling convention), and keeps every outcome committed before it: the
+advisory matches and the evidence of each completed track source, which then
+leave the scope. Every run repeats the complete advisory stage and the IBS
+stage from its first track source, and the track sources whose occurrences
+remain without evidence or fail are evaluated again in every run
+([Reuse and Cost](#reuse-and-cost)). A later run therefore reaches further
+only while that recurring work fits within the time limit; otherwise the
+track sources after the point where runs stop are reached only once an
+administrator raises `FetcherConfig.run_timeout` of this fetcher. Repeated
+soft-time-limit failures of this fetcher are the signal to do so. The detector
+does not rotate or budget its track sources.
+
 ### Request Delay
 
 The detector spaces every repository HTTP request under the generic
 request-delay contract ([fetcher-infrastructure.md, Request
 Delay](../platform/fetcher-infrastructure.md#request-delay)): each
 `repomd.xml` request, the updateinfo artifact request, its permitted redirect,
-and the requests of a consistency restart. Catch-up also applies the delay,
-with the class `default_request_delay`. Every wait precedes the first
-per-occurrence transaction, so none occurs while a Ticket lock is held.
+and the requests of a consistency restart. It spaces every IBS API request of
+the IBS stage under the same contract; one IBS operation, including its
+unsigned and signed attempts
+([ibs-integration.md, Request
+Authentication](../integrations/ibs-integration.md#request-authentication)), is
+one request. Catch-up also applies the delay, with the class
+`default_request_delay`. A request starts only after the preceding
+per-occurrence transaction has closed, so no wait occurs while a Ticket lock is
+held.
 
 ### Catch-Up
 
 `DetectIbsProductReleases.catch_up(ticket_id, session)` is a custom non-CVE
-catch-up under `fetcher-infrastructure.md`. The supplied session is used only to
-verify the Ticket and enumerate its unreleased Product occurrence IDs after
-package-tree re-resolution. Selection applies the complete [Scope](#scope),
-including the active-Ticket condition. A missing Ticket, a Ticket that is not
-active when catch-up starts, a Ticket without a CVE, or no relevant occurrence
-returns silently. A `Resolved` Ticket needs no catch-up: a later regression to
-an active status registers Ticket convergence, which runs catch-up again.
+catch-up under `fetcher-infrastructure.md`. The supplied session is used only
+to verify the Ticket and enumerate its Product occurrence IDs without release
+evidence after package-tree re-resolution. Selection applies the complete
+[Scope](#scope), including the active-Ticket condition. A missing Ticket, a
+Ticket that is not active when catch-up starts, a Ticket without a CVE, or no
+relevant occurrence returns silently. A `Resolved` Ticket needs no catch-up: a
+later regression to an active status registers Ticket convergence, which runs
+catch-up again.
 
 Catch-up applies the same current/historical repository tiers, complete
-validation, timestamp selection, per-invocation deduplication, and independent
-per-occurrence transactions as periodic execution, and separates consecutive
-repository requests by the class `default_request_delay`
-([Request Delay](#request-delay)). Advisories that predate the
-Ticket or Ticket convergence remain discoverable and retain their original issued
-time. Pre-finalization per-occurrence failures are logged and siblings continue.
-Partial success returns normally; when every selected occurrence fails,
-catch-up propagates according to the shared non-CVE `run_catch_up` contract by
-raising `FetcherError` with the sanitized message
+validation, timestamp selection, advisory and IBS stages, per-invocation
+deduplication, and independent per-occurrence transactions as periodic
+execution, with its own `IBSClient`, and separates consecutive repository and
+IBS requests by the class `default_request_delay`
+([Request Delay](#request-delay)). Advisories and track releases that predate
+the Ticket or Ticket convergence remain discoverable and retain their original
+times. Pre-finalization per-occurrence failures are logged and siblings
+continue. Partial success returns normally; when every selected occurrence
+fails, catch-up propagates according to the shared non-CVE `run_catch_up`
+contract by raising `FetcherError` with the sanitized message
 `"All {failed} IBS Product release occurrences failed"`. That exception is not
-retryable under `run_catch_up`: repository transport failures have already been
-classified per occurrence, and the daily fetcher retries every still-unreleased
-occurrence.
+retryable under `run_catch_up`: repository and IBS failures, including missing
+credentials and rejected authentication, have already been classified per
+occurrence, and the daily fetcher retries every occurrence still without
+release evidence.
 Commit exception/ambiguity and non-operational post-commit publication failure
 instead terminate the invocation under the local mutation contract. Concurrent
 catch-up and periodic execution are idempotent under the local mutation rules.
 
-The daily fetcher retries every still-unreleased failed occurrence. An
-administrator can accelerate a complete retry with the existing generic manual
-fetcher trigger. No detector-specific endpoint or durable catch-up progress
-state is introduced.
+The daily fetcher retries every failed occurrence still without release
+evidence. An administrator can accelerate a complete retry with the existing
+generic manual fetcher trigger. No detector-specific endpoint or durable
+catch-up progress state is introduced.
 
 ### Error Handling
 
 Shared transport retries apply before the detector classifies a request. Known
-repository and local failures produce the terminal occurrence behavior defined
-above. A failure in one shared repository is logged once at repository level
-and counts each dependent selected occurrence at most once, regardless of HTTP
-retry count, validation stage, or how many of its repositories were attempted.
+repository, IBS, and local failures produce the terminal occurrence behavior
+defined above. A failure in one shared repository is logged once at repository
+level, and a failure of the IBS evaluation of one track source once at track
+source level; each counts each dependent selected occurrence at most once,
+regardless of HTTP retry count, validation stage, or how many of its
+repositories or IBS requests were attempted.
+
+`IBSCredentialsNotConfiguredError` and `IBSAuthenticationError` are failures of
+the IBS result that raised them: they fail the occurrences whose decision
+requires that result, with the bounded reason categories `ibs_credentials` and
+the authentication reason (`unsupported_challenge` or `signature_rejected`).
+They never fail an occurrence that its advisory evidence already decided, and
+they are not negative observations. When the IBS API credentials are not
+configured, every occurrence that reaches the IBS stage fails without an HTTP
+request until an operator configures them (`docs/configuration.md`, IBS).
 
 If candidate enumeration fails, the fetcher raises `FetcherError` with the
 sanitized public message `"Failed to enumerate IBS Product release candidates"`.
@@ -608,12 +954,12 @@ occurrences into one unit.
 
 | Mapping | Exact behavior |
 |---|---|
-| Selected | Each distinct unreleased Product occurrence below an IBS track of an active Ticket with a CVE, once. |
-| Succeeded | `record_succeeded()` once for every terminal `updated` or `no_op` outcome. Successful no-ops include a complete valid no-match, an already-released concurrent race, duplicate evidence that changes no result, repeated idempotent work, and a stale/inapplicable scope race accepted by the local mutation contract. |
-| Failed | `record_failed()` once for every terminal `failed` occurrence whose repository reconciliation or pre-finalization local operation did not complete. One shared repository failure counts each dependent selected occurrence at most once. Commit exception/ambiguity produces no terminal metric. |
+| Selected | Each distinct Product occurrence without release evidence below an IBS track of an active Ticket with a CVE, once. |
+| Succeeded | `record_succeeded()` once for every terminal `updated` or `no_op` outcome. Successful no-ops include a complete evaluation without evidence, an already-released concurrent race, duplicate evidence that changes no result, repeated idempotent work, and a stale/inapplicable scope race accepted by the local mutation contract. |
+| Failed | `record_failed()` once for every terminal `failed` occurrence whose repository reconciliation, required IBS result, or pre-finalization local operation did not complete. One shared repository or track-source failure counts each dependent selected occurrence at most once. Commit exception/ambiguity produces no terminal metric. |
 | Created | Never; the detector creates no domain record. |
-| Updated | `record_updated()` once only for an occurrence effectively changed from `released_at = NULL` to the selected issued time by this invocation. |
-| Excluded before selection | Already-released occurrences, occurrences below non-IBS tracks, occurrences below inactive Tickets, and occurrences whose Ticket has no CVE do not enter the work scope. VA exclusion, Product lifecycle, EOL, eligibility, track affectedness, delivery, and actionability never exclude an otherwise selected occurrence. |
+| Updated | `record_updated()` once only for an occurrence whose release evidence this invocation effectively recorded, whatever its kind. |
+| Excluded before selection | Occurrences with release evidence, occurrences below non-IBS tracks, occurrences below inactive Tickets, and occurrences whose Ticket has no CVE do not enter the work scope. VA exclusion, Product lifecycle, EOL, eligibility, track affectedness, delivery, and actionability never exclude an otherwise selected occurrence. |
 
 Each selected occurrence with a terminal outcome records exactly one of
 succeeded or failed. Fetcher status follows the shared `BaseFetcher` precedence
@@ -624,8 +970,12 @@ produce `failure`, and no failures produce `success`, including an empty run.
 
 Implementation tests must cover:
 
-- exact active-Ticket, Ticket-CVE, unreleased, and IBS-workflow selection,
-  including excluded, EOL, ineligible, and final-track occurrences;
+- exact active-Ticket, Ticket-CVE, without-release-evidence, and IBS-workflow
+  selection, including excluded, EOL, ineligible, and final-track occurrences;
+- the evidence order: an advisory match without IBS requests, IBS evaluation
+  only after a complete advisory no-match, no IBS evaluation after an
+  incomplete repository, and advisory precedence over an earlier track
+  release;
 - current-first and historical-fallback traversal, deterministic suffixless and
   architecture ordering, lexical tiebreakers, and per-occurrence stop behavior;
 - one advisory matching multiple represented source packages without sibling
@@ -651,22 +1001,52 @@ Implementation tests must cover:
 - exact `src` and `nosrc` entry paths with hyphenated names, multiple NVRs,
   binary-entry exclusion, malformed attributes, path traversal, and exact
   case-sensitive package matching;
+- the track source: a codestream outside the `SUSE:` namespace and an invalid
+  identity failing without an IBS request, a package inherited through the
+  project link (GA only when the origin is the GA project), a current state
+  without the Ticket CVE, and a failed source-info result;
+- release revisions: exact incident, codestream, and `{package}.{incident}`
+  matching, revisions without a request number, a request absent from the
+  collection resolved by point detail as accepted, in progress (`new` or
+  `review`), closed without release, or incomplete, an unresolved action,
+  several revisions of one request, an incomplete collection, and an
+  incomplete or non-ascending history;
+- the reach: exact repository-name equality, current and historical
+  associations, a Product without a qualified repository, and a request that
+  reached only other Products;
+- the decision: no release revision with and without GA evidence, a last
+  build without the CVE, a reference removed and added again inside and outside
+  the Product's releases, a skipped release, the start of the unbroken run, GA
+  evidence when the run starts at the first build, an incomplete GA evaluation
+  in step 3, and the acceptance time and request number recorded;
+- GA evidence: zero, one, and several project links, a link outside the
+  `SUSE:` namespace, a locked and an unlocked GA project, a self-contained
+  package, a package inherited or linked through the GA project, link context
+  that is present but malformed, an error-bearing entry, and a missing CVE;
+- every IBS failure (transport, HTTP status, response data, incomplete result,
+  missing credentials, and rejected authentication) failing only the
+  occurrences that need the result, and one track source failure leaving other
+  track sources unaffected;
+- per-track-source transactions: committed outcomes surviving a later failure
+  or soft time limit, no IBS request while a Ticket lock is held, and one
+  `IBSClient` per invocation closed on every outcome;
 - one independent transaction per occurrence, mutation/audit/reconciliation
   atomicity, rollback for pre-finalization failures, active-to-inactive races,
-  and concurrent first-write idempotency;
+  and concurrent first-write idempotency for every kind of evidence;
 - flush before commit; commit exception/ambiguity as a whole-invocation failure
   with no terminal/effect metric for that occurrence; and post-commit
   convergence publication with broker-operational absorption and
   non-operational propagation without reclassification;
-- per-invocation repository reuse without cross-run cache, cursor, Redis, or
-  filesystem state;
+- per-invocation repository and IBS result reuse without cross-run cache,
+  cursor, Redis, or filesystem state;
 - the request delay: no wait before the first repository request, the run's
-  `request_delay` before every later request of a periodic run, including a
-  redirect and a consistency restart, the class `default_request_delay` in
-  catch-up, no wait for a zero delay, and every wait before the first
-  per-occurrence transaction;
+  `request_delay` before every later repository or IBS request of a periodic
+  run, including a redirect and a consistency restart, the class
+  `default_request_delay` in catch-up, no wait for a zero delay, and no wait
+  while a Ticket lock is held;
 - periodic and catch-up partial/all-failed outcomes, exact metrics and inherited
-  run statuses;
+  run statuses, including a run that reaches its soft time limit during the
+  IBS stage;
 - updated, no-match, concurrent already-released, stale/inapplicable, failed,
   and empty-run outcomes with exact succeeded, failed, created, and updated
   counters; and
@@ -675,10 +1055,12 @@ Implementation tests must cover:
 
 Contract tests use sanitized representative fixtures captured from a live
 verification of current, historical, suffixless, architecture-specific, LTSS,
-ESPOS, source/debug, non-RPM, absent, and no-updateinfo repositories (see
-External Contract Verification Status for re-verification). Hostile malformed
-upstream payloads, and any specified failure shape that no live fixture
-represents, are exercised through synthetic fixtures.
+ESPOS, source/debug, non-RPM, absent, and no-updateinfo repositories, and of
+the IBS project metadata, source info, source history, historical issue sets,
+and release request collections of the track evidence (see External Contract
+Verification Status for re-verification). Hostile malformed upstream payloads,
+and any specified failure shape that no live fixture represents, are exercised
+through synthetic fixtures.
 
 ## External Contract Verification Status
 
@@ -710,6 +1092,35 @@ advisories with an empty `references`; and conflicting duplicate advisory IDs
 in legacy repositories. Each yields the repository failure, non-match, or
 ignored-advisory outcome defined above.
 
+Sanitized read-only verification on 2026-12-14, against the IBS API, the
+download front door, SMELT, and the SUSE CSAF VEX documents, established the
+track and GA evidence. Request numbers, checksums, and actor fields were not
+recorded in the repository.
+
+- **Missing advisories.** After the end of General Support, SMELT lists only
+  the LTSS and SAP Products as targets of a service-pack codestream, and their
+  repositories hold no advisory for the fixes released during General Support.
+  A codestream's GA project can already contain a fix that no advisory of its
+  Products names. A release of lower severity can skip the LTSS Products, which
+  then receive the fix with a later release whose advisory does not name it; the
+  changelog of the RPM delivered to such a Product contains the fix while the
+  CSAF VEX documents list the Product as affected.
+- **IBS operations.** The shapes of the project metadata, source-info link
+  context, release request collection, and historical issue sets are recorded
+  in `../integrations/ibs-integration.md` (Product-Release Contract
+  Verification Status). Within one codestream history, a CVE reference was
+  removed and added again in a later release, and a few release requests
+  released several packages or codestreams to one set of target repositories.
+- **Validation.** For every Product of three packages of one SLE 15 SP4
+  codestream, the decision of [Track Release Decision](#track-release-decision)
+  agreed with the changelog of the newest RPM delivered to the Product wherever
+  that changelog covered the CVE: 1,212 Product and CVE pairs holding the fix,
+  of which advisory evidence alone recognized 1,014, and 14 pairs without it,
+  none released. The RPM changelog of the kernel covers too short a period to
+  serve as this check. For one 2020 kernel CVE, all 34 Products of the 11
+  tracks whose source contains it were released, through the GA project or the
+  first release that reached their LTSS repositories.
+
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a
 consumer of these responses freshly verifies representative live responses and
@@ -727,12 +1138,19 @@ consumer changes; it does not authorize fallback behavior.
 - `docs/features/packages/package-service.md` — sole release mutation and audit
   owner
 - `docs/features/integrations/ibs-integration.md` — anonymous Product repository
-  download boundary
+  download boundary, IBS API authentication, and the IBS operations of the
+  track and GA evidence
+- `docs/features/packages/ibs-track-release-detection.md` — CVE issue evidence
+  rules
+- `docs/features/packages/ibs-submission-tracking.md` — package and codestream
+  identity of release actions
 - `docs/features/platform/networking.md` — shared HTTP/TLS defaults and narrow
   redirect exception
 - `docs/features/platform/fetcher-infrastructure.md` — BaseFetcher lifecycle,
   metrics, status, and catch-up
 - `docs/features/tickets/ticket-audit-log.md` — `product_released` event payload
-- `docs/data-model.md` — `TicketPackageProduct.released_at`
+- `docs/data-model.md` — `TicketPackageProduct.release_evidence` and
+  `released_at`
 - `docs/data-sources.md` — IBS source and fetcher registry
-- `docs/configuration.md` — `IBS_DOWNLOAD_BASE_URL` operator reference
+- `docs/configuration.md` — `IBS_DOWNLOAD_BASE_URL` and IBS API credential
+  operator reference

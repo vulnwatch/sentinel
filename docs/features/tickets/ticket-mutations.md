@@ -626,7 +626,7 @@ create, update, or delete may assign. Trusted external ingestion and
 default-version recalculation are system actions and never assign.
 
 Package-centric gate-relevant mutations (`set_track_status`,
-`set_product_eligibility`, `set_product_released_at`,
+`set_product_eligibility`, `record_product_release`,
 `add_package_records`, soft-delete/restore for packages, tracks, and
 products) have been moved to `package_service` — see
 `docs/features/packages/package-service.md`.

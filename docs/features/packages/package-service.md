@@ -208,7 +208,7 @@ pre-lock snapshots.
 
 Each user-facing function below follows the same pattern unless its section
 states a narrower no-op or system-derived-metadata exception. System-only
-operations such as `set_track_delivery_status()`, `set_product_released_at()`, and
+operations such as `set_track_delivery_status()`, `record_product_release()`, and
 `recalculate_product_eligibility_for_ticket()` omit auto-assignment as stated
 in their sections. `add_package_records()` also omits assignment and
 reconciliation when maintainership associations are its only mutation.
@@ -427,11 +427,12 @@ user attribution because it creates no audit event.
 
 ---
 
-### `set_product_released_at()`
+### `record_product_release()`
 
-Sets the `released_at` timestamp on a `TicketPackageProduct` record when
-product release detection confirms the fix in the product's update
-repository.
+Records the release evidence of a `TicketPackageProduct` record, and its time
+when the evidence has one, when product release detection establishes that the
+fix reached the product (`ibs-product-release-detection.md`, Release
+Evidence).
 
 **Parameters**:
 
@@ -442,11 +443,18 @@ repository.
 | `package_id` | `UUID` | Yes | Declared parent TicketPackage |
 | `track_id` | `UUID` | Yes | Declared parent TicketPackageTrack |
 | `ticket_package_product_id` | `UUID` | Yes | TicketPackageProduct to modify |
-| `released_at` | `datetime` | Yes | Advisory issued date (UTC) |
-| `advisory_id` | `str` | Yes | Advisory identifier (e.g., `SUSE-SU-2025:1234-1`) |
+| `evidence` | `ProductReleaseEvidence` | Yes | `advisory`, `track_release`, or `codestream_ga` |
+| `released_at` | `datetime \| None` | Yes | Timezone-aware UTC time of the evidence: the advisory issued time for `advisory`, the release request acceptance time for `track_release`; `None` for `codestream_ga` |
+| `advisory_id` | `str \| None` | No | Advisory identifier (e.g., `SUSE-SU-2025:1234-1`); required for `advisory` and `None` otherwise |
+| `release_request_number` | `int \| None` | No | Positive number of the delivering IBS release request; required for `track_release` and `None` otherwise |
+| `ga_project` | `str \| None` | No | IBS GA project whose source contains the fix; required for `codestream_ga` and `None` otherwise |
 
 **Preconditions**:
 
+- The evidence arguments are coherent as the parameter table states:
+  `released_at` is aware for `advisory` and `track_release` and `None` for
+  `codestream_ga`, and exactly the context argument of the evidence is set.
+  Otherwise raise `ValueError` before any database operation
 - Parent ticket must be operable (`ensure_ticket_operable`) — release
   detection does NOT apply to non-operable tickets (Ignored or
   Duplicated)
@@ -464,24 +472,29 @@ repository.
 2. Call `ensure_ticket_operable(ticket)`
 3. Reload and validate the complete package/track/Product path (no `deleted_at`
    filter — soft-deleted products are included)
-4. If `released_at` is already set, return `no_op` (release confirmation
-   is irreversible; see below)
-5. Set `TicketPackageProduct.released_at` to the provided value
+4. If `release_evidence` is already set, return `no_op` (release
+   confirmation is irreversible; see below)
+5. Set `TicketPackageProduct.release_evidence` to `evidence` and
+   `released_at` to the provided value
 6. Create `TicketAuditEvent` (`product_released`, `user_id = NULL`)
    with `new_value` equal to the `released_at` timestamp in UTC ISO 8601
-   format and with the event-time Product subject plus `advisory_id` in
-   `detail`, as defined in `ticket-audit-log.md`
+   format, or `NULL` for `codestream_ga`, and with the event-time Product
+   subject, `evidence`, and the context argument of the evidence in `detail`,
+   as defined in `ticket-audit-log.md`
 7. Call `reconcile_ticket_status()`
 8. Flush and return `changed` with the updated product
 
 **TicketAuditEvent**: `product_released`
 
-**Idempotency**: no-op if `released_at` is already set (step 4).
+**Idempotency**: no-op if `release_evidence` is already set (step 4), whatever
+the evidence and time of the later call.
 
-**Irreversibility**: once set, `released_at` cannot be cleared or modified.
-The value records a stable security advisory-issued time that passed the
-complete validation contract at observation time. A later advisory retraction,
-correction, disappearance, repository failure, or no-match does not reverse or
+**Irreversibility**: once set, `release_evidence` and `released_at` cannot be
+cleared or modified, and a later kind of evidence never replaces an earlier
+one. The values record evidence that passed the complete validation contract
+of `ibs-product-release-detection.md` at observation time. A later advisory
+retraction, correction, or disappearance, a later release that removes the CVE
+reference, a repository or IBS failure, or a no-match does not reverse or
 replace that accepted factual observation. Soft-deletion remains an independent
 manual exclusion decision and is not a release-correction mechanism.
 
@@ -490,19 +503,20 @@ loader, which confirms a fictional release in place of that detection
 (`docs/features/platform/example-dataset.md`). `acting_user_id` is always
 `None`; auto-assignment does not apply.
 
-**Product-release composition**: the detector completes repository I/O,
-integrity validation, parsing, matching, and timestamp selection before this
-function acquires the Ticket lock. Each `TicketPackageProduct` occurrence uses
-one caller-owned transaction. If concurrent work already set `released_at`, the
-later call is an idempotent no-op and does not replace the value, reconcile the
-Ticket, or create another event. Only an effective NULL-to-timestamp change
+**Product-release composition**: the detector completes repository and IBS
+I/O, integrity validation, parsing, matching, and evidence selection before
+this function acquires the Ticket lock. Each `TicketPackageProduct` occurrence
+uses one caller-owned transaction. If concurrent work already recorded release
+evidence, the later call is an idempotent no-op and does not replace it,
+reconcile the Ticket, or create another event. Only an effective recording
 creates `product_released` and invokes Ticket reconciliation. After the caller
 flushes and commits that complete occurrence and closes its session, the
 release-detection owner drains any Ticket convergence effect under
 `ticket-service.md` (Publication policies); this service never publishes while
 holding the Ticket lock.
 
-**Exceptions**: declared-path lookup raises `TicketNotFoundError`,
+**Exceptions**: incoherent evidence arguments raise `ValueError` before any
+database operation; declared-path lookup raises `TicketNotFoundError`,
 `PackageNotFoundError`, `TrackNotFoundError`, or `ProductNotFoundError`;
 operability, database, audit, and reconciliation failures propagate and roll
 back the caller-owned transaction.
@@ -1670,7 +1684,7 @@ implementation choice.
    `docs/features/tickets/ticket-deadlines.md`, using the Ticket's
    `created_at`, resolved severity, status, Coordinated Release Date, and CVE
    presence, the track's persisted affectedness, delivery, actionability,
-   actionable eligible Products and their `released_at`, correlated
+   actionable eligible Products and their `release_evidence`, correlated
    release-request evidence, and the supplied evaluation instant (composed Ticket-detail use passes the
    instant captured by `get_ticket_detail()`). All inputs come from the same coherent observation, and evidence is
    loaded without per-track or per-Product N+1 queries
@@ -1948,9 +1962,9 @@ retries must serialize or conditionally advance the checkpoint so a stale
 worker cannot overwrite a newer accepted source state.
 
 Product release detection likewise serializes concurrent first writes under
-the Ticket lock. Once one transaction sets a Product occurrence's
-`released_at`, every concurrent or repeated caller observes an irreversible
-no-op and cannot replace the selected advisory time.
+the Ticket lock. Once one transaction records a Product occurrence's release
+evidence, every concurrent or repeated caller observes an irreversible no-op
+and cannot replace the recorded evidence or time.
 
 Exclusion, restoration, public addition, and internal re-resolution on the same
 Ticket use the same serialization boundary. In addition to the direct-marker
@@ -2016,7 +2030,7 @@ actionability, which have different semantics:
 Non-operable tickets (Ignored or Duplicated) MUST NOT receive ordinary package
 mutations. `ensure_ticket_operable(ticket)` enforces this for every
 independently invoked mutation function in this module (including
-`set_product_released_at`). The synchronous manual-zone-exit boundary is not an
+`record_product_release`). The synchronous manual-zone-exit boundary is not an
 ordinary mutation on a manual-zone Ticket: `ticket_service` first validates the
 exact source status under lock and sets the `Analysis` floor before invoking
 it. Automated callers (release detection
@@ -2037,7 +2051,7 @@ Exclusion and actionability control participation in decision-making, not
 whether factual state can be updated within the applicable scope.
 
 Mutation functions (`set_track_status`, `set_track_delivery_status`,
-`set_product_eligibility`, `set_product_released_at`) do NOT require
+`set_product_eligibility`, `record_product_release`) do NOT require
 child-record `deleted_at IS NULL` as a precondition. This ensures that
 manually excluded and EOL records remain current with reality, enabling accurate
 re-evaluation if a marker is restored or lifecycle data changes.
@@ -2150,8 +2164,8 @@ transitions. The test must cover:
   `ticket_package_product_id` as the package-tree occurrence
 - **Human-readable Product audit subjects**: every Product event persists the
   event-time Product name and CPE with package and track context; release
-  events preserve the actual `released_at`, and authorized-user eligibility events
-  distinguish override set, change, and clear actions
+  events preserve the actual evidence and `released_at`, and authorized-user
+  eligibility events distinguish override set, change, and clear actions
 - **Exclusion/restore actor and rollback**: a null actor raises `ValueError`
   before every database operation; successful direct-marker changes create
   exactly one event with the acting user and exact old/new/detail payload;
@@ -2181,11 +2195,15 @@ transitions. The test must cover:
   outcomes are no-ops; final-state races permit checkpoint advancement;
   rejected system targets fail the workflow unit and retain the checkpoint;
   independent sessions verify concurrent checkpoint anti-regression
-- **Product release composition**: verify repository I/O and complete metadata
-  validation occur before the Ticket lock; an effective release timestamp, its
-  one service-owned event, and Ticket reconciliation commit atomically; local
-  failure rolls back all three; and concurrent or repeated calls preserve the
-  first committed timestamp without another event or reconciliation
+- **Product release composition**: verify repository and IBS I/O and complete
+  validation occur before the Ticket lock; incoherent evidence arguments raise
+  `ValueError` before any database operation; effective release evidence and
+  its time, its one service-owned event, and Ticket reconciliation commit
+  atomically for each kind of evidence; local failure rolls back all three; and
+  concurrent or repeated calls, with the same or another evidence, preserve the
+  first committed evidence and time without another event or reconciliation;
+  a `codestream_ga` recording with `released_at = NULL` satisfies clause (b)
+  of the Resolved gate and resolves the Ticket
 - **Delivery mutation composition**: verify every approved transition, an
   unchanged no-op, rejection of direct `PENDING → RELEASED` and every change
   out of `RELEASED`, two-step atomic advancement from `PENDING` to `RELEASED`,

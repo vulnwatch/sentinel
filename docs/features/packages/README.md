@@ -8,7 +8,7 @@ and maintainership.
 ```
 package-model.md                      Status, eligibility, delivery, exclusion, actionability
 ├── ibs-track-release-detection.md       IBS track-level: existing-track reconciliation, expanded source diff, per-track checkpoint
-├── ibs-product-release-detection.md     IBS product-level: deterministic repositories, validated updateinfo, exact source match
+├── ibs-product-release-detection.md     IBS product-level: validated updateinfo advisories, then track release and codestream GA evidence
 ├── git-track-release-detection.md       Git track-level release detection (TBD)
 ├── git-product-release-detection.md     Git product-level release detection (TBD)
 └── product-lifecycle-transitions.md     Reactive Support and EOL reconciliation

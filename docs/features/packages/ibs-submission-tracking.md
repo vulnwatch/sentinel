@@ -16,7 +16,8 @@ confirmation:
   lifecycle.
 - `TicketPackageProduct.eligible` remains independently derived from Product
   lifecycle and CVSS inputs.
-- `TicketPackageProduct.released_at` remains owned by Product release detection.
+- `TicketPackageProduct.release_evidence` and `released_at` remain owned by
+  Product release detection.
 
 These dimensions meet only at the observation points defined in
 `package-model.md`. An IBS request observation never changes affectedness,
@@ -343,7 +344,7 @@ reference does not start with `SUSE:` is incomplete before any IBS request.
 
 Current patchinfo issue evidence, released binaries, and published advisories
 are optional corroboration only. They never replace a required root, never
-prove a negative, and never set `TicketPackageProduct.released_at`.
+prove a negative, and never set Product release evidence.
 
 Discovery is bounded, with these accepted limitations:
 
@@ -1523,7 +1524,7 @@ Implementation coverage must include:
   proof;
 - release discovery that reads no affectedness, derives the same delivery for
   every affectedness status, and never changes affectedness, eligibility,
-  `released_at`, or a `TrackReleaseCheckpoint`;
+  Product release evidence, or a `TrackReleaseCheckpoint`;
 - the request delay:
   - no wait before the first IBS request of an invocation;
   - the run's `request_delay` before every later request of a periodic run, and
@@ -1625,7 +1626,7 @@ never by another delivery state.
 - Dedicated Celery correlation or discovery tasks.
 - A durable event inbox, retry-attempt table, failure table, cursor, or
   per-track request progress row.
-- Product publication detection or mutation of `released_at`.
+- Product publication detection or mutation of Product release evidence.
 - A dedicated SR/RR recovery API, CLI-only operation, capability, or error code.
 - Periodic SMELT package-tree discovery; request reconciliation cannot create a
   missing track.
