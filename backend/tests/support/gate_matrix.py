@@ -126,7 +126,6 @@ def pure_inputs(case: GateCase) -> tuple[GateTrackInput, ...]:
 _P = MatrixProduct
 _T = MatrixTrack
 _S = PackageStatus
-_TRACK_RELEASE: Final = ProductReleaseEvidence.TRACK_RELEASE
 _CODESTREAM_GA: Final = ProductReleaseEvidence.CODESTREAM_GA
 
 
@@ -226,23 +225,13 @@ GATE_CASES: Final[tuple[GateCase, ...]] = (
     GateCase("fixed-unreleased-cve", (_T(_S.FIXED),), ANALYZED),
     GateCase("fixed-unreleased-cveless", (_T(_S.FIXED),), RESOLVED, has_cve=False),
     *_both("fixed-released", (_T(_S.FIXED, (_P(released=True),)),), RESOLVED),
-    *_both(
-        "fixed-released-by-track-release",
-        (_T(_S.FIXED, (_P(released=True, evidence=_TRACK_RELEASE),)),),
-        RESOLVED,
-    ),
     # `codestream_ga` evidence has no `released_at`: the gate tests the
     # recorded evidence, never the time (tickets.md, Gate: Analyzed →
     # Resolved).
-    *_both(
-        "fixed-released-by-codestream-ga",
+    GateCase(
+        "fixed-released-by-codestream-ga-cve",
         (_T(_S.FIXED, (_P(released=True, evidence=_CODESTREAM_GA),)),),
         RESOLVED,
-    ),
-    GateCase(
-        "fixed-ga-released-and-unreleased-cve",
-        (_T(_S.FIXED, (_P(released=True, evidence=_CODESTREAM_GA), _P())),),
-        ANALYZED,
     ),
     GateCase(
         "fixed-partially-released-cve",

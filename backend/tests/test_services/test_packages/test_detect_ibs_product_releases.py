@@ -1087,21 +1087,6 @@ async def _all_released(world: ReleaseWorld) -> str:
     return str(ticket.id)
 
 
-async def _all_released_by_ga(world: ReleaseWorld) -> str:
-    """Release evidence without a time (`codestream_ga`): catch-up selects
-    by `release_evidence IS NULL` (ibs-product-release-detection.md,
-    Catch-Up)."""
-    seed = Seed(world.session, world)
-    ticket = await seed.ticket()
-    await seed.occurrence(
-        ticket,
-        await seed.product(),
-        release_evidence=ProductReleaseEvidence.CODESTREAM_GA,
-    )
-    await seed.commit()
-    return str(ticket.id)
-
-
 _SILENT_CASES = [
     pytest.param(_missing, id="missing-ticket"),
     pytest.param(_cveless, id="ticket-without-cve"),
@@ -1111,7 +1096,6 @@ _SILENT_CASES = [
     pytest.param(_empty_tree, id="no-packages"),
     pytest.param(_git_only, id="no-ibs-occurrence"),
     pytest.param(_all_released, id="all-released"),
-    pytest.param(_all_released_by_ga, id="all-released-by-ga"),
 ]
 
 

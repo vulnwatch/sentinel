@@ -8,7 +8,7 @@ Verifies that upgrading from the previous head adds the nullable
 with `released_at` receives `advisory` before the constraint is added while
 every other occurrence keeps `NULL`, that the upgrade creates no audit event
 (`docs/features/packages/package-model.md`, Product Release Confirmation),
-and that the constraint then rejects an incoherent row (the complete matrix
+and that the constraint then rejects a time without evidence (the complete matrix
 is in `tests/test_models/test_ticket_package_product.py`). Downgrade removes
 exactly what the revision added and keeps every `released_at`, including
 for an occurrence released by `codestream_ga` evidence, which becomes
@@ -248,24 +248,14 @@ class TestReleaseEvidenceMigration:
             ("cpe:/o:example:beta:1", None),
         ]
 
-    @pytest.mark.parametrize(
-        ("release_evidence", "released_at"),
-        [
-            pytest.param(None, _RELEASED_AT, id="time-without-evidence"),
-            pytest.param("advisory", None, id="advisory-without-time"),
-            pytest.param("track_release", None, id="track-release-without-time"),
-            pytest.param("codestream_ga", _RELEASED_AT, id="ga-with-time"),
-            pytest.param("manual", _RELEASED_AT, id="unknown-value-with-time"),
-            pytest.param("manual", None, id="unknown-value-without-time"),
-        ],
-    )
-    def test_constraint_rejects_incoherent_rows_after_upgrade(
+    def test_constraint_rejects_a_time_without_evidence_after_upgrade(
         self,
         alembic_test_database_url: str,
         monkeypatch: pytest.MonkeyPatch,
-        release_evidence: str | None,
-        released_at: datetime | None,
     ) -> None:
+        """The `release_evidence IS NOT NULL` guard of the migrated CHECK
+        (docs/data-model.md, TicketPackageProduct); the complete matrix is
+        in `tests/test_models/test_ticket_package_product.py`."""
         monkeypatch.setattr(settings, "database_url", alembic_test_database_url)
         cfg = isolated_alembic_config()
         url = alembic_test_database_url
@@ -278,8 +268,8 @@ class TestReleaseEvidenceMigration:
                 url,
                 track_id,
                 "cpe:/o:example:gamma:1",
-                released_at,
-                release_evidence=release_evidence,
+                _RELEASED_AT,
+                release_evidence=None,
                 with_evidence=True,
             )
 

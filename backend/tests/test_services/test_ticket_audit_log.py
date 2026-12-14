@@ -668,9 +668,12 @@ class TestProductReleasedConditionals:
 
     async def test_non_string_evidence_rejected(self) -> None:
         detail = {**_PRODUCT, "evidence": 1, "advisory_id": "x"}
-        await _reject(replace(self._BASE, detail=detail), "detail.evidence must be")
+        await _reject(
+            replace(self._BASE, detail=detail), "detail.evidence must be a string"
+        )
 
-    @pytest.mark.parametrize("evidence", list(_RELEASE_CONTEXTS))
+    # `advisory` is covered by `TestDetailSchema` through the canonical case.
+    @pytest.mark.parametrize("evidence", ["track_release", "codestream_ga"])
     async def test_missing_context_key_rejected(self, evidence: str) -> None:
         new_value = None if evidence == "codestream_ga" else _RELEASED_AT_Z
         case = self._with(evidence, new_value)
@@ -733,13 +736,12 @@ class TestProductReleasedConditionals:
             "release_request_number must be a positive integer",
         )
 
-    @pytest.mark.parametrize("evidence", ["advisory", "codestream_ga"])
-    async def test_non_string_context_rejected(self, evidence: str) -> None:
-        new_value = None if evidence == "codestream_ga" else _RELEASED_AT_Z
-        key, _ = _RELEASE_CONTEXTS[evidence]
+    async def test_non_string_ga_project_rejected(self) -> None:
+        """`advisory_id` is covered by `TestDetailSchema` through the
+        canonical case."""
         await _reject(
-            self._with(evidence, new_value, **{key: 42}),
-            f"detail.{key} must be a string",
+            self._with("codestream_ga", None, ga_project=42),
+            "detail.ga_project must be a string",
         )
 
     @pytest.mark.parametrize("evidence", ["advisory", "track_release"])

@@ -1504,20 +1504,19 @@ class TestForwardTransitions:
         ]
         assert pending_ticket_convergence_effects(db_session) == ()
 
-    @pytest.mark.parametrize("evidence", [TRACK_RELEASE, CODESTREAM_GA])
-    async def test_release_without_an_advisory_resolves(
+    async def test_track_release_resolves(
         self,
         db_session: AsyncSession,
         ticket_factory: TicketFactory,
         cve_with: CVEBuilder,
         tree: TreeBuilder,
-        evidence: ProductReleaseEvidence,
     ) -> None:
-        """package-service.md, Architectural Test Requirement: Product
-        release composition (a `codestream_ga` recording with
-        `released_at = NULL` satisfies clause (b) and resolves the Ticket);
-        tickets.md, Gate: Analyzed -> Resolved (the gate tests
-        `release_evidence`, never `released_at`)."""
+        """tickets.md, Gate: Analyzed -> Resolved (the gate tests
+        `release_evidence`). The `codestream_ga` recording, which has no
+        `released_at`, is covered on committed data by
+        `test_record_product_release_atomicity.py`
+        (`test_ga_release_without_a_time_commits_and_resolves`)."""
+        evidence = TRACK_RELEASE
         ticket = await _cve_ticket(ticket_factory, cve_with)
         track = await tree(ticket, status=PackageStatus.FIXED)
         occurrence = await only_occurrence(db_session, track)

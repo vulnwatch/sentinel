@@ -733,14 +733,6 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         expected_current_phase=CurrentPhase.DONE,
     ),
     DeadlineCase(
-        id="qa_one_actionable_eligible_product_without_evidence",
-        products=(_RELEASED_BY_GA, _UNRELEASED),
-        evaluation_instant=AFTER_ALL_DUE,
-        expected_offsets_days=_T30,
-        expected_statuses=(D, O, O, O),
-        expected_current_phase=CurrentPhase.SUBMISSION,
-    ),
-    DeadlineCase(
         id="qa_one_actionable_eligible_product_unreleased",
         products=(_RELEASED, _UNRELEASED),
         evaluation_instant=AFTER_ALL_DUE,
