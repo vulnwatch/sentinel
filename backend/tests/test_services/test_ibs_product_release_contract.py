@@ -35,12 +35,15 @@ import pytest
 
 from tests.support.ibs_api import LIVE_CHALLENGE
 from tests.support.ibs_product_release_api import (
-    ABSENT_REVISION,
     CODESTREAM,
     COLLECTION_FIXTURES,
     CVE,
     DIFF_FIXTURES,
+    GA_CVE,
     GA_PROJECT,
+    HISTORY_DIFF_FIXTURES,
+    LTSS_REPOSITORY,
+    LTSS_REVISIONS,
     META_FIXTURES,
     PACKAGE,
     PRESENT_REVISION,
@@ -49,6 +52,8 @@ from tests.support.ibs_product_release_api import (
     PRODUCT_UPDATE_PROJECT,
     ROOT_GA_PROJECT,
     SOURCEINFO_FIXTURES,
+    TRACK_RELEASE_ACCEPTED_AT,
+    TRACK_RELEASE_REQUEST,
     load_product_release_fixture,
     load_product_release_responses,
     product_release_fixture_paths,
@@ -386,13 +391,7 @@ class TestSourceHistoryContract:
 
 
 class TestHistoricalIssueSetContract:
-    @pytest.mark.parametrize(
-        ("name", "revision"),
-        [
-            ("diff_history_absent", ABSENT_REVISION),
-            ("diff_history_present", PRESENT_REVISION),
-        ],
-    )
+    @pytest.mark.parametrize(("name", "revision"), HISTORY_DIFF_FIXTURES.items())
     def test_request_names_the_history_checksum_from_the_empty_tree(
         self, name: str, revision: int
     ) -> None:
@@ -436,6 +435,97 @@ class TestHistoricalIssueSetContract:
         assert CVE in _issue_labels("diff_history_present")
         assert _issue_labels("diff_history_absent") < _issue_labels(
             "diff_history_present"
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "project", "source_info"),
+        [
+            ("diff_current", CODESTREAM, "sourceinfo_codestream"),
+            ("diff_ga", GA_PROJECT, "sourceinfo_ga"),
+        ],
+    )
+    def test_current_state_is_read_at_the_expanded_checksum_of_source_info(
+        self, name: str, project: str, source_info: str
+    ) -> None:
+        record = product_release_record(name)
+        assert (record["method"], record["path"]) == (
+            "POST",
+            f"/source/{project}/{PACKAGE}",
+        )
+        srcmd5 = _entry(source_info, PACKAGE).get("srcmd5")
+        assert product_release_query(name) == [
+            ("cmd", "diff"),
+            ("view", "xml"),
+            ("onlyissues", "1"),
+            ("expand", "1"),
+            ("orev", "0"),
+            ("rev", srcmd5),
+        ]
+        [new] = _root(name).findall("new")
+        assert new.get("project") == project
+        assert new.get("rev") == new.get("srcmd5") == srcmd5
+
+    def test_last_history_revision_expands_to_the_current_state(self) -> None:
+        """The history checksum of the last revision is the local link
+        checksum of source info, and its expanded state, with the same issue
+        set, is the current `srcmd5`."""
+        last = max(_history())
+        assert last == LTSS_REVISIONS[-1]
+        checksum = _history()[last].findtext("srcmd5")
+        current = _entry("sourceinfo_codestream", PACKAGE)
+        assert checksum == current.get("lsrcmd5")
+        [new] = _root("diff_history_27").findall("new")
+        assert new.get("srcmd5") == current.get("srcmd5")
+        for tracker in ("cve", "bnc"):
+            assert _issue_labels("diff_history_27", tracker) == _issue_labels(
+                "diff_current", tracker
+            )
+
+    def test_cve_presence_across_the_ltss_builds(self) -> None:
+        """CVE-2025-11563 is absent from every LTSS build before revision 23
+        and present from it on; `GA_CVE` is in the GA project and in every
+        LTSS build, and the GA project does not carry CVE-2025-11563."""
+        present = {
+            revision
+            for name, revision in HISTORY_DIFF_FIXTURES.items()
+            if CVE in _issue_labels(name)
+        }
+        assert present == {r for r in LTSS_REVISIONS if r >= PRESENT_REVISION}
+        assert CVE in _issue_labels("diff_current")
+        assert CVE not in _issue_labels("diff_ga")
+        for name in (*HISTORY_DIFF_FIXTURES, "diff_current", "diff_ga"):
+            assert GA_CVE in _issue_labels(name), name
+        assert _issue_labels("diff_ga") <= _issue_labels("diff_history_16")
+
+    def test_ltss_repository_is_reached_by_exactly_the_ltss_revisions(self) -> None:
+        reached = set()
+        history = {
+            int(r.findtext("requestid") or 0): rev for rev, r in _history().items()
+        }
+        for request in _root("collection_release"):
+            targets = {
+                target.get("project")
+                for action in request.findall("action")
+                if action.get("type") == "maintenance_release"
+                for target in action.findall("target")
+            }
+            if LTSS_REPOSITORY in targets:
+                reached.add(history[int(request.get("id", ""))])
+        assert sorted(reached) == list(LTSS_REVISIONS)
+
+    def test_track_release_request_and_its_acceptance_time(self) -> None:
+        [request] = [
+            r
+            for r in _root("collection_release")
+            if r.get("id") == str(TRACK_RELEASE_REQUEST)
+        ]
+        assert _history()[PRESENT_REVISION].findtext("requestid") == str(
+            TRACK_RELEASE_REQUEST
+        )
+        [state] = request.findall("state")
+        assert (
+            datetime.fromisoformat(state.get("when", "")).replace(tzinfo=UTC)
+            == TRACK_RELEASE_ACCEPTED_AT
         )
 
 

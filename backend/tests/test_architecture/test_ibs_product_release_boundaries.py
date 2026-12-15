@@ -3,11 +3,16 @@ boundaries.
 
 - `_release_occurrence()` in `app/services/packages/ibs_product_release.py`
   is the only function of the detector that takes the Ticket row lock; it
-  is called only by `reconcile_ibs_product_releases()`, performs no
-  repository, Redis, or Celery I/O, and never commits or rolls back its
-  caller-owned unit (docs/features/packages/ibs-product-release-detection.md,
-  Local mutation and concurrency: all repository I/O before any Ticket
-  lock; one independent caller-owned transaction per matching occurrence).
+  is called only within `reconcile_ibs_product_releases()` (directly or
+  through a function nested in it), performs no repository, IBS, Redis, or
+  Celery I/O, and never commits or rolls back its caller-owned unit
+  (docs/features/packages/ibs-product-release-detection.md, Local mutation
+  and concurrency: no external I/O while a Ticket lock is held; one
+  independent caller-owned transaction per occurrence that established
+  evidence).
+- The IBS stage's evidence module (`ibs_product_track_evidence.py`)
+  touches no database: all its I/O is IBS I/O that precedes each Ticket
+  lock (Local mutation and concurrency).
 - The candidate selection, the I/O orchestration, and the fetcher module
   take no lock, and the fetcher only reads through the session it is
   given: its one session operation is the commit that ends the read
@@ -35,6 +40,7 @@ from tests.support.module_imports import APP_ROOT, imported_modules
 _PACKAGES = APP_ROOT / "services" / "packages"
 _BOUNDARY = _PACKAGES / "ibs_product_release.py"
 _FETCHER = _PACKAGES / "detect_ibs_product_releases.py"
+_TRACK_EVIDENCE = _PACKAGES / "ibs_product_track_evidence.py"
 
 _LOCKING: Final = "_release_occurrence"
 _ORCHESTRATION: Final = "reconcile_ibs_product_releases"
@@ -45,6 +51,9 @@ _FOR_UPDATE: Final = re.compile(r"\bfor\s+(no\s+key\s+)?update\b", re.IGNORECASE
 _IO_NAMES: Final = {
     "httpx",
     "ProductRepositoryDownloads",
+    "IBSClient",
+    "IBSTrackEvidence",
+    "RequestSpacer",
     "task_publication",
     "publish_task",
     "drain_ticket_convergence",
@@ -84,6 +93,17 @@ def _enclosing_function(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str |
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             return node.name
     return None
+
+
+def _outermost_function(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str | None:
+    """The module-level function that contains `node`, through any nested
+    function."""
+    outermost = None
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            outermost = node.name
+    return outermost
 
 
 def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -199,7 +219,7 @@ class TestTicketLockPlacement:
                     sites.append(
                         (
                             str(path.relative_to(APP_ROOT)),
-                            _enclosing_function(node, parents),
+                            _outermost_function(node, parents),
                         )
                     )
 
@@ -267,3 +287,26 @@ class TestFetcherReadsOnly:
 
         assert names & {"async_session_factory", "get_async_session"} == set()
         assert names & _IO_NAMES - {"httpx", "http_client"} == set()
+
+
+@pytest.mark.unit
+class TestTrackEvidenceModule:
+    def test_imports_no_database_access(self) -> None:
+        imported = imported_modules(_TRACK_EVIDENCE, "app.services.packages")
+
+        assert [
+            module
+            for module in imported
+            if module.split(".")[0] == "sqlalchemy"
+            or module in {"app.database", "app.models"}
+            or module.startswith(("app.models.", "app.database."))
+        ] == []
+        assert (
+            _referenced_names(_tree(_TRACK_EVIDENCE))
+            & {
+                "async_session_factory",
+                "AsyncSession",
+                "with_for_update",
+            }
+            == set()
+        )

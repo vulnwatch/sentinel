@@ -5,14 +5,16 @@ Implements docs/features/packages/ibs-product-release-detection.md
 Handling, Metrics and Run Status). Both `execute()` and `catch_up()`
 select their occurrences read-only with
 `load_product_release_candidates()`, end that read transaction, and
-delegate to `reconcile_ibs_product_releases()`, which owns the repository
-I/O, the independent per-occurrence transactions, and the Ticket
-convergence drain. Neither method takes a Ticket lock.
+delegate to `reconcile_ibs_product_releases()`, which owns the advisory
+stage's repository I/O, the IBS stage's `IBSClient` and IBS I/O (track
+release and codestream GA evidence), the independent per-occurrence
+transactions, and the Ticket convergence drain. Neither method takes a
+Ticket lock or opens an IBS client itself.
 
-The boundary separates consecutive repository requests by the request
-delay (Fetcher: Request Delay): the run's `request_delay` in `execute()`,
-the class `default_request_delay` in `catch_up()`, which has no run
-snapshot.
+The boundary separates consecutive repository and IBS requests by the
+request delay (Fetcher: Request Delay): the run's `request_delay` in
+`execute()`, the class `default_request_delay` in `catch_up()`, which has
+no run snapshot.
 
 Periodic metrics are recorded through the boundary's per-outcome hook:
 `updated` is succeeded and updated, `no_op` (no match, already released,
@@ -53,12 +55,13 @@ def all_failed_message(failed: int) -> str:
 
 
 class DetectIbsProductReleases(BaseFetcher):
-    """Reconcile unreleased IBS Product occurrences against updateinfo."""
+    """Record the release evidence of IBS Product occurrences."""
 
     name = "detect_ibs_product_releases"
     description = (
         "Reconcile unreleased active-Ticket IBS Product occurrences against "
-        "validated updateinfo advisories"
+        "validated updateinfo advisories, track releases, and codestream GA "
+        "projects"
     )
     default_schedule = "0 4 * * *"
     default_request_delay = 0
@@ -75,7 +78,7 @@ class DetectIbsProductReleases(BaseFetcher):
         except SQLAlchemyError as exc:
             raise FetcherError(ENUMERATION_FAILED_MESSAGE) from exc
 
-        # Steps 2-5: tiers, repository reuse, independent transactions.
+        # Steps 2-5: advisory stage, IBS stage, independent transactions.
         await reconcile_ibs_product_releases(
             candidates,
             client=self.http_client,

@@ -23,8 +23,10 @@ All data is fictional: CVE identifiers `CVE-2099-NNNNNNNN`, packages
 `example*`, repositories `SUSE:Updates:SLE-Example:*`, advisories
 `SUSE-SU-2024:*`.
 
-Consumers: `tests/test_services/test_packages/test_ibs_product_release.py`
-and `tests/test_services/test_packages/test_ibs_product_release_races.py`.
+Consumers: `tests/test_services/test_packages/test_ibs_product_release.py`,
+`tests/test_services/test_packages/test_ibs_product_release_races.py`,
+`tests/test_services/test_packages/test_ibs_product_release_ibs_stage.py`,
+and `tests/test_services/test_packages/test_detect_ibs_product_releases.py`.
 """
 
 from __future__ import annotations
@@ -191,6 +193,7 @@ class Occurrence:
             product_id=self.product_id,
             cve_id=self.cve_id,
             package_name=self.package_name,
+            codestream=self.reference,
             current_repositories=tuple(current),
             historical_repositories=tuple(historical),
         )
@@ -199,6 +202,32 @@ class Occurrence:
         self, new_value: str = ISSUED_Z, advisory_id: str = ADVISORY_ID
     ) -> EventRow:
         """The one system `product_released` event of this occurrence."""
+        return self._released(
+            new_value, ProductReleaseEvidence.ADVISORY, "advisory_id", advisory_id
+        )
+
+    def track_released_event(self, new_value: str, request_number: int) -> EventRow:
+        """The `product_released` event of `track_release` evidence."""
+        return self._released(
+            new_value,
+            ProductReleaseEvidence.TRACK_RELEASE,
+            "release_request_number",
+            request_number,
+        )
+
+    def ga_released_event(self, ga_project: str) -> EventRow:
+        """The `product_released` event of `codestream_ga` evidence."""
+        return self._released(
+            None, ProductReleaseEvidence.CODESTREAM_GA, "ga_project", ga_project
+        )
+
+    def _released(
+        self,
+        new_value: str | None,
+        evidence: ProductReleaseEvidence,
+        key: str,
+        context: str | int,
+    ) -> EventRow:
         return EventRow(
             PRODUCT_RELEASED,
             None,
@@ -210,8 +239,8 @@ class Occurrence:
                 "package": self.package_name,
                 "product_name": self.product_name,
                 "product_cpe": self.product_cpe,
-                "evidence": ProductReleaseEvidence.ADVISORY.value,
-                "advisory_id": advisory_id,
+                "evidence": evidence.value,
+                key: context,
             },
         )
 
@@ -231,11 +260,13 @@ class Seed:
         self._packages: dict[tuple[uuid.UUID, str], TicketPackage] = {}
         self._tracks: dict[tuple[uuid.UUID, str], TicketPackageTrack] = {}
 
-    async def cve(self, *, assessed: bool = False) -> CVE:
-        """A CVE; an `assessed` one has severity Critical and one SUSE v3.1
-        assessment, so a Ticket gate can reach `Analyzed`/`Resolved`."""
+    async def cve(self, *, assessed: bool = False, cve_id: str | None = None) -> CVE:
+        """A CVE with a fictional ID, or `cve_id` (a public ID that a live
+        fixture carries); an `assessed` one has severity Critical and one
+        SUSE v3.1 assessment, so a Ticket gate can reach
+        `Analyzed`/`Resolved`."""
         cve = CVE(
-            cve_id=f"CVE-2099-{uuid.uuid4().int % 10**8:08d}",
+            cve_id=cve_id or f"CVE-2099-{uuid.uuid4().int % 10**8:08d}",
             severity=Severity.CRITICAL.value if assessed else None,
         )
         self.session.add(cve)
@@ -257,10 +288,12 @@ class Seed:
         *,
         with_cve: bool = True,
         assessed: bool = False,
+        cve_id: str | None = None,
     ) -> Ticket:
-        """A Ticket; a `Duplicated` one points at a fresh CVE-less
-        canonical `Analysis` Ticket."""
-        cve = await self.cve(assessed=assessed) if with_cve else None
+        """A Ticket with its own CVE (with `cve_id` when given); a
+        `Duplicated` one points at a fresh CVE-less canonical `Analysis`
+        Ticket."""
+        cve = await self.cve(assessed=assessed, cve_id=cve_id) if with_cve else None
         duplicate_of_id = None
         if status is TicketStatus.DUPLICATED:
             canonical = await self.ticket(TicketStatus.ANALYSIS, with_cve=False)
@@ -624,8 +657,8 @@ def between_phases(
 
 async def released_at(world: ReleaseWorld, occurrence: Occurrence) -> datetime | None:
     """The committed `released_at`, read through a fresh session; asserts
-    that a committed time has `advisory` evidence, the only evidence with a
-    time that this detector and the seeded concurrent winners record."""
+    that a committed time has `advisory` or `track_release` evidence, the
+    evidence that has a time."""
     probe = await world.probe()
     row = (
         await probe.execute(
@@ -639,7 +672,10 @@ async def released_at(world: ReleaseWorld, occurrence: Occurrence) -> datetime |
         return None
     evidence, value = row
     if value is not None:
-        assert evidence == ProductReleaseEvidence.ADVISORY
+        assert evidence in {
+            ProductReleaseEvidence.ADVISORY,
+            ProductReleaseEvidence.TRACK_RELEASE,
+        }
     return value
 
 
@@ -685,7 +721,7 @@ def logged(logs: Sequence[Mapping[str, Any]], name: str) -> list[Mapping[str, An
 
 
 def occurrence_failed(
-    occurrence: Occurrence, repository: str, reason_category: str
+    occurrence: Occurrence, repository: str | None, reason_category: str
 ) -> dict[str, Any]:
     return {
         "event": OCCURRENCE_FAILED,

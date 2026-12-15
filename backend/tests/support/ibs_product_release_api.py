@@ -69,6 +69,12 @@ One coherent chain for `curl` in `SUSE:SLE-15-SP4:Update`:
 - `diff_history_absent` and `diff_history_present`: the `orev=0` issue sets
   at the history checksums of revisions 20 and 23, without and with
   CVE-2025-11563;
+- `diff_history_{16,17,19,24,25,27}`: the `orev=0` issue sets at the
+  history checksums of the other revisions whose release reached
+  `SUSE:Updates:SLE-Product-SLES:15-SP4-LTSS:x86_64` (16, 17, and 19
+  without CVE-2025-11563; 24, 25, and 27 with it), and `diff_current` the
+  issue set of the current expanded `srcmd5` of `sourceinfo_codestream`,
+  equal to that of revision 27;
 - `meta_codestream`: one `link`, to `SUSE:SLE-15-SP4:GA`, no `lock`, and
   `enable` elements in its `publish` and `debuginfo` flags.
 
@@ -76,9 +82,21 @@ And for the GA evidence: `meta_ga` (`SUSE:SLE-15-SP4:GA`, one `link` to
 `SUSE:SLE-15-SP3:Update`, `<lock><enable/></lock>`), `sourceinfo_ga`
 (`curl` and `kernel-source` self-contained, `openssh` inherited from the
 GA project's own link, and the error-bearing `sentinel-nonexistent-pkg`),
+`diff_ga` (the `orev=0` issue set of the expanded `srcmd5` of `curl` in
+the GA project: every one of its CVEs, CVE-2022-27782 among them, is also
+in every issue set above, and CVE-2025-11563 is not),
 `meta_root_ga` (`SUSE:SLE-15:GA`, locked, without `link`),
 `meta_product_update` (a product update project linked to its base
 project), and `meta_error_unknown_project` (HTTP 404 `unknown_project`).
+
+The issue sets of revisions 16, 17, 19, 24, 25, and 27, of the current
+state, and of the GA project were captured on the same day, for #1489, by
+the same process and allow-list: each live checksum that an earlier
+document of this group already contained keeps that document's fictional
+value (the history checksum of revision 27 is the `lsrcmd5` of
+`sourceinfo_codestream`, and its expanded checksum the current `srcmd5`),
+and the issue sets of revisions 20 and 23 were read again and had not
+changed.
 
 Evidence observed during the capture and not stored: the issue set at the
 history checksum of the last revision equalled the one at the current
@@ -93,8 +111,11 @@ HTTP 401 with the live `Signature` challenge (`unauthenticated` in
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
+
+import httpx
 
 from tests.support.ibs_api import FIXTURE_DIR, IBSServer, status_response, xml_response
 
@@ -107,8 +128,30 @@ ROOT_GA_PROJECT: Final = "SUSE:SLE-15:GA"
 PRODUCT_UPDATE_PROJECT: Final = "SUSE:SLE-15-SP4:Update:Products:SLERT:Update"
 PACKAGE: Final = "curl"
 CVE: Final = "CVE-2025-11563"
+GA_CVE: Final = "CVE-2022-27782"
+"""A CVE of the GA project's `curl` that every captured issue set contains."""
 ABSENT_REVISION: Final = 20
 PRESENT_REVISION: Final = 23
+LTSS_REPOSITORY: Final = "SUSE:Updates:SLE-Product-SLES:15-SP4-LTSS:x86_64"
+LTSS_REVISIONS: Final = (16, 17, 19, 20, 23, 24, 25, 27)
+"""The history revisions whose release reached `LTSS_REPOSITORY`."""
+TRACK_RELEASE_REQUEST: Final = 930023
+"""The release request of revision 23, the first of the latest run of
+`LTSS_REPOSITORY` builds that carry `CVE`."""
+TRACK_RELEASE_ACCEPTED_AT: Final = datetime(2026, 3, 17, 19, 57, 2, tzinfo=UTC)
+"""Its `state/@when`."""
+
+HISTORY_DIFF_FIXTURES: Final[dict[str, int]] = {
+    "diff_history_16": 16,
+    "diff_history_17": 17,
+    "diff_history_19": 19,
+    "diff_history_absent": ABSENT_REVISION,
+    "diff_history_present": PRESENT_REVISION,
+    "diff_history_24": 24,
+    "diff_history_25": 25,
+    "diff_history_27": 27,
+}
+"""Each issue set at a history checksum and its revision."""
 
 META_FIXTURES: Final = (
     "meta_codestream",
@@ -119,7 +162,7 @@ META_FIXTURES: Final = (
 META_ERROR_FIXTURES: Final = ("meta_error_unknown_project",)
 SOURCEINFO_FIXTURES: Final = ("sourceinfo_codestream", "sourceinfo_ga")
 HISTORY_FIXTURES: Final = ("history_codestream",)
-DIFF_FIXTURES: Final = ("diff_history_absent", "diff_history_present")
+DIFF_FIXTURES: Final = (*HISTORY_DIFF_FIXTURES, "diff_current", "diff_ga")
 COLLECTION_FIXTURES: Final = (
     "collection_release",
     "collection_release_limited",
@@ -176,3 +219,36 @@ def serve_product_release_fixture(server: IBSServer, name: str) -> None:
         xml_response(document) if status == 200 else status_response(status, document)
     )
     server.route(record["method"], record["path"], responder)
+
+
+def serve_product_release_chain(server: IBSServer) -> list[tuple[str, str]]:
+    """Route every 200 document of this group on `server`: metadata, source
+    info, history, and the complete release collection at their recorded
+    paths, and each issue set at its recorded path and `rev` (an issue set
+    of another `rev` answers HTTP 404). Returns the `(path, rev)` of every
+    served issue set, in request order."""
+    served: list[tuple[str, str]] = []
+    diffs: dict[tuple[str, str], bytes] = {}
+    for name in (
+        *META_FIXTURES,
+        *SOURCEINFO_FIXTURES,
+        *HISTORY_FIXTURES,
+        "collection_release",
+    ):
+        serve_product_release_fixture(server, name)
+    for name in DIFF_FIXTURES:
+        record = product_release_record(name)
+        rev = dict(product_release_query(name))["rev"]
+        diffs[(record["path"], rev)] = load_product_release_fixture(name)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        key = (request.url.path, request.url.params["rev"])
+        served.append(key)
+        document = diffs.get(key)
+        if document is None:
+            return status_response(404, b'<status code="404"/>')(request)
+        return xml_response(document)(request)
+
+    for path in {path for path, _ in diffs}:
+        server.route("POST", path, respond)
+    return served

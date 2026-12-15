@@ -481,6 +481,13 @@ to `IBS_API_URL`:
 | Project Metadata | The GA project of a codestream, and whether a project is locked | Project |
 | Project Source Info of the GA project | Whether `L` is a self-contained package of the GA project | GA project |
 
+The implementation may partition the source-info request of a codestream into
+several requests, because IBS rejects an overlong request URL with HTTP 414
+(`../integrations/ibs-integration.md`, Product-Release Contract Verification
+Status). Each `L` is still requested once per invocation, and partitioning does
+not change per-package validation or outcomes; a failed request fails only the
+track sources whose packages it names.
+
 ### Track Source
 
 1. When `C` does not start with `SUSE:`, every occurrence of the track source
@@ -612,9 +619,9 @@ successful outcome.
 Each IBS result is obtained at most once per reuse key within one invocation
 and reused by every occurrence that needs it. One track source with at least
 one remaining occurrence costs one source-history request and one collection
-request, its share of one source-info request per codestream, one issue-set
-request for the current state, and one for each distinct last build `m`. A
-revision whose request the collection lacks adds one point detail. A GA
+request, its share of the source-info requests of its codestream, one
+issue-set request for the current state, and one for each distinct last build
+`m`. A revision whose request the collection lacks adds one point detail. A GA
 evaluation adds at most one metadata request per project and one source-info
 and one issue-set request per GA project and package. Only an occurrence that
 reaches step 3 of the Track Release Decision examines the earlier revisions of

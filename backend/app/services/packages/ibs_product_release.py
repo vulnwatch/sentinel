@@ -1,29 +1,37 @@
 """The IBS Product release reconciliation boundary.
 
 Implements docs/features/packages/ibs-product-release-detection.md
-(Scope; Reconciliation Boundary and its Local mutation and concurrency;
-Irreversibility, Audit, and Observability: the occurrence and run events)
+(Scope; Release Evidence; Reconciliation Boundary and its Local mutation
+and concurrency; Irreversibility, Audit, and Observability: the track
+source, occurrence, and run events; Fetcher: Algorithm and Request Delay)
 for the periodic fetcher and the per-Ticket catch-up of
 `detect_ibs_product_releases`:
 
 - `load_product_release_candidates()` is the read-only candidate selection:
   occurrences without release evidence below an IBS track of an active
-  Ticket with a CVE, each with its semantic locator, the Ticket CVE, the package name,
-  and the current and historical repository names of its Product. VA
-  exclusion, lifecycle, EOL, eligibility, affectedness, and delivery never
-  narrow the scope.
+  Ticket with a CVE, each with its semantic locator, the Ticket CVE, the
+  package name, the track's codestream, and the current and historical
+  repository names of its Product. VA exclusion, lifecycle, EOL,
+  eligibility, affectedness, and delivery never narrow the scope.
 - `reconcile_ibs_product_releases()` is the I/O orchestration and never
-  takes a lock. Phase 1 observes every selected occurrence through one
-  `ProductRepositoryDownloads` context (repository reuse per invocation)
-  and closes it; phase 2 runs each match as one independent caller-owned
-  transaction, so all repository I/O precedes every Ticket lock.
+  takes a lock. The advisory stage observes every selected occurrence
+  through one `ProductRepositoryDownloads` context (repository reuse per
+  invocation), closes it, and runs each match as one independent
+  caller-owned transaction. The IBS stage then opens one `IBSClient` and
+  evaluates the occurrences whose advisory evidence completed without a
+  match one track source at a time, in code-point order of codestream and
+  package, through `IBSTrackEvidence`; the transactions of a track source
+  complete before the next track source's IBS I/O, so no Ticket lock is
+  ever held during external I/O and the outcomes of a track source persist
+  when a later one fails or the run ends. One `RequestSpacer` spaces every
+  repository and IBS request of the invocation.
 - `_release_occurrence()` is the only function that takes the Ticket row
   lock: it reloads the occurrence under the lock, revalidates the selected
   scope, treats already-recorded release evidence as a concurrent no-op,
   and otherwise delegates to `package_service.record_product_release()`
-  with `advisory` evidence, the sole owner of the mutation, its
-  `product_released` event, and Ticket reconciliation. The track release
-  and codestream GA evidence of the specification are not evaluated yet.
+  with the `advisory`, `track_release`, or `codestream_ga` evidence, the
+  sole owner of the mutation, its `product_released` event, and Ticket
+  reconciliation.
 
 After a committed unit, the per-outcome hook (periodic metrics) runs
 before the session's Ticket convergence effects are drained; a broker
@@ -38,8 +46,10 @@ a per-occurrence failure.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Final, Literal
 
 import httpx
@@ -64,17 +74,30 @@ from app.models.ticket_package import TicketPackage
 from app.models.ticket_package_product import TicketPackageProduct
 from app.models.ticket_package_track import TicketPackageTrack
 from app.services import package_service
+from app.services.ibs_client import IBSClient, is_valid_ibs_name
 from app.services.packages.ibs_product_download import (
     ProductOccurrenceCandidate,
     ProductReleaseIncomplete,
     ProductReleaseMatch,
     ProductReleaseObservation,
     ProductRepositoryDownloads,
+    RequestSpacer,
 )
+from app.services.packages.ibs_product_track_evidence import (
+    SUSE_NAMESPACE,
+    CodestreamGAEvidence,
+    EvidenceFailure,
+    IBSTrackEvidence,
+    NoEvidence,
+    TrackReleaseEvidence,
+    TrackSourceOccurrence,
+)
+from app.services.packages.ibs_repodata import qualify_repository_name
 from app.services.ticket_convergence_publication import drain_ticket_convergence
 
 logger = structlog.get_logger(__name__)
 
+TRACK_SOURCE_FAILED_EVENT: Final = "ibs_product_release_track_source_failed"
 OCCURRENCE_FAILED_EVENT: Final = "ibs_product_release_occurrence_failed"
 OCCURRENCE_STALE_EVENT: Final = "ibs_product_release_occurrence_stale"
 RUN_COMPLETED_EVENT: Final = "ibs_product_release_run_completed"
@@ -85,15 +108,19 @@ SCOPE_CHANGED_CATEGORY: Final = "scope_changed"
 
 ProductReleaseOutcomeKind = Literal["updated", "no_op", "failed"]
 
+ReleaseEvidence = ProductReleaseMatch | TrackReleaseEvidence | CodestreamGAEvidence
+"""The evidence an occurrence's transaction records."""
+
 
 @dataclass(frozen=True, slots=True)
 class ProductReleaseCandidate:
     """One selected occurrence and the evidence snapshot used to match it.
 
     `ticket_id`, `package_id`, `track_id`, and `occurrence_id` form the
-    semantic locator; `product_id` is the catalog Product. The repository
-    tiers are raw retained names; `ProductRepositoryDownloads` qualifies
-    and orders them.
+    semantic locator; `product_id` is the catalog Product, and `codestream`
+    the IBS project of the parent track (`TicketPackageTrack.reference`).
+    The repository tiers are raw retained names; `ProductRepositoryDownloads`
+    qualifies and orders them.
     """
 
     occurrence_id: uuid.UUID
@@ -103,8 +130,19 @@ class ProductReleaseCandidate:
     product_id: uuid.UUID
     cve_id: str
     package_name: str
+    codestream: str
     current_repositories: tuple[str, ...]
     historical_repositories: tuple[str, ...]
+
+    @property
+    def product_repositories(self) -> frozenset[str]:
+        """The qualified current and historical repository names (Track
+        Release Evidence, Applicability: Product repositories)."""
+        return frozenset(
+            name
+            for name in (*self.current_repositories, *self.historical_repositories)
+            if qualify_repository_name(name) is not None
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +173,8 @@ async def load_product_release_candidates(
 
     Category B (read-only; no lock, write, commit, or rollback). Selects
     every `TicketPackageProduct` with `release_evidence IS NULL` below a track
-    with `workflow_type = ibs` of an active Ticket that has a CVE; with
+    with `workflow_type = ibs` of an active Ticket that has a CVE, with the
+    track's `reference` as the codestream; with
     `ticket_id`, only that Ticket's occurrences (none for a missing,
     inactive, or CVE-less Ticket). A repository association is current
     when its `catalog_last_seen_at` equals the latest complete catalog
@@ -151,6 +190,7 @@ async def load_product_release_candidates(
             TicketPackageProduct.product_id,
             CVE.cve_id,
             TicketPackage.package_name,
+            TicketPackageTrack.reference,
         )
         .select_from(TicketPackageProduct)
         .join(
@@ -201,6 +241,7 @@ async def load_product_release_candidates(
             product_id=product_id,
             cve_id=cve_id,
             package_name=package_name,
+            codestream=codestream,
             current_repositories=tuple(current.get(product_id, ())),
             historical_repositories=tuple(historical.get(product_id, ())),
         )
@@ -212,6 +253,7 @@ async def load_product_release_candidates(
             product_id,
             cve_id,
             package_name,
+            codestream,
         ) in rows
     ]
 
@@ -224,43 +266,55 @@ async def reconcile_ibs_product_releases(
     on_outcome: OutcomeHook | None = None,
     request_delay: float = 0.0,
 ) -> ProductReleaseSummary:
-    """Reconcile the selected occurrences against their repositories.
+    """Reconcile the selected occurrences against their release evidence.
 
-    Category A workflow owning one independent transaction per matching
-    occurrence (ibs-product-release-detection.md, Reconciliation Boundary).
+    Category A workflow owning one independent transaction per occurrence
+    that established evidence (ibs-product-release-detection.md,
+    Reconciliation Boundary).
 
     Q1: `candidates` come from `load_product_release_candidates()`;
     duplicate occurrence IDs are processed once. `client` is the fetcher's
-    shared HTTP client; `fetcher_name` identifies the caller in per-item
-    logs; `on_outcome`, when given, receives each terminal outcome;
-    `request_delay` is the seconds waited before every repository request
-    except the first (Request Delay), all in phase 1.
+    shared HTTP client for the anonymous repository downloads;
+    `fetcher_name` identifies the caller in per-item logs; `on_outcome`,
+    when given, receives each terminal outcome; `request_delay` is the
+    seconds waited before every repository or IBS request except the first
+    (Request Delay).
 
-    Q2: acquires no lock; each matching unit serializes on the Ticket row
-    lock in `_release_occurrence()`.
+    Q2: acquires no lock; each unit serializes on the Ticket row lock in
+    `_release_occurrence()`, and no external request runs while a unit is
+    open.
 
-    Q3: an empty selection performs no HTTP or database work. Phase 1
-    observes every occurrence and closes the download context. Then an
+    Q3: an empty selection performs no HTTP or database work. The advisory
+    stage observes every occurrence and closes the download context; an
     incomplete observation is `failed` (one
-    `ibs_product_release_occurrence_failed`) and a non-match is `no_op`;
-    each match runs in a fresh session: an effective release commits and
-    is `updated`; an already-released or stale outcome rolls back and is
-    `no_op` (a stale one emits one `ibs_product_release_occurrence_stale`);
-    a `SQLAlchemyError` before commit rolls back and is `failed`. The hook
-    runs immediately after the commit or rollback, before the session is
-    closed; committed effects are drained after the close. One
-    `ibs_product_release_run_completed` is emitted when the invocation
-    completes.
+    `ibs_product_release_occurrence_failed` naming its repository) and gets
+    no IBS evaluation; each match runs as one unit. The IBS stage then opens
+    one `IBSClient`, closed on every outcome, and evaluates the occurrences
+    without a match per track source in ascending code-point order of
+    codestream and package: an occurrence without evidence is `no_op`; one
+    whose required IBS result failed is `failed`, with one
+    `ibs_product_release_track_source_failed` per track source and reason
+    category and one `ibs_product_release_occurrence_failed` with a `null`
+    repository; each `track_release` or `codestream_ga` evidence runs as
+    one unit before the next track source's IBS I/O. In a unit, an
+    effective release commits and is `updated`; an already-released or
+    stale outcome rolls back and is `no_op` (a stale one emits one
+    `ibs_product_release_occurrence_stale`); a `SQLAlchemyError` before
+    commit rolls back and is `failed`. The hook runs immediately after the
+    commit or rollback, before the session is closed; committed effects are
+    drained after the close. One `ibs_product_release_run_completed` is
+    emitted when the invocation completes.
 
     Q4: returns the invocation's counts. Creates no audit event itself.
 
-    Q5: re-invocation re-reads repositories and PostgreSQL; released
+    Q5: re-invocation re-reads repositories, IBS, and PostgreSQL; released
     occurrences are concurrent no-ops.
 
     Q6: a commit exception or ambiguous outcome, a rollback failure, a
     non-operational drain exception, `SoftTimeLimitExceeded`,
     `MemoryError`, cancellation, and unexpected exceptions propagate;
-    earlier committed occurrences remain committed.
+    earlier committed occurrences, including those of earlier track
+    sources, remain committed.
     """
     selected: dict[uuid.UUID, ProductReleaseCandidate] = {}
     for candidate in candidates:
@@ -282,40 +336,19 @@ async def reconcile_ibs_product_releases(
         if on_outcome is not None:
             on_outcome(ProductReleaseOutcome(candidate.occurrence_id, kind))
 
-    observations: dict[uuid.UUID, ProductReleaseObservation] = {}
-    if ordered:
-        async with ProductRepositoryDownloads(
-            client,
-            [_download_candidate(candidate) for candidate in ordered],
-            request_delay=request_delay,
-        ) as downloads:
-            for candidate in ordered:
-                observations[candidate.occurrence_id] = await downloads.observe(
-                    candidate.occurrence_id
-                )
-
-    matches: list[tuple[ProductReleaseCandidate, ProductReleaseMatch]] = []
-    for candidate in ordered:
-        observation = observations[candidate.occurrence_id]
-        if isinstance(observation, ProductReleaseMatch):
-            matches.append((candidate, observation))
-        elif isinstance(observation, ProductReleaseIncomplete):
-            _log_failed(
-                candidate,
-                fetcher_name=fetcher_name,
-                repository=observation.repository,
-                reason_category=observation.reason_category,
-            )
-            finish(candidate, "failed")
-        else:
-            finish(candidate, "no_op")
-
-    for candidate, match in matches:
+    async def settle(
+        candidate: ProductReleaseCandidate,
+        evidence: ReleaseEvidence,
+        *,
+        repository: str | None,
+    ) -> None:
+        """One occurrence's independent transaction; `repository` is the
+        matching repository of advisory evidence."""
         committed = False
         kind: ProductReleaseOutcomeKind
         async with async_session_factory() as unit:
             try:
-                result = await _release_occurrence(unit, candidate, match)
+                result = await _release_occurrence(unit, candidate, evidence)
             except SoftTimeLimitExceeded, MemoryError:
                 raise
             except TicketNotMutableError:
@@ -327,7 +360,7 @@ async def reconcile_ibs_product_releases(
                 _log_failed(
                     candidate,
                     fetcher_name=fetcher_name,
-                    repository=match.repository,
+                    repository=repository,
                     reason_category=DATABASE_CATEGORY,
                 )
                 kind = "failed"
@@ -348,6 +381,83 @@ async def reconcile_ibs_product_releases(
         if committed:
             await drain_ticket_convergence(unit)
 
+    # Advisory stage.
+    spacer = RequestSpacer(request_delay)
+    observations: dict[uuid.UUID, ProductReleaseObservation] = {}
+    if ordered:
+        async with ProductRepositoryDownloads(
+            client,
+            [_download_candidate(candidate) for candidate in ordered],
+            spacer=spacer,
+        ) as downloads:
+            for candidate in ordered:
+                observations[candidate.occurrence_id] = await downloads.observe(
+                    candidate.occurrence_id
+                )
+
+    matches: list[tuple[ProductReleaseCandidate, ProductReleaseMatch]] = []
+    track_sources: dict[tuple[str, str], list[ProductReleaseCandidate]] = {}
+    for candidate in ordered:
+        observation = observations[candidate.occurrence_id]
+        if isinstance(observation, ProductReleaseMatch):
+            matches.append((candidate, observation))
+        elif isinstance(observation, ProductReleaseIncomplete):
+            _log_failed(
+                candidate,
+                fetcher_name=fetcher_name,
+                repository=observation.repository,
+                reason_category=observation.reason_category,
+            )
+            finish(candidate, "failed")
+        else:
+            key = (candidate.codestream, candidate.package_name)
+            track_sources.setdefault(key, []).append(candidate)
+
+    for candidate, match in matches:
+        await settle(candidate, match, repository=match.repository)
+
+    # IBS stage: one track source at a time.
+    if track_sources:
+        async with IBSClient() as ibs_client:
+            evidence = IBSTrackEvidence(
+                ibs_client,
+                spacer,
+                track_sources=track_sources,
+                cves=(c.cve_id for members in track_sources.values() for c in members),
+            )
+            for codestream, package in sorted(track_sources):
+                members = track_sources[(codestream, package)]
+                outcomes = await evidence.evaluate(
+                    codestream,
+                    package,
+                    [
+                        TrackSourceOccurrence(
+                            occurrence_id=c.occurrence_id,
+                            cve_id=c.cve_id,
+                            repositories=c.product_repositories,
+                        )
+                        for c in members
+                    ],
+                )
+                _log_track_source_failures(codestream, package, outcomes.values())
+                established: list[tuple[ProductReleaseCandidate, ReleaseEvidence]] = []
+                for candidate in members:
+                    outcome = outcomes[candidate.occurrence_id]
+                    if isinstance(outcome, EvidenceFailure):
+                        _log_failed(
+                            candidate,
+                            fetcher_name=fetcher_name,
+                            repository=None,
+                            reason_category=outcome.reason_category,
+                        )
+                        finish(candidate, "failed")
+                    elif isinstance(outcome, NoEvidence):
+                        finish(candidate, "no_op")
+                    else:
+                        established.append((candidate, outcome))
+                for candidate, found in established:
+                    await settle(candidate, found, repository=None)
+
     summary = ProductReleaseSummary(
         selected=len(ordered), updated=updated, no_op=no_op, failed=failed
     )
@@ -364,7 +474,7 @@ async def reconcile_ibs_product_releases(
 async def _release_occurrence(
     db: AsyncSession,
     candidate: ProductReleaseCandidate,
-    match: ProductReleaseMatch,
+    evidence: ReleaseEvidence,
 ) -> Literal["updated", "no_op", "stale"]:
     """Lock the Ticket, revalidate the scope, and release one occurrence.
 
@@ -372,11 +482,13 @@ async def _release_occurrence(
     (ibs-product-release-detection.md, Local mutation and concurrency,
     steps 1-4). Performs no external I/O and never commits.
 
-    Returns `stale` when the Ticket, occurrence, track, package, Product,
-    CVE, or IBS workflow no longer matches the selected evidence;
-    `no_op` when release evidence is already recorded or the package
-    service observes a concurrent winner; `updated` for an effective
-    release.
+    Returns `stale` when the Ticket, occurrence, track, codestream,
+    package, Product, CVE, or IBS workflow no longer matches the selected
+    evidence; `no_op` when release evidence is already recorded or the
+    package service observes a concurrent winner; `updated` for an
+    effective release, recorded as `advisory` (issued time and advisory
+    ID), `track_release` (acceptance time and release request number), or
+    `codestream_ga` (GA project, no time).
     `TicketNotMutableError` and database exceptions propagate.
     """
     ticket = (
@@ -395,6 +507,7 @@ async def _release_occurrence(
                 TicketPackageProduct.release_evidence,
                 TicketPackageProduct.product_id,
                 TicketPackageTrack.workflow_type,
+                TicketPackageTrack.reference,
                 TicketPackage.package_name,
                 CVE.cve_id,
             )
@@ -420,6 +533,7 @@ async def _release_occurrence(
         row is None
         or row.product_id != candidate.product_id
         or row.workflow_type != WorkflowType.IBS.value
+        or row.reference != candidate.codestream
         or row.package_name != candidate.package_name
         or row.cve_id != candidate.cve_id
     ):
@@ -427,15 +541,31 @@ async def _release_occurrence(
     if row.release_evidence is not None:
         return "no_op"
 
+    advisory_id: str | None = None
+    release_request_number: int | None = None
+    ga_project: str | None = None
+    released_at: datetime | None
+    if isinstance(evidence, ProductReleaseMatch):
+        kind = ProductReleaseEvidence.ADVISORY
+        released_at, advisory_id = evidence.issued_at, evidence.advisory_id
+    elif isinstance(evidence, TrackReleaseEvidence):
+        kind = ProductReleaseEvidence.TRACK_RELEASE
+        released_at = evidence.accepted_at
+        release_request_number = evidence.release_request_number
+    else:
+        kind = ProductReleaseEvidence.CODESTREAM_GA
+        released_at, ga_project = None, evidence.ga_project
     result = await package_service.record_product_release(
         db,
         ticket_id=candidate.ticket_id,
         package_id=candidate.package_id,
         track_id=candidate.track_id,
         ticket_package_product_id=candidate.occurrence_id,
-        evidence=ProductReleaseEvidence.ADVISORY,
-        released_at=match.issued_at,
-        advisory_id=match.advisory_id,
+        evidence=kind,
+        released_at=released_at,
+        advisory_id=advisory_id,
+        release_request_number=release_request_number,
+        ga_project=ga_project,
     )
     if result.outcome is package_service.MutationOutcome.CHANGED:
         return "updated"
@@ -454,11 +584,34 @@ def _download_candidate(
     )
 
 
+def _log_track_source_failures(
+    codestream: str, package: str, outcomes: Iterable[object]
+) -> None:
+    """One `ibs_product_release_track_source_failed` per reason category of
+    the track source's failed occurrences, in category order; `codestream`
+    only when it is a `SUSE:` project (an IBS name in that namespace)."""
+    affected = Counter(
+        outcome.reason_category
+        for outcome in outcomes
+        if isinstance(outcome, EvidenceFailure)
+    )
+    fields: dict[str, object] = {"package_name": package}
+    if codestream.startswith(SUSE_NAMESPACE) and is_valid_ibs_name(codestream):
+        fields["codestream"] = codestream
+    for category in sorted(affected):
+        logger.warning(
+            TRACK_SOURCE_FAILED_EVENT,
+            **fields,
+            affected_occurrence_count=affected[category],
+            reason_category=category,
+        )
+
+
 def _log_failed(
     candidate: ProductReleaseCandidate,
     *,
     fetcher_name: str,
-    repository: str,
+    repository: str | None,
     reason_category: str,
 ) -> None:
     logger.warning(

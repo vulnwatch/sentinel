@@ -23,7 +23,9 @@ detector invocation, without any database, Redis, or filesystem access:
   nothing is retained across invocations;
 - Fetcher: Request Delay: the caller's delay separates every two
   consecutive repository requests of the invocation, redirects and
-  consistency restarts included; none precedes the first;
+  consistency restarts included; none precedes the first. `RequestSpacer`
+  holds that state, so the caller can share it with the IBS requests of
+  the same invocation;
 - Irreversibility, Audit, and Observability: the repository-level events
   `ibs_product_release_repository_failed` and
   `ibs_product_release_advisories_ignored`.
@@ -178,6 +180,25 @@ class _Absent:
 _ABSENT: Final = _Absent()
 
 
+class RequestSpacer:
+    """The request delay of one detector invocation (Fetcher: Request Delay).
+
+    `wait()` precedes every external request: it sleeps `delay` seconds
+    before every request but the first that waits through this spacer,
+    and never for a zero delay. One instance spans every repository and
+    IBS request of the invocation.
+    """
+
+    def __init__(self, delay: float = 0.0) -> None:
+        self._delay = delay
+        self._requested = False
+
+    async def wait(self) -> None:
+        if self._requested and self._delay > 0:
+            await asyncio.sleep(self._delay)
+        self._requested = True
+
+
 class ProductRepositoryDownloads:
     """Repository observations for one detector invocation.
 
@@ -187,8 +208,9 @@ class ProductRepositoryDownloads:
     query parameter, cookie, or authentication is sent, and redirects are
     never followed automatically. `base_url` defaults to the validated
     `IBS_DOWNLOAD_BASE_URL`; `request_delay` is the seconds waited before
-    every request but the first. Duplicate occurrence IDs are rejected
-    with `ValueError`.
+    every request but the first, or `spacer` the caller's spacing state
+    shared with its other requests (not both). Duplicate occurrence IDs and
+    both spacing arguments are rejected with `ValueError`.
     """
 
     def __init__(
@@ -198,11 +220,13 @@ class ProductRepositoryDownloads:
         *,
         base_url: str | None = None,
         request_delay: float = 0.0,
+        spacer: RequestSpacer | None = None,
     ) -> None:
+        if spacer is not None and request_delay:
+            raise ValueError("pass request_delay or spacer, not both")
         self._client = client
         self._base_url = base_url or settings.ibs_download_base_url
-        self._request_delay = request_delay
-        self._requested = False
+        self._spacer = spacer if spacer is not None else RequestSpacer(request_delay)
         self._candidates: dict[uuid.UUID, ProductOccurrenceCandidate] = {}
         for candidate in candidates:
             if candidate.occurrence_id in self._candidates:
@@ -395,9 +419,7 @@ class ProductRepositoryDownloads:
         return response
 
     async def _send(self, url: httpx.URL, *, accept: str) -> httpx.Response:
-        if self._requested and self._request_delay > 0:
-            await asyncio.sleep(self._request_delay)
-        self._requested = True
+        await self._spacer.wait()
         # Built directly rather than through `build_request()`, which would
         # merge the client's default headers, query parameters, and cookies.
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
