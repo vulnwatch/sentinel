@@ -191,6 +191,7 @@ class Occurrence:
             product_id=self.product_id,
             cve_id=self.cve_id,
             package_name=self.package_name,
+            codestream=self.reference,
             current_repositories=tuple(current),
             historical_repositories=tuple(historical),
         )
@@ -199,6 +200,32 @@ class Occurrence:
         self, new_value: str = ISSUED_Z, advisory_id: str = ADVISORY_ID
     ) -> EventRow:
         """The one system `product_released` event of this occurrence."""
+        return self._released(
+            new_value, ProductReleaseEvidence.ADVISORY, "advisory_id", advisory_id
+        )
+
+    def track_released_event(self, new_value: str, request_number: int) -> EventRow:
+        """The `product_released` event of `track_release` evidence."""
+        return self._released(
+            new_value,
+            ProductReleaseEvidence.TRACK_RELEASE,
+            "release_request_number",
+            request_number,
+        )
+
+    def ga_released_event(self, ga_project: str) -> EventRow:
+        """The `product_released` event of `codestream_ga` evidence."""
+        return self._released(
+            None, ProductReleaseEvidence.CODESTREAM_GA, "ga_project", ga_project
+        )
+
+    def _released(
+        self,
+        new_value: str | None,
+        evidence: ProductReleaseEvidence,
+        key: str,
+        context: str | int,
+    ) -> EventRow:
         return EventRow(
             PRODUCT_RELEASED,
             None,
@@ -210,8 +237,8 @@ class Occurrence:
                 "package": self.package_name,
                 "product_name": self.product_name,
                 "product_cpe": self.product_cpe,
-                "evidence": ProductReleaseEvidence.ADVISORY.value,
-                "advisory_id": advisory_id,
+                "evidence": evidence.value,
+                key: context,
             },
         )
 
@@ -624,8 +651,8 @@ def between_phases(
 
 async def released_at(world: ReleaseWorld, occurrence: Occurrence) -> datetime | None:
     """The committed `released_at`, read through a fresh session; asserts
-    that a committed time has `advisory` evidence, the only evidence with a
-    time that this detector and the seeded concurrent winners record."""
+    that a committed time has `advisory` or `track_release` evidence, the
+    evidence that has a time."""
     probe = await world.probe()
     row = (
         await probe.execute(
@@ -639,7 +666,10 @@ async def released_at(world: ReleaseWorld, occurrence: Occurrence) -> datetime |
         return None
     evidence, value = row
     if value is not None:
-        assert evidence == ProductReleaseEvidence.ADVISORY
+        assert evidence in {
+            ProductReleaseEvidence.ADVISORY,
+            ProductReleaseEvidence.TRACK_RELEASE,
+        }
     return value
 
 
@@ -685,7 +715,7 @@ def logged(logs: Sequence[Mapping[str, Any]], name: str) -> list[Mapping[str, An
 
 
 def occurrence_failed(
-    occurrence: Occurrence, repository: str, reason_category: str
+    occurrence: Occurrence, repository: str | None, reason_category: str
 ) -> dict[str, Any]:
     return {
         "event": OCCURRENCE_FAILED,

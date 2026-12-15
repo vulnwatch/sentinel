@@ -105,6 +105,7 @@ from tests.support.ibs_product_release import (
     summary,
     ticket_status,
 )
+from tests.support.ibs_product_track import ProductIBS, install_negative_ibs
 from tests.support.suse_cvss_races import SessionStatementRecorder
 from tests.support.ticket_mutations import (
     DEFAULT_IGNORE_REASON,
@@ -136,6 +137,13 @@ def configured_base(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(package_service, "_utc_today", lambda: EVAL)
+
+
+@pytest.fixture(autouse=True)
+def ibs(monkeypatch: pytest.MonkeyPatch) -> ProductIBS:
+    """The IBS stage of every occurrence without an advisory match
+    completes without evidence (tests/support/ibs_product_track.py)."""
+    return install_negative_ibs(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

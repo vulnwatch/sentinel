@@ -115,6 +115,7 @@ from tests.support.cve_catch_up import (
 from tests.support.ibs_download import TEST_BASE_URL, DownloadServer
 from tests.support.ibs_product_release import (
     FETCHER,
+    IBS_REFERENCE,
     ISSUED_AT,
     OCCURRENCE_FAILED,
     OCCURRENCE_STALE,
@@ -143,6 +144,7 @@ from tests.support.ibs_product_release import (
     run_completed,
     status_response,
 )
+from tests.support.ibs_product_track import ProductIBS, install_negative_ibs
 from tests.support.module_imports import APP_ROOT, imported_modules
 from tests.support.suse_cvss_races import SessionStatementRecorder
 from tests.support.ticket_mutations import EVAL, ignore_reason_for
@@ -155,7 +157,8 @@ NAME: Final = FETCHER
 SCHEDULE: Final = "0 4 * * *"
 DESCRIPTION: Final = (
     "Reconcile unreleased active-Ticket IBS Product occurrences against "
-    "validated updateinfo advisories"
+    "validated updateinfo advisories, track releases, and codestream GA "
+    "projects"
 )
 TIMEOUT: Final = httpx.Timeout(10.0, read=120.0)
 ENUMERATION_FAILED: Final = "Failed to enumerate IBS Product release candidates"
@@ -206,6 +209,13 @@ def configured_base(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(package_service, "_utc_today", lambda: EVAL)
+
+
+@pytest.fixture(autouse=True)
+def ibs(monkeypatch: pytest.MonkeyPatch) -> ProductIBS:
+    """The IBS stage of every occurrence without an advisory match
+    completes without evidence (tests/support/ibs_product_track.py)."""
+    return install_negative_ibs(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -1551,6 +1561,7 @@ class TestRunCatchUpSyncWrapper:
             product_id=uuid.uuid4(),
             cve_id="CVE-2099-00000001",
             package_name="example",
+            codestream=IBS_REFERENCE,
             current_repositories=(REPOSITORY,),
             historical_repositories=(),
         )

@@ -117,6 +117,7 @@ from tests.support.ibs_product_release import (
     status_response,
     summary,
 )
+from tests.support.ibs_product_track import ProductIBS, install_negative_ibs
 from tests.support.suse_cvss_races import SessionStatementRecorder
 from tests.support.ticket_mutations import (
     AFTER_EVAL,
@@ -144,6 +145,13 @@ def configured_base(monkeypatch: pytest.MonkeyPatch) -> None:
 def clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the package service's one UTC evaluation date to `EVAL`."""
     monkeypatch.setattr(package_service, "_utc_today", lambda: EVAL)
+
+
+@pytest.fixture(autouse=True)
+def ibs(monkeypatch: pytest.MonkeyPatch) -> ProductIBS:
+    """The IBS stage of every occurrence without an advisory match
+    completes without evidence (tests/support/ibs_product_track.py)."""
+    return install_negative_ibs(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -811,6 +819,7 @@ class TestOutcomes:
         self,
         world: ReleaseWorld,
         units: UnitSessions,
+        ibs: ProductIBS,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Every request, including the later occurrences' repositories,
@@ -818,7 +827,9 @@ class TestOutcomes:
         session (and so the first Ticket lock) is opened. The request delay
         (Fetcher: Request Delay) is waited before every request but the
         first, across repositories, so every wait also precedes the first
-        unit."""
+        unit. The IBS stage of the occurrence without a match follows the
+        advisory units, and its first IBS request also waits: one spacing
+        state spans both stages."""
         first, second = await _seeded(world, 2)
         (no_match,) = await _seeded(world)
         server = DownloadServer()
@@ -827,6 +838,7 @@ class TestOutcomes:
         events: list[str] = []
         delays: list[float] = []
         units.events = events
+        ibs.events = events
 
         async def closed() -> None:
             events.append("phase-one-closed")
@@ -860,8 +872,12 @@ class TestOutcomes:
             *["sleep", "http"] * 7,
             "phase-one-closed",
             *["unit", "commit", "close"] * 2,
+            "sleep",
+            "ibs:source",
+            "sleep",
+            "ibs:diff",
         ]
-        assert delays == [0.25] * 7
+        assert delays == [0.25] * 9
 
 
 # ---------------------------------------------------------------------------

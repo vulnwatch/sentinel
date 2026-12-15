@@ -27,6 +27,110 @@
       ],
       "status": 200
     },
+    "diff_current.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "1fff243e1b1a7e2a469228b083ef3792"]
+      ],
+      "status": 200
+    },
+    "diff_ga.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:GA/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "52fec45130ec100059ded8fc31981701"]
+      ],
+      "status": 200
+    },
+    "diff_history_16.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "a6da681b7afb7db5bc5be6a5470d3cbc"]
+      ],
+      "status": 200
+    },
+    "diff_history_17.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "3647388e0a782eb75523f96d4f3d24ab"]
+      ],
+      "status": 200
+    },
+    "diff_history_19.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "9677015a36caa5384de3909bddd57713"]
+      ],
+      "status": 200
+    },
+    "diff_history_24.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "5b25318c10ba59e42d96e9a9e20c4106"]
+      ],
+      "status": 200
+    },
+    "diff_history_25.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "559a5b7100a107b01485a5c4cc5580ce"]
+      ],
+      "status": 200
+    },
+    "diff_history_27.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "f5d77b40ec2afd96d482ba055490772e"]
+      ],
+      "status": 200
+    },
     "diff_history_absent.xml": {
       "method": "POST",
       "path": "/source/SUSE:SLE-15-SP4:Update/curl",
