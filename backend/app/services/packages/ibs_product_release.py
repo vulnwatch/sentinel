@@ -74,7 +74,7 @@ from app.models.ticket_package import TicketPackage
 from app.models.ticket_package_product import TicketPackageProduct
 from app.models.ticket_package_track import TicketPackageTrack
 from app.services import package_service
-from app.services.ibs_client import IBSClient
+from app.services.ibs_client import IBSClient, is_valid_ibs_name
 from app.services.packages.ibs_product_download import (
     ProductOccurrenceCandidate,
     ProductReleaseIncomplete,
@@ -589,14 +589,14 @@ def _log_track_source_failures(
 ) -> None:
     """One `ibs_product_release_track_source_failed` per reason category of
     the track source's failed occurrences, in category order; `codestream`
-    only when it is a `SUSE:` project."""
+    only when it is a `SUSE:` project (an IBS name in that namespace)."""
     affected = Counter(
         outcome.reason_category
         for outcome in outcomes
         if isinstance(outcome, EvidenceFailure)
     )
     fields: dict[str, object] = {"package_name": package}
-    if codestream.startswith(SUSE_NAMESPACE):
+    if codestream.startswith(SUSE_NAMESPACE) and is_valid_ibs_name(codestream):
         fields["codestream"] = codestream
     for category in sorted(affected):
         logger.warning(

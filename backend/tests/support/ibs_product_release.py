@@ -23,8 +23,10 @@ All data is fictional: CVE identifiers `CVE-2099-NNNNNNNN`, packages
 `example*`, repositories `SUSE:Updates:SLE-Example:*`, advisories
 `SUSE-SU-2024:*`.
 
-Consumers: `tests/test_services/test_packages/test_ibs_product_release.py`
-and `tests/test_services/test_packages/test_ibs_product_release_races.py`.
+Consumers: `tests/test_services/test_packages/test_ibs_product_release.py`,
+`tests/test_services/test_packages/test_ibs_product_release_races.py`,
+`tests/test_services/test_packages/test_ibs_product_release_ibs_stage.py`,
+and `tests/test_services/test_packages/test_detect_ibs_product_releases.py`.
 """
 
 from __future__ import annotations
@@ -258,11 +260,13 @@ class Seed:
         self._packages: dict[tuple[uuid.UUID, str], TicketPackage] = {}
         self._tracks: dict[tuple[uuid.UUID, str], TicketPackageTrack] = {}
 
-    async def cve(self, *, assessed: bool = False) -> CVE:
-        """A CVE; an `assessed` one has severity Critical and one SUSE v3.1
-        assessment, so a Ticket gate can reach `Analyzed`/`Resolved`."""
+    async def cve(self, *, assessed: bool = False, cve_id: str | None = None) -> CVE:
+        """A CVE with a fictional ID, or `cve_id` (a public ID that a live
+        fixture carries); an `assessed` one has severity Critical and one
+        SUSE v3.1 assessment, so a Ticket gate can reach
+        `Analyzed`/`Resolved`."""
         cve = CVE(
-            cve_id=f"CVE-2099-{uuid.uuid4().int % 10**8:08d}",
+            cve_id=cve_id or f"CVE-2099-{uuid.uuid4().int % 10**8:08d}",
             severity=Severity.CRITICAL.value if assessed else None,
         )
         self.session.add(cve)
@@ -284,10 +288,12 @@ class Seed:
         *,
         with_cve: bool = True,
         assessed: bool = False,
+        cve_id: str | None = None,
     ) -> Ticket:
-        """A Ticket; a `Duplicated` one points at a fresh CVE-less
-        canonical `Analysis` Ticket."""
-        cve = await self.cve(assessed=assessed) if with_cve else None
+        """A Ticket with its own CVE (with `cve_id` when given); a
+        `Duplicated` one points at a fresh CVE-less canonical `Analysis`
+        Ticket."""
+        cve = await self.cve(assessed=assessed, cve_id=cve_id) if with_cve else None
         duplicate_of_id = None
         if status is TicketStatus.DUPLICATED:
             canonical = await self.ticket(TicketStatus.ANALYSIS, with_cve=False)

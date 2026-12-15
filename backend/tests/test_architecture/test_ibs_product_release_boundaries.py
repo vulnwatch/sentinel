@@ -10,6 +10,9 @@ boundaries.
   and concurrency: no external I/O while a Ticket lock is held; one
   independent caller-owned transaction per occurrence that established
   evidence).
+- The IBS stage's evidence module (`ibs_product_track_evidence.py`)
+  touches no database: all its I/O is IBS I/O that precedes each Ticket
+  lock (Local mutation and concurrency).
 - The candidate selection, the I/O orchestration, and the fetcher module
   take no lock, and the fetcher only reads through the session it is
   given: its one session operation is the commit that ends the read
@@ -37,6 +40,7 @@ from tests.support.module_imports import APP_ROOT, imported_modules
 _PACKAGES = APP_ROOT / "services" / "packages"
 _BOUNDARY = _PACKAGES / "ibs_product_release.py"
 _FETCHER = _PACKAGES / "detect_ibs_product_releases.py"
+_TRACK_EVIDENCE = _PACKAGES / "ibs_product_track_evidence.py"
 
 _LOCKING: Final = "_release_occurrence"
 _ORCHESTRATION: Final = "reconcile_ibs_product_releases"
@@ -283,3 +287,26 @@ class TestFetcherReadsOnly:
 
         assert names & {"async_session_factory", "get_async_session"} == set()
         assert names & _IO_NAMES - {"httpx", "http_client"} == set()
+
+
+@pytest.mark.unit
+class TestTrackEvidenceModule:
+    def test_imports_no_database_access(self) -> None:
+        imported = imported_modules(_TRACK_EVIDENCE, "app.services.packages")
+
+        assert [
+            module
+            for module in imported
+            if module.split(".")[0] == "sqlalchemy"
+            or module in {"app.database", "app.models"}
+            or module.startswith(("app.models.", "app.database."))
+        ] == []
+        assert (
+            _referenced_names(_tree(_TRACK_EVIDENCE))
+            & {
+                "async_session_factory",
+                "AsyncSession",
+                "with_for_update",
+            }
+            == set()
+        )

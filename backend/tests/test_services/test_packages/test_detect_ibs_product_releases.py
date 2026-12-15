@@ -35,7 +35,12 @@ The boundary's module-level `async_session_factory` is replaced by
 by a recorder, `IBS_DOWNLOAD_BASE_URL` by the fictional `TEST_BASE_URL`, and
 `base_fetcher.create_http_client` by a factory that records each call and
 returns a client over the in-process `DownloadServer`, so no test reaches
-a broker or the network. The `run()` tests also redirect `base_fetcher`'s
+a broker or the network. The IBS API is the scripted fake of
+`tests/support/ibs_product_track.py` behind every `IBSClient` the boundary
+creates (by default every occurrence without an advisory match completes
+its IBS stage without evidence), and `record_ibs_clients()` replaces the
+boundary's `IBSClient` by a recording subclass where a test counts
+instances. The `run()` tests also redirect `base_fetcher`'s
 session factory and own committed `FetcherConfig`/`FetcherRun` rows under a
 test-only name (deleted at teardown); the `run_catch_up` tests own the
 committed `FetcherConfig` row of the production name. Each pytest-xdist
@@ -112,6 +117,7 @@ from tests.support.cve_catch_up import (
     fetcher_run_count,
     seed_fetcher_config,
 )
+from tests.support.ibs_api import status_response as ibs_status
 from tests.support.ibs_download import TEST_BASE_URL, DownloadServer
 from tests.support.ibs_product_release import (
     FETCHER,
@@ -120,9 +126,11 @@ from tests.support.ibs_product_release import (
     OCCURRENCE_FAILED,
     OCCURRENCE_STALE,
     OTHER_REPOSITORY,
+    PACKAGE,
     REPOSITORY,
     REPOSITORY_FAILED,
     RUN_COMPLETED,
+    SIBLING_PACKAGE,
     Occurrence,
     Publish,
     ReleaseWorld,
@@ -138,13 +146,22 @@ from tests.support.ibs_product_release import (
     publication_failed,
     published,
     register_after_release,
+    release_evidence,
     released_at,
     released_events,
     repository,
     run_completed,
     status_response,
 )
-from tests.support.ibs_product_track import ProductIBS, install_negative_ibs
+from tests.support.ibs_product_track import (
+    CURRENT,
+    REQUEST_BASE,
+    ProductIBS,
+    Release,
+    install_negative_ibs,
+    record_ibs_clients,
+)
+from tests.support.ibs_track_release import raising
 from tests.support.module_imports import APP_ROOT, imported_modules
 from tests.support.suse_cvss_races import SessionStatementRecorder
 from tests.support.ticket_mutations import EVAL, ignore_reason_for
@@ -166,6 +183,10 @@ RUN_CATCH_UP: Final = "run_catch_up"
 
 WINNER_AT: Final = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
 """A concurrent winner's committed release instant."""
+
+TRACK_ACCEPTED_AT: Final = datetime(2025, 2, 1, 8, 30, 1, tzinfo=UTC)
+TRACK_ACCEPTED_Z: Final = "2025-02-01T08:30:01Z"
+"""The fictional acceptance time of a `track_release` and its event value."""
 
 SECRET: Final = "fictional-secret"
 INTERNAL_URL: Final = f"https://ibs-user:{SECRET}@download.internal.example.test/ibs"
@@ -275,15 +296,18 @@ async def _seeded(
     *,
     status: TicketStatus = TicketStatus.ANALYSIS,
     current: tuple[str, ...] = (REPOSITORY,),
+    package_name: str = PACKAGE,
 ) -> list[Occurrence]:
-    """`count` committed occurrences, each below its own Ticket and
-    Product, in occurrence-ID order."""
+    """`count` committed occurrences of `package_name`, each below its own
+    Ticket and Product, in occurrence-ID order."""
     seed = Seed(world.session, world)
     created = []
     for _ in range(count):
         ticket = await seed.ticket(status)
         product = await seed.product(current=current)
-        created.append(await seed.occurrence(ticket, product))
+        created.append(
+            await seed.occurrence(ticket, product, package_name=package_name)
+        )
     await seed.commit()
     return sorted(created, key=lambda occurrence: occurrence.id)
 
@@ -297,6 +321,34 @@ def _serve(server: DownloadServer, *occurrences: Occurrence, **kwargs: Any) -> N
 
 def _forbid(server: DownloadServer, repo_name: str) -> None:
     server.script(server.repomd_url(repo_name), status_response(403))
+
+
+def _track_release(
+    ibs: ProductIBS,
+    occurrence: Occurrence,
+    accepted_at: datetime = TRACK_ACCEPTED_AT,
+) -> Release:
+    """The IBS stage records `track_release` for `occurrence` (no advisory
+    matches it: the download server answers 404): its package's current
+    state and only release revision carry its CVE, and the release request
+    reaches `REPOSITORY` at `accepted_at`. Returns that request."""
+    assert occurrence.cve_id is not None
+    request = Release(
+        REQUEST_BASE + 1, accepted_at, (REPOSITORY,), occurrence.package_name
+    )
+    ibs.track(
+        occurrence.package_name,
+        [(request, (occurrence.cve_id,))],
+        current=(occurrence.cve_id,),
+    )
+    return request
+
+
+def _ibs_fails(ibs: ProductIBS, package: str, *occurrences: Occurrence) -> None:
+    """The IBS stage fails `occurrences` of `package` with `http_status`: the
+    current state carries their CVEs and the source history answers 403."""
+    ibs.issues(IBS_REFERENCE, package, CURRENT, *(o.cve_id or "" for o in occurrences))
+    ibs.history_responder(IBS_REFERENCE, package, ibs_status(403))
 
 
 async def _commit(world: ReleaseWorld, *statements: Any) -> None:
@@ -775,6 +827,78 @@ class TestRunOutcomes:
             occurrence_failed(o, REPOSITORY, "http_status") for o in occurrences
         ]
 
+    async def test_track_release_is_succeeded_and_updated(
+        self, world: ReleaseWorld, runs: _Runs, ibs: ProductIBS
+    ) -> None:
+        (occurrence,) = await _seeded(world)
+        request = _track_release(ibs, occurrence)
+
+        with capture_logs() as logs:
+            run = await _run(runs)
+
+        assert _outcome(run) == ("success", 1, 0, 1, 0)
+        assert (run.error_message, run.error_detail) == (None, None)
+        assert logged(logs, RUN_COMPLETED) == [run_completed(selected=1, updated=1)]
+        assert await released_at(world, occurrence) == TRACK_ACCEPTED_AT
+        assert await released_events(world, occurrence.ticket_id) == [
+            occurrence.track_released_event(TRACK_ACCEPTED_Z, request.number)
+        ]
+
+    async def test_ibs_failure_is_failed(
+        self, world: ReleaseWorld, runs: _Runs, ibs: ProductIBS
+    ) -> None:
+        (occurrence,) = await _seeded(world)
+        _ibs_fails(ibs, PACKAGE, occurrence)
+
+        with capture_logs() as logs:
+            run = await _run(runs)
+
+        assert _outcome(run) == ("failure", 0, 0, 0, 1)
+        assert run.error_message == "All 1 items failed"
+        assert (run.error_detail, run.error_traceback) == (None, None)
+        assert logged(logs, OCCURRENCE_FAILED) == [
+            occurrence_failed(occurrence, None, "http_status")
+        ]
+        assert await release_evidence(world, occurrence) is None
+
+    async def test_mixed_ibs_outcomes_are_partial(
+        self, world: ReleaseWorld, runs: _Runs, ibs: ProductIBS
+    ) -> None:
+        """One `track_release`, one IBS failure of another track source,
+        and one occurrence without evidence (its CVE is not in the failing
+        track source's current state)."""
+        (released,) = await _seeded(world)
+        failed, negative = await _seeded(world, 2, package_name=SIBLING_PACKAGE)
+        _track_release(ibs, released)
+        _ibs_fails(ibs, SIBLING_PACKAGE, failed)
+
+        with capture_logs() as logs:
+            run = await _run(runs)
+
+        assert _outcome(run) == ("partial", 2, 0, 1, 1)
+        assert run.error_message is None
+        assert logged(logs, RUN_COMPLETED) == [
+            run_completed(selected=3, updated=1, no_op=1, failed=1)
+        ]
+        assert await released_at(world, released) == TRACK_ACCEPTED_AT
+        assert await release_evidence(world, failed) is None
+        assert await release_evidence(world, negative) is None
+
+    async def test_all_ibs_failures_are_a_failure(
+        self, world: ReleaseWorld, runs: _Runs, ibs: ProductIBS
+    ) -> None:
+        occurrences = await _seeded(world, 2)
+        _ibs_fails(ibs, PACKAGE, *occurrences)
+
+        with capture_logs() as logs:
+            run = await _run(runs)
+
+        assert _outcome(run) == ("failure", 0, 0, 0, 2)
+        assert run.error_message == "All 2 items failed"
+        assert logged(logs, OCCURRENCE_FAILED) == [
+            occurrence_failed(o, None, "http_status") for o in occurrences
+        ]
+
 
 # ---------------------------------------------------------------------------
 # A3. Per-unit finalizer (testing-strategy.md, Fetcher Outcome and Effect
@@ -989,6 +1113,36 @@ class TestRunErrors:
         assert run.error_message == _soft_limit_message(1)
         assert await released_at(world, first) == ISSUED_AT
         assert await released_at(world, second) is None
+
+    async def test_soft_time_limit_during_the_ibs_stage_keeps_earlier_evidence(
+        self,
+        world: ReleaseWorld,
+        runs: _Runs,
+        ibs: ProductIBS,
+    ) -> None:
+        """The first track source (`example`) records `track_release`; the
+        first IBS request of the second (`example-libs`) reaches the soft
+        time limit: the run fails with the enriched message counting the
+        processed occurrence, and the earlier evidence stays committed."""
+        (first,) = await _seeded(world)
+        (second,) = await _seeded(world, package_name=SIBLING_PACKAGE)
+        request = _track_release(ibs, first)
+        signal = SoftTimeLimitExceeded()
+        ibs.diff(IBS_REFERENCE, SIBLING_PACKAGE, CURRENT, raising(signal))
+
+        with capture_logs() as logs:
+            raised, run = await _run_failing(runs, SoftTimeLimitExceeded)
+
+        assert raised is signal
+        assert _outcome(run) == ("failure", 1, 0, 1, 0)
+        assert run.error_message == _soft_limit_message(1)
+        assert logged(logs, OCCURRENCE_FAILED) == []
+        assert logged(logs, RUN_COMPLETED) == []
+        assert await released_events(world, first.ticket_id) == [
+            first.track_released_event(TRACK_ACCEPTED_Z, request.number)
+        ]
+        assert await release_evidence(world, second) is None
+        assert await events_of(world, second.ticket_id) == []
 
     async def test_failed_repository_leaves_no_raw_data_in_public_fields(
         self, world: ReleaseWorld, runs: _Runs, server: DownloadServer
@@ -1209,6 +1363,97 @@ class TestCatchUp:
         assert await released_events(world, occurrence.ticket_id) == [
             occurrence.released_event("2001-09-09T01:46:40Z")
         ]
+
+    async def test_ibs_stage_runs_with_its_own_closed_client(
+        self,
+        world: ReleaseWorld,
+        ibs: ProductIBS,
+        monkeypatch: pytest.MonkeyPatch,
+        metric_helpers: dict[str, Mock],
+    ) -> None:
+        """Each catch-up opens one `IBSClient` for its IBS stage and closes
+        it before returning; the release is committed without a metric."""
+        clients = record_ibs_clients(monkeypatch)
+        (occurrence,) = await _seeded(world)
+        request = _track_release(ibs, occurrence)
+
+        with capture_logs() as logs:
+            await DetectIbsProductReleases().catch_up(
+                str(occurrence.ticket_id), await world.open_session()
+            )
+
+        assert len(clients.created) == 1
+        assert clients.closed == clients.created
+        assert logs == [run_completed(selected=1, updated=1)]
+        assert await released_events(world, occurrence.ticket_id) == [
+            occurrence.track_released_event(TRACK_ACCEPTED_Z, request.number)
+        ]
+        for spy in metric_helpers.values():
+            spy.assert_not_called()
+
+    async def test_track_release_predating_the_ticket_keeps_its_acceptance_time(
+        self, world: ReleaseWorld, ibs: ProductIBS
+    ) -> None:
+        (occurrence,) = await _seeded(world)
+        old = datetime(2001, 9, 9, 1, 46, 40, tzinfo=UTC)
+        request = _track_release(ibs, occurrence, old)
+        probe = await world.probe()
+        created_at = (
+            await probe.execute(
+                select(Ticket.created_at).where(Ticket.id == occurrence.ticket_id)
+            )
+        ).scalar_one()
+        await probe.rollback()
+        assert created_at > old
+
+        await DetectIbsProductReleases().catch_up(
+            str(occurrence.ticket_id), await world.open_session()
+        )
+
+        assert await released_at(world, occurrence) == old
+        assert await released_events(world, occurrence.ticket_id) == [
+            occurrence.track_released_event("2001-09-09T01:46:40Z", request.number)
+        ]
+
+    async def test_all_ibs_failures_raise_the_sanitized_fetcher_error(
+        self,
+        world: ReleaseWorld,
+        ibs: ProductIBS,
+        units: UnitSessions,
+        metric_helpers: dict[str, Mock],
+    ) -> None:
+        """Both occurrences of the Ticket complete the advisory stage
+        without a match and fail in the IBS stage: the non-retryable
+        all-failed `FetcherError`."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        occurrences = sorted(
+            [
+                await seed.occurrence(ticket, await seed.product()),
+                await seed.occurrence(ticket, await seed.product()),
+            ],
+            key=lambda occurrence: occurrence.id,
+        )
+        await seed.commit()
+        _ibs_fails(ibs, PACKAGE, *occurrences)
+
+        with capture_logs() as logs, pytest.raises(FetcherError) as raised:
+            await DetectIbsProductReleases().catch_up(
+                str(ticket.id), await world.open_session()
+            )
+
+        assert str(raised.value) == "All 2 IBS Product release occurrences failed"
+        assert raised.value.__cause__ is None
+        assert not is_retryable_condition(raised.value)
+        assert logged(logs, OCCURRENCE_FAILED) == [
+            occurrence_failed(o, None, "http_status") for o in occurrences
+        ]
+        assert logged(logs, RUN_COMPLETED) == [run_completed(selected=2, failed=2)]
+        assert units.sessions == []
+        for occurrence in occurrences:
+            assert await release_evidence(world, occurrence) is None
+        for spy in metric_helpers.values():
+            spy.assert_not_called()
 
     async def test_partial_failure_returns_and_logs_with_the_task_id(
         self,
@@ -1440,6 +1685,61 @@ class TestRequestDelay:
         assert len(server.requests) == 4
         assert sleeps == [0.25] * 3
         assert await released_at(world, occurrence) == ISSUED_AT
+
+    @pytest.mark.parametrize(
+        ("configured", "expected"), [(0.0, []), (0.5, [0.5] * 2)], ids=["0", "0.5"]
+    )
+    async def test_run_spaces_ibs_requests_with_its_snapshot_delay(
+        self,
+        world: ReleaseWorld,
+        runs: _Runs,
+        server: DownloadServer,
+        ibs: ProductIBS,
+        monkeypatch: pytest.MonkeyPatch,
+        configured: float,
+        expected: list[float],
+    ) -> None:
+        """The absent repository (one request), then the IBS stage's
+        source-info and current-state requests: the run snapshot's delay
+        precedes both IBS requests."""
+        (occurrence,) = await _seeded(world)
+        sleeps = _recorded_sleeps(monkeypatch)
+        monkeypatch.setattr(DetectIbsProductReleases, "default_request_delay", 9.0)
+        run_id = await runs.start()
+
+        await DetectIbsProductReleases().run(
+            run_id=run_id,
+            config=FetcherRunConfig(
+                hard_time_limit_seconds=3600,
+                request_delay=configured,
+                custom_settings={},
+            ),
+        )
+
+        assert _outcome(await runs.finalized(run_id)) == ("success", 1, 0, 0, 0)
+        assert len(server.requests) == 1
+        assert [served.kind for served in ibs.served] == ["source", "diff"]
+        assert sleeps == expected
+        assert await release_evidence(world, occurrence) is None
+
+    async def test_catch_up_spaces_ibs_requests_with_the_class_default_delay(
+        self,
+        world: ReleaseWorld,
+        server: DownloadServer,
+        ibs: ProductIBS,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (occurrence,) = await _seeded(world)
+        sleeps = _recorded_sleeps(monkeypatch)
+        monkeypatch.setattr(DetectIbsProductReleases, "default_request_delay", 0.25)
+
+        await DetectIbsProductReleases().catch_up(
+            str(occurrence.ticket_id), await world.open_session()
+        )
+
+        assert len(server.requests) == 1
+        assert [served.kind for served in ibs.served] == ["source", "diff"]
+        assert sleeps == [0.25] * 2
 
 
 # ---------------------------------------------------------------------------

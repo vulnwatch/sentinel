@@ -410,9 +410,10 @@ class IBSTrackEvidence:
                 detail = await self._point_detail(number)
             if detail.state in _IN_PROGRESS:
                 raise EvidenceUnavailable(RELEASE_IN_PROGRESS_CATEGORY)
-            if detail.state is not IBSRequestState.ACCEPTED:
-                continue
-            if _releases(detail, package=package, codestream=codestream):
+            # An unresolved action makes any request's evaluation incomplete;
+            # only an accepted request with a matching action released.
+            releases = _releases(detail, package=package, codestream=codestream)
+            if releases and detail.state is IBSRequestState.ACCEPTED:
                 revisions.append(
                     ReleaseRevision(
                         revision=entry.revision,

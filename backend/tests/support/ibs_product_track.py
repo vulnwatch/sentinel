@@ -15,10 +15,13 @@ orchestration in ibs_product_release.py):
   linked entry, an inherited one with an `originproject`, a self-contained
   one, or an error-bearing one), issue sets per source checksum, unpaged
   histories, release request collections, point details, and project
-  metadata. An issue set that was not scripted is a valid empty one; every
+  metadata; `track()` scripts a complete track source and `ga()` Codestream
+  GA Evidence. An issue set that was not scripted is a valid empty one; every
   other unscripted operation answers HTTP 404. `served` records every
   authenticated request in order, and `events`, when set, receives
   `"ibs:<kind>"` per request.
+- `record_ibs_clients()` replaces the boundary's `IBSClient` by a subclass
+  that records each instance and each completed `aclose()`.
 
 The request documents reuse the point-detail builders of
 `tests/support/ibs_request_reconciliation.py`. All data is fictional:
@@ -34,7 +37,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Final, Literal
+from typing import Any, Final, Literal
 from unittest.mock import AsyncMock
 
 import httpx
@@ -44,6 +47,8 @@ from pydantic import SecretStr
 from app.config import settings
 from app.core.enums import IBSRequestState
 from app.services import http_client
+from app.services.ibs_client import IBSClient
+from app.services.packages import ibs_product_release
 from tests.support.ibs_api import (
     TEST_API_URL,
     IBSServer,
@@ -138,7 +143,8 @@ def meta_document(project: str, *links: str, locked: bool = False) -> bytes:
 @dataclass(frozen=True, slots=True)
 class Release:
     """One release request of `package` into `codestream` reaching
-    `targets` through its patchinfo, accepted at `accepted_at`."""
+    `targets` through its patchinfo, accepted at `accepted_at`.
+    `superseded_by` is the successor of a `superseded` `state`."""
 
     number: int
     accepted_at: datetime
@@ -148,6 +154,7 @@ class Release:
     incident: int | None = None
     state: IBSRequestState = IBSRequestState.ACCEPTED
     extra: tuple[Action, ...] = ()
+    superseded_by: int | None = None
 
     @property
     def incident_number(self) -> int:
@@ -177,6 +184,7 @@ class Release:
             self.state,
             *self.actions(),
             when=when_text(self.accepted_at),
+            superseded_by=self.superseded_by,
         )
 
 
@@ -338,6 +346,39 @@ class ProductIBS:
             "GET", f"/source/{project}/_meta", self._recorded("meta", responder)
         )
 
+    def track(
+        self,
+        package: str,
+        builds: Sequence[tuple[Release | None, Sequence[str]]],
+        *,
+        current: Sequence[str],
+        codestream: str = IBS_REFERENCE,
+    ) -> list[str]:
+        """A complete track source: `package` as a package of `codestream`
+        whose current expanded state (`CURRENT`) carries `current`, and whose
+        unpaged history has one revision per entry of `builds`, from 1: its
+        release request (or none) and the CVEs of its state. The release
+        request collection holds every distinct release of `builds`, and the
+        metadata of `codestream` has no link (no GA project; call `ga()`
+        afterwards for one). Returns the history checksums in revision
+        order."""
+        self.source(codestream, package)
+        self.issues(codestream, package, CURRENT, *current)
+        entries: list[tuple[int, str, int | None]] = []
+        releases: dict[int, Release] = {}
+        for revision, (request, cves) in enumerate(builds, start=1):
+            srcmd5 = checksum(f"product-track-{codestream}-{package}-{revision}")
+            entries.append(
+                (revision, srcmd5, None if request is None else request.number)
+            )
+            self.issues(codestream, package, srcmd5, *cves)
+            if request is not None:
+                releases.setdefault(request.number, request)
+        self.history(codestream, package, entries)
+        self.collection(package, list(releases.values()), codestream=codestream)
+        self.meta(codestream)
+        return [srcmd5 for _, srcmd5, _ in entries]
+
     def ga(
         self,
         package: str,
@@ -449,3 +490,29 @@ def install_negative_ibs(
         for package in packages:
             fake.source(codestream, package)
     return fake
+
+
+@dataclass
+class IBSClients:
+    """The `IBSClient` instances the boundary created and closed, in order."""
+
+    created: list[IBSClient] = field(default_factory=list)
+    closed: list[IBSClient] = field(default_factory=list)
+
+
+def record_ibs_clients(monkeypatch: pytest.MonkeyPatch) -> IBSClients:
+    """Replace the boundary's `IBSClient` by a subclass that records each
+    instance and each completed `aclose()`."""
+    recorder = IBSClients()
+
+    class RecordingIBSClient(IBSClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            recorder.created.append(self)
+
+        async def aclose(self) -> None:
+            await super().aclose()
+            recorder.closed.append(self)
+
+    monkeypatch.setattr(ibs_product_release, "IBSClient", RecordingIBSClient)
+    return recorder
