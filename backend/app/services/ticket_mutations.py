@@ -452,7 +452,7 @@ def _has_incomplete_actionable_track(evaluation_date: date) -> ColumnElement[boo
 
     A track `t` is resolution-complete when (a) its status is
     `NOT_AFFECTED` or `WONT_FIX`; (b) it is `FIXED` and the Ticket has no
-    CVE or every Product in `AEP(t)` has `released_at`; or (c) it is
+    CVE or every Product in `AEP(t)` has `release_evidence`; or (c) it is
     `AFFECTED` and `AEP(t)` is empty. `AEP(t)` is the set of actionable
     Products of `t` whose persisted `eligible` is true.
     """
@@ -483,7 +483,7 @@ def _has_incomplete_actionable_track(evaluation_date: date) -> ColumnElement[boo
             track.status == PackageStatus.FIXED.value,
             or_(
                 Ticket.cve_id.is_(None),
-                not_(_aep(occurrence.released_at.is_(None))),
+                not_(_aep(occurrence.release_evidence.is_(None))),
             ),
         ),
         and_(track.status == PackageStatus.AFFECTED.value, not_(_aep())),

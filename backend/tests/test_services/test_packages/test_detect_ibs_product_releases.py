@@ -80,7 +80,7 @@ from structlog.testing import capture_logs
 import app.services.base_fetcher as base_fetcher_module
 import app.services.fetcher_discovery  # noqa: F401
 from app.config import settings
-from app.core.enums import TicketStatus, WorkflowType
+from app.core.enums import ProductReleaseEvidence, TicketStatus, WorkflowType
 from app.models.fetcher_config import FetcherConfig
 from app.models.fetcher_run import FetcherRun
 from app.models.ticket import Ticket
@@ -299,9 +299,9 @@ async def _commit(world: ReleaseWorld, *statements: Any) -> None:
 def _failing_for(
     monkeypatch: pytest.MonkeyPatch, occurrence: Occurrence, error: BaseException
 ) -> None:
-    """Make `set_product_released_at()` raise `error` for `occurrence`
+    """Make `record_product_release()` raise `error` for `occurrence`
     after the real call; other occurrences are unchanged."""
-    original = package_service.set_product_released_at
+    original = package_service.record_product_release
 
     async def failing(db: AsyncSession, **kwargs: Any) -> Any:
         result = await original(db, **kwargs)
@@ -309,7 +309,7 @@ def _failing_for(
             raise error
         return result
 
-    monkeypatch.setattr(package_service, "set_product_released_at", failing)
+    monkeypatch.setattr(package_service, "record_product_release", failing)
 
 
 def _leaves(world: ReleaseWorld, ticket_id: uuid.UUID, status: TicketStatus) -> Any:
@@ -337,7 +337,9 @@ def _released_concurrently(world: ReleaseWorld, occurrence: Occurrence) -> Any:
         world,
         update(TicketPackageProduct)
         .where(TicketPackageProduct.id == occurrence.id)
-        .values(released_at=WINNER_AT),
+        .values(
+            release_evidence=ProductReleaseEvidence.ADVISORY, released_at=WINNER_AT
+        ),
     )
 
 

@@ -42,7 +42,12 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import PackageStatus, Severity, TicketStatus
+from app.core.enums import (
+    PackageStatus,
+    ProductReleaseEvidence,
+    Severity,
+    TicketStatus,
+)
 from app.models.cve import CVE
 from app.models.product import Product
 from app.models.system_setting import SystemSetting
@@ -545,6 +550,48 @@ class TestGateProjection:
         )
 
         assert await preview(db_session) == impact(cves_evaluated=1)
+
+    @pytest.mark.parametrize(
+        ("product", "regressions"),
+        [
+            pytest.param(Prod(released=True), 0, id="advisory"),
+            # `codestream_ga` evidence has no `released_at`; the projected
+            # gate tests the evidence (tickets.md, Gate: Analyzed →
+            # Resolved, clause (b)).
+            pytest.param(
+                Prod(released=True, evidence=ProductReleaseEvidence.CODESTREAM_GA),
+                0,
+                id="codestream-ga",
+            ),
+            pytest.param(Prod(), 1, id="no-evidence"),
+        ],
+    )
+    async def test_projected_gate_tests_the_release_evidence(
+        self,
+        db_session: AsyncSession,
+        cve_with: CVEBuilder,
+        ticket_factory: TicketFactory,
+        tree: TreeBuilder,
+        product: Prod,
+        regressions: int,
+    ) -> None:
+        """A severity change projects the gate of a `Resolved` Ticket whose
+        `FIXED` track holds one always-eligible Product: released by any
+        kind of evidence it stays `Resolved`; without evidence the
+        projection regresses it."""
+        cve = await cve_with(
+            Assessment("5.0"),
+            Assessment("9.0", version="4.0"),
+            severity=Severity.MEDIUM,
+        )
+        ticket = await _ticket(ticket_factory, cve, RESOLVED)
+        await tree(ticket, status=PackageStatus.FIXED, products=(product,))
+
+        assert await preview(db_session) == impact(
+            cves_evaluated=1,
+            cve_severity_changes=1,
+            resolved_ticket_regressions=regressions,
+        )
 
 
 # ---------------------------------------------------------------------------

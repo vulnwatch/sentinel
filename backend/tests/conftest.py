@@ -45,6 +45,7 @@ from app.api.health import get_readiness_redis_urls
 from app.core.enums import (
     IBSRequestActionType,
     IBSRequestState,
+    ProductReleaseEvidence,
     Role,
     SessionCreationReason,
     TicketStatus,
@@ -2041,9 +2042,14 @@ def ticket_package_product_factory(
       `eligibility_override_by_id` to a freshly created User and
       `eligibility_override_at` to `ELIGIBILITY_OVERRIDE_SET_AT`, each
       unless overridden.
+    - `chk_ticket_package_product_release_evidence_coherence`: overriding
+      `released_at` with a time defaults `release_evidence` to `advisory`
+      unless overridden.
     """
 
     async def _create(**overrides: Any) -> TicketPackageProduct:
+        if overrides.get("released_at") is not None:
+            overrides.setdefault("release_evidence", ProductReleaseEvidence.ADVISORY)
         if overrides.get("is_eligible_override"):
             if "eligibility_override_by_id" not in overrides:
                 overrides["eligibility_override_by_id"] = (await user_factory()).id

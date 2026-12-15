@@ -83,6 +83,7 @@ from app.services.cvss_recalculation_coordination import (
 from app.services.ticket_convergence_publication import RUN_TICKET_CONVERGENCE_TASK
 from tests.support.cvss_chain import Assessment
 from tests.support.product_eligibility import override_provenance_columns
+from tests.support.product_release import release_columns
 from tests.support.suse_cvss_races import CommittedWorld
 from tests.support.ticket_mutations import (
     AFTER_EVAL,
@@ -606,7 +607,9 @@ class RecalculationWorld(CommittedWorld):
                     **override_provenance_columns(
                         spec.override, setter.id if setter is not None else None
                     ),
-                    released_at=RELEASED_AT if spec.released else None,
+                    **release_columns(
+                        spec.evidence if spec.released else None, RELEASED_AT
+                    ),
                     deleted_at=now if spec.excluded else None,
                 )
             )

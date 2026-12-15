@@ -318,7 +318,7 @@ def _actionable_eligible_products(
 ) -> Select[uuid.UUID]:
     """The actionable Product occurrences of `track` with persisted
     `eligible = true` on `evaluation_date`, only those without
-    `released_at` when `unreleased`; for an existence check."""
+    `release_evidence` when `unreleased`; for an existence check."""
     occurrence = aliased(TicketPackageProduct)
     catalog = aliased(Product)
     statement = (
@@ -338,7 +338,7 @@ def _actionable_eligible_products(
         .correlate_except(occurrence, catalog)
     )
     if unreleased:
-        statement = statement.where(occurrence.released_at.is_(None))
+        statement = statement.where(occurrence.release_evidence.is_(None))
     return statement
 
 
@@ -375,7 +375,7 @@ def track_milestone_status_expression(
     `done` when it or a later phase has completion evidence (`submission`:
     delivery `IN_PROGRESS` or `RELEASED`; `um`: an active correlated
     release request or delivery `RELEASED`; `qa`: no actionable eligible
-    Product has `released_at IS NULL`), `overdue` when its due date is
+    Product has `release_evidence IS NULL`), `overdue` when its due date is
     strictly before `evaluation_instant`, and `pending` otherwise.
 
     Raises:
@@ -498,7 +498,7 @@ def _track_phase_code(
       `not_applicable` otherwise;
     - an observable track has a later phase open exactly when its status
       is applicable and it has an actionable eligible Product without
-      `released_at`; otherwise its later members are `not_applicable` or,
+      `release_evidence`; otherwise its later members are `not_applicable` or,
       with `qa` evidence, all `done` (Monotonicity). Such a Product also
       makes the track actionable;
     - with `qa` open, the remaining evidence selects the earliest open

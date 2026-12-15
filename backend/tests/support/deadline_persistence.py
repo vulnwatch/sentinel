@@ -23,6 +23,7 @@ from app.models.ticket import Ticket
 from app.models.ticket_package import TicketPackage
 from app.models.ticket_package_track import TicketPackageTrack
 from tests.support.deadline_matrix import DeadlineCase, TicketPhaseCase
+from tests.support.product_release import release_columns
 
 Factory = Callable[..., Awaitable[Any]]
 
@@ -122,7 +123,9 @@ class DeadlineWorld:
                 ticket_package_track_id=track.id,
                 product_id=product.id,
                 eligible=spec.eligible,
-                released_at=RELEASED_AT if spec.released else None,
+                **release_columns(
+                    spec.evidence if spec.released else None, RELEASED_AT
+                ),
                 deleted_at=EXCLUDED_AT if spec.excluded else None,
             )
         for evidence in case.requests:

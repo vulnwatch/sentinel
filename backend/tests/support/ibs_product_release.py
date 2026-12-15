@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import (
     DeliveryStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Severity,
     TicketStatus,
     WorkflowType,
@@ -209,6 +210,7 @@ class Occurrence:
                 "package": self.package_name,
                 "product_name": self.product_name,
                 "product_cpe": self.product_cpe,
+                "evidence": ProductReleaseEvidence.ADVISORY.value,
                 "advisory_id": advisory_id,
             },
         )
@@ -326,8 +328,12 @@ class Seed:
         released_at: datetime | None = None,
         excluded: Exclusion | None = None,
         occurrence_id: uuid.UUID | None = None,
+        release_evidence: ProductReleaseEvidence | None = None,
     ) -> Occurrence:
-        """One Product occurrence below the (shared) package and track."""
+        """One Product occurrence below the (shared) package and track. A
+        `released_at` records advisory release evidence unless
+        `release_evidence` names another kind; `codestream_ga` evidence has
+        no `released_at`."""
         if reference is None:
             reference = IBS_REFERENCE if workflow is WorkflowType.IBS else GIT_REFERENCE
         excluded_at = datetime(2026, 9, 1, tzinfo=UTC)
@@ -368,6 +374,13 @@ class Seed:
             eligible=eligible,
             is_eligible_override=is_eligible_override,
             **override_provenance_columns(is_eligible_override, setter_id),
+            release_evidence=(
+                release_evidence
+                if release_evidence is not None
+                else None
+                if released_at is None
+                else ProductReleaseEvidence.ADVISORY
+            ),
             released_at=released_at,
             deleted_at=excluded_at if excluded == "product" else None,
         )
@@ -566,10 +579,10 @@ def published(calls: Sequence[Mapping[str, Any]]) -> list[uuid.UUID]:
 
 
 def register_after_release(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
-    """Make every `set_product_released_at()` call also register a Ticket
+    """Make every `record_product_release()` call also register a Ticket
     convergence effect for its Ticket after the real call (a Product
     release alone never registers one). Returns the registered Tickets."""
-    original = package_service.set_product_released_at
+    original = package_service.record_product_release
     registered: list[uuid.UUID] = []
 
     async def registering(
@@ -580,7 +593,7 @@ def register_after_release(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
         registered.append(kwargs["ticket_id"])
         return result
 
-    monkeypatch.setattr(package_service, "set_product_released_at", registering)
+    monkeypatch.setattr(package_service, "record_product_release", registering)
     return registered
 
 
@@ -610,11 +623,32 @@ def between_phases(
 
 
 async def released_at(world: ReleaseWorld, occurrence: Occurrence) -> datetime | None:
-    """The committed `released_at`, read through a fresh session."""
+    """The committed `released_at`, read through a fresh session; asserts
+    that a committed time has `advisory` evidence, the only evidence with a
+    time that this detector and the seeded concurrent winners record."""
+    probe = await world.probe()
+    row = (
+        await probe.execute(
+            select(
+                TicketPackageProduct.release_evidence, TicketPackageProduct.released_at
+            ).where(TicketPackageProduct.id == occurrence.id)
+        )
+    ).one_or_none()
+    await probe.rollback()
+    if row is None:
+        return None
+    evidence, value = row
+    if value is not None:
+        assert evidence == ProductReleaseEvidence.ADVISORY
+    return value
+
+
+async def release_evidence(world: ReleaseWorld, occurrence: Occurrence) -> str | None:
+    """The committed `release_evidence`, read through a fresh session."""
     probe = await world.probe()
     value = (
         await probe.execute(
-            select(TicketPackageProduct.released_at).where(
+            select(TicketPackageProduct.release_evidence).where(
                 TicketPackageProduct.id == occurrence.id
             )
         )

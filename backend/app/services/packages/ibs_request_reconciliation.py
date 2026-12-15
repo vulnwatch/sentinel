@@ -40,8 +40,8 @@ unknown outcome propagates without an outcome and ends the invocation.
 and `SQLAlchemyError` before finalization are failed scopes; every other
 exception, including `SoftTimeLimitExceeded`, `MemoryError`, and
 cancellation, propagates. Nothing creates a `TicketAuditEvent`, reads audit
-history, or changes affectedness, eligibility, `released_at`, a track
-release checkpoint, or an exclusion marker. A delivery change never
+history, or changes affectedness, eligibility, Product release evidence, a
+track release checkpoint, or an exclusion marker. A delivery change never
 registers a Ticket convergence effect, so no drain exists.
 """
 

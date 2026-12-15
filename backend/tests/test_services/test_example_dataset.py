@@ -52,6 +52,7 @@ from app.core.enums import (
     MilestoneStatus,
     NonActionableReason,
     PackageStatus,
+    ProductReleaseEvidence,
     Role,
     Severity,
     SortOrder,
@@ -753,13 +754,25 @@ SP7_UPDATE: Final = "SUSE:FLES-15-SP7:Update"
 SP5_UPDATE: Final = "SUSE:FLES-15-SP5:Update"
 SP4_UPDATE: Final = "SUSE:FLES-15-SP4:Update"
 SP3_UPDATE: Final = "SUSE:FLES-15-SP3:Update"
+MICRO_6_2_UPDATE: Final = "SUSE:FLES-Micro-6.2:Update"
 GIT, IBS = WorkflowType.GIT, WorkflowType.IBS
 AFFECTED, FIXED = PackageStatus.AFFECTED, PackageStatus.FIXED
 P_PENDING, P_IN_PROGRESS = DeliveryStatus.PENDING, DeliveryStatus.IN_PROGRESS
 P_RELEASED = DeliveryStatus.RELEASED
 
-RELEASED: Final = "released"
-"""Marks a Product occurrence released at `T - 2d`."""
+ADVISORY_RELEASE: Final = ProductReleaseEvidence.ADVISORY.value
+TRACK_RELEASE: Final = ProductReleaseEvidence.TRACK_RELEASE.value
+GA_RELEASE: Final = ProductReleaseEvidence.CODESTREAM_GA.value
+RELEASE_DAYS_AGO: Final[dict[str, int | None]] = {
+    "": None,
+    ADVISORY_RELEASE: 2,
+    TRACK_RELEASE: 3,
+    GA_RELEASE: None,
+}
+"""Tickets, `SNTL-14`: the `released_at` of each release evidence, in days
+before `T` (the advisory at `T - 2d`, the track release of `900003` at its
+acceptance time `T - 3d`), or `None`: not released, or `codestream_ga`
+evidence, which has no time."""
 
 TrackKey = tuple[int, str, str]
 """(SNTL number, package, track reference)."""
@@ -829,7 +842,13 @@ TRACKS: Final[
         IBS,
         FIXED,
         P_RELEASED,
-        {SERVER_15_SP7: (True, RELEASED)},
+        {SERVER_15_SP7: (True, ADVISORY_RELEASE), LTSS_15_SP5: (True, TRACK_RELEASE)},
+    ),
+    (14, "fictional-libxml", MICRO_6_2_UPDATE): (
+        IBS,
+        FIXED,
+        P_PENDING,
+        {MICRO_6_2: (True, GA_RELEASE)},
     ),
     (15, "fictional-sudo", GIT_16): (
         GIT,
@@ -917,7 +936,8 @@ TRACKS: Final[
     ),
 }
 """Packages, Tracks, and Maintainers: track -> (workflow, status, delivery,
-Products as CPE -> (eligible, `RELEASED` or "" for unreleased))."""
+Products as CPE -> (eligible, the recorded `release_evidence` or "" for
+unreleased))."""
 
 EXCLUDED_PACKAGES: Final = frozenset({(16, "fictional-kernel-firmware")})
 EXCLUDED_TRACKS: Final = frozenset({(16, "fictional-kernel", SP4_UPDATE)})
@@ -2523,12 +2543,49 @@ class TestTickets:
         attributed = {(n, kind, name) for n, kind, name, _ in events}
 
         assert attributed >= ATTRIBUTED_TICKET_EVENTS
-        [released] = [
-            detail for _, kind, _, detail in events if kind == "product_released"
+        released = [
+            (n, detail) for n, kind, _, detail in events if kind == "product_released"
         ]
-        assert released is not None
-        assert released["advisory_id"] == "SUSE-SU-2099:0001-1"
-        assert released["product_cpe"] == SERVER_15_SP7
+        # Tickets, `SNTL-14`: one release of each kind of evidence, with
+        # its context (ticket-audit-log.md, `product_released`).
+        assert sorted(released, key=lambda row: str(row[1])) == sorted(
+            [
+                (
+                    14,
+                    {
+                        "track": SP7_UPDATE,
+                        "package": "fictional-libxml",
+                        "product_name": "Fictional Linux Enterprise Server 15 SP7",
+                        "product_cpe": SERVER_15_SP7,
+                        "evidence": "advisory",
+                        "advisory_id": "SUSE-SU-2099:0001-1",
+                    },
+                ),
+                (
+                    14,
+                    {
+                        "track": SP7_UPDATE,
+                        "package": "fictional-libxml",
+                        "product_name": "Fictional Linux Enterprise Server LTSS 15 SP5",
+                        "product_cpe": LTSS_15_SP5,
+                        "evidence": "track_release",
+                        "release_request_number": 900003,
+                    },
+                ),
+                (
+                    14,
+                    {
+                        "track": MICRO_6_2_UPDATE,
+                        "package": "fictional-libxml",
+                        "product_name": "Fictional Linux Enterprise Micro 6.2",
+                        "product_cpe": MICRO_6_2,
+                        "evidence": "codestream_ga",
+                        "ga_project": "SUSE:FLES-Micro-6.2:GA",
+                    },
+                ),
+            ],
+            key=lambda row: str(row[1]),
+        )
 
     def test_ticket_text_events(self, loaded: Loaded) -> None:
         """Tickets (the text at creation) and Ticket work: exactly the
@@ -2973,6 +3030,92 @@ class TestAgedTickets:
         ]
         assert assignee == ("eblack", False)
 
+    def test_sntl_14_resolves_with_the_last_release_record(
+        self, loaded: Loaded
+    ) -> None:
+        """Tickets (SNTL-14): its `SUSE:FLES-Micro-6.2:Update` track keeps
+        the Ticket in `Analysis` until track release detection sets it to
+        `FIXED`; the Ticket then becomes `Analyzed` and becomes `Resolved`
+        with the last of its three release records, the `codestream_ga`
+        evidence of `Micro 6.2`, which has no `released_at`
+        (tickets.md, Gate: Analyzed → Resolved)."""
+
+        async def reader(db: AsyncSession) -> list[tuple[Any, ...]]:
+            rows = await db.execute(
+                select(
+                    TicketAuditEvent.event_type,
+                    TicketAuditEvent.old_value,
+                    TicketAuditEvent.new_value,
+                    TicketAuditEvent.detail["evidence"].astext,
+                )
+                .join(Ticket, Ticket.id == TicketAuditEvent.ticket_id)
+                .where(
+                    Ticket.sequence_id == 14,
+                    TicketAuditEvent.user_id.is_(None),
+                    TicketAuditEvent.event_type.in_(
+                        ["track_status_changed", "product_released", "status_change"]
+                    ),
+                )
+                .order_by(TicketAuditEvent.created_at, TicketAuditEvent.id)
+            )
+            return [tuple(row) for row in rows]
+
+        events = read(loaded.url, reader)
+        first_detection = events.index(
+            ("track_status_changed", "AFFECTED", "FIXED", None)
+        )
+        released_at = (loaded.ago(2), loaded.ago(3))
+        assert events[first_detection:] == [
+            ("track_status_changed", "AFFECTED", "FIXED", None),
+            ("track_status_changed", "ANALYSIS", "FIXED", None),
+            ("status_change", "Analysis", "Analyzed", None),
+            (
+                "product_released",
+                None,
+                released_at[0].isoformat().replace("+00:00", "Z"),
+                "advisory",
+            ),
+            (
+                "product_released",
+                None,
+                released_at[1].isoformat().replace("+00:00", "Z"),
+                "track_release",
+            ),
+            ("product_released", None, None, "codestream_ga"),
+            ("status_change", "Analyzed", "Resolved", None),
+        ]
+
+    def test_sntl_14_track_release_time_is_the_request_acceptance(
+        self, loaded: Loaded
+    ) -> None:
+        """Tickets (SNTL-14): the `track_release` time of `Server LTSS 15
+        SP5` is the acceptance time of the release request `900003` (IBS
+        Requests: `accepted` at `T - 3d`)."""
+
+        async def reader(db: AsyncSession) -> tuple[Any, Any]:
+            accepted = (
+                await db.execute(
+                    select(IBSRequest.state, IBSRequest.upstream_updated_at).where(
+                        IBSRequest.request_number == 900003
+                    )
+                )
+            ).one()
+            released = (
+                await db.execute(
+                    select(TicketPackageProduct.released_at)
+                    .join(Product, Product.id == TicketPackageProduct.product_id)
+                    .where(
+                        Product.cpe == LTSS_15_SP5,
+                        TicketPackageProduct.release_evidence == TRACK_RELEASE,
+                    )
+                )
+            ).scalar_one()
+            return tuple(accepted), released
+
+        (state, accepted_at), released_at = read(loaded.url, reader)
+        assert state == "accepted"
+        assert released_at == accepted_at == loaded.ago(3)
+
 
 class TestEmbargoes:
     def test_due_dates_divide_the_coordinated_release_window(
@@ -3080,7 +3223,7 @@ class TestPackages:
         ) -> tuple[
             set[tuple[int, str, bool]],
             dict[TrackKey, tuple[str, str, str, bool]],
-            set[tuple[TrackKey, str, bool, bool, datetime | None, bool]],
+            set[tuple[TrackKey, str, bool, bool, str, datetime | None, bool]],
         ]:
             packages = await db.execute(
                 select(
@@ -3114,6 +3257,7 @@ class TestPackages:
                     Product.cpe,
                     TicketPackageProduct.eligible,
                     TicketPackageProduct.is_eligible_override,
+                    TicketPackageProduct.release_evidence,
                     TicketPackageProduct.released_at,
                     TicketPackageProduct.deleted_at,
                 )
@@ -3133,8 +3277,8 @@ class TestPackages:
                 {(n, package, deleted is not None) for n, package, deleted in packages},
                 {(n, p, r): (w, s, d, x is not None) for n, p, r, w, s, d, x in tracks},
                 {
-                    ((n, p, r), c, e, o, ra, x is not None)
-                    for n, p, r, c, e, o, ra, x in products
+                    ((n, p, r), c, e, o, ev or "", ra, x is not None)
+                    for n, p, r, c, e, o, ev, ra, x in products
                 },
             )
 
@@ -3153,11 +3297,13 @@ class TestPackages:
                 cpe,
                 eligible,
                 (key, cpe) in OVERRIDDEN_PRODUCTS,
-                loaded.ago(2) if released == RELEASED else None,
+                evidence,
+                None if days is None else loaded.ago(days),
                 (key, cpe) in EXCLUDED_PRODUCTS,
             )
             for key, (_, _, _, occurrences) in TRACKS.items()
-            for cpe, (eligible, released) in occurrences.items()
+            for cpe, (eligible, evidence) in occurrences.items()
+            for days in (RELEASE_DAYS_AGO[evidence],)
         }
 
     def test_sntl_16_package_tree_actionability(self, loaded: Loaded) -> None:

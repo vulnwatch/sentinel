@@ -74,6 +74,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import (
     DeliveryStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Severity,
     TicketStatus,
     WorkflowType,
@@ -378,7 +379,8 @@ class Seed:
         general_support_end_date: date = AFTER_EVAL,
     ) -> uuid.UUID:
         """One Product occurrence below `track` with its own catalog
-        Product; returns the occurrence ID."""
+        Product; returns the occurrence ID. A `released_at` records advisory
+        release evidence."""
         suffix = uuid.uuid4().hex[:10]
         product = Product(
             name=f"Example Product {suffix}",
@@ -406,6 +408,9 @@ class Seed:
             eligible=eligible,
             is_eligible_override=is_eligible_override,
             **override_provenance_columns(is_eligible_override, setter_id),
+            release_evidence=(
+                None if released_at is None else ProductReleaseEvidence.ADVISORY
+            ),
             released_at=released_at,
         )
         self.session.add(occurrence)

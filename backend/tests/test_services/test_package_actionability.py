@@ -39,6 +39,7 @@ from app.core.enums import (
     LifecyclePhase,
     NonActionableReason,
     PackageStatus,
+    ProductReleaseEvidence,
     TicketStatus,
 )
 from app.database import Base
@@ -806,7 +807,7 @@ class TestActionabilityInputs:
             *[(track, "delivery_status", d.value) for d in DeliveryStatus],
             (occurrence, "eligible", False),
             (occurrence, "is_eligible_override", True),
-            (occurrence, "released_at", EXCLUDED_AT),
+            (occurrence, "release_evidence", ProductReleaseEvidence.CODESTREAM_GA),
             *[
                 (ticket, "status", s.value)
                 for s in TicketStatus

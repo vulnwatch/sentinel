@@ -1062,6 +1062,25 @@ class DeliveryStatus(StrEnum):
     RELEASED = "RELEASED"
 
 
+class ProductReleaseEvidence(StrEnum):
+    """Evidence that established a Product release, stored in
+    `TicketPackageProduct.release_evidence`.
+
+    Category B — classification (VARCHAR + Python Enum). There is no
+    single-column enum CHECK; the structural CHECK
+    `chk_ticket_package_product_release_evidence_coherence` has one branch per
+    value, so an unknown value cannot satisfy row coherence. Adding a value
+    requires changing that CHECK in an Alembic migration. See
+    `docs/data-model.md` (ProductReleaseEvidence Enum) and
+    `docs/features/packages/ibs-product-release-detection.md` (Release
+    Evidence).
+    """
+
+    ADVISORY = "advisory"
+    TRACK_RELEASE = "track_release"
+    CODESTREAM_GA = "codestream_ga"
+
+
 class WorkflowType(StrEnum):
     """Workflow type assigned at `TicketPackageTrack` creation.
 

@@ -37,7 +37,13 @@ from typing import Any
 from sqlalchemy import Connection, Engine, event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import PackageStatus, Severity, TicketIgnoreReason, TicketStatus
+from app.core.enums import (
+    PackageStatus,
+    ProductReleaseEvidence,
+    Severity,
+    TicketIgnoreReason,
+    TicketStatus,
+)
 from app.models.ticket import Ticket
 from app.models.ticket_audit_event import TicketAuditEvent
 from app.models.ticket_package_track import TicketPackageTrack
@@ -228,7 +234,9 @@ class Prod:
     `lifecycle=False` leaves every lifecycle date `NULL` (phase
     unavailable); `reactive=True` places the catalog Product in Reactive
     Support on `EVAL` and takes precedence over `eol`. `threshold` is the
-    catalog `Product.cvss_threshold` (`None` is SQL `NULL`).
+    catalog `Product.cvss_threshold` (`None` is SQL `NULL`). `released`
+    records release evidence of the kind `evidence`, with `RELEASED_AT`
+    unless the evidence is `codestream_ga`, which has no time.
     """
 
     eligible: bool = True
@@ -239,6 +247,7 @@ class Prod:
     released: bool = False
     threshold: Decimal | None = None
     reactive: bool = False
+    evidence: ProductReleaseEvidence = ProductReleaseEvidence.ADVISORY
 
 
 async def cveless(

@@ -53,6 +53,7 @@ from app.core.enums import (
     IBSRequestState,
     MilestoneStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Severity,
     TicketStatus,
     WorkflowType,
@@ -113,13 +114,16 @@ class ProductEvidence:
 
     `eol`: the catalog Product's lifecycle phase is `eol` on the evaluation
     date (otherwise it is in General Support). `excluded`: the occurrence's
-    own `deleted_at` is set. `released`: `released_at` is set.
+    own `deleted_at` is set. `released`: release evidence of the kind
+    `evidence` is recorded, with a `released_at` unless the evidence is
+    `codestream_ga`, which has no time.
     """
 
     eligible: bool = True
     released: bool = False
     excluded: bool = False
     eol: bool = False
+    evidence: ProductReleaseEvidence = ProductReleaseEvidence.ADVISORY
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +290,12 @@ _CRD_SLA_MILESTONE_PHASES: Final = ("triage", "submission", "um", "qa")
 _CRD_NEIGHBOURS: Final = (("before", -_US), ("equal_to", timedelta()), ("after", _US))
 _UNRELEASED = ProductEvidence()
 _RELEASED = ProductEvidence(released=True)
+_RELEASED_BY_TRACK = ProductEvidence(
+    released=True, evidence=ProductReleaseEvidence.TRACK_RELEASE
+)
+_RELEASED_BY_GA = ProductEvidence(
+    released=True, evidence=ProductReleaseEvidence.CODESTREAM_GA
+)
 _NOT_ELIGIBLE = ProductEvidence(eligible=False)
 _EOL = ProductEvidence(eol=True)
 _EXCLUDED = ProductEvidence(excluded=True)
@@ -697,6 +707,26 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         track_status=PackageStatus.FIXED,
         delivery_status=DeliveryStatus.RELEASED,
         products=(_RELEASED,),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, D),
+        expected_current_phase=CurrentPhase.DONE,
+    ),
+    # `qa` completion tests the recorded evidence: `codestream_ga` has no
+    # `released_at` (ticket-deadlines.md, Track Milestones).
+    DeadlineCase(
+        id="qa_evidence_track_release_and_codestream_ga",
+        track_status=PackageStatus.FIXED,
+        delivery_status=DeliveryStatus.RELEASED,
+        products=(_RELEASED_BY_TRACK, _RELEASED_BY_GA),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, D),
+        expected_current_phase=CurrentPhase.DONE,
+    ),
+    DeadlineCase(
+        id="qa_evidence_codestream_ga_without_released_at",
+        products=(_RELEASED_BY_GA,),
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
         expected_statuses=(D, D, D, D),

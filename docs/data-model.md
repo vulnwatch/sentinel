@@ -1505,7 +1505,7 @@ override model.
 **CHECK constraints**:
 
 - `chk_ticket_package_product_eligibility_override_provenance`: `(is_eligible_override = false AND eligibility_override_by_id IS NULL AND eligibility_override_at IS NULL) OR (is_eligible_override = true AND eligibility_override_by_id IS NOT NULL AND eligibility_override_at IS NOT NULL)` — an override always has its provenance, and no provenance exists without an override (`docs/features/packages/package-model.md`, Override Model)
-- `chk_ticket_package_product_release_evidence_coherence`: `(release_evidence IS NULL AND released_at IS NULL) OR (release_evidence IN ('advisory', 'track_release') AND released_at IS NOT NULL) OR (release_evidence = 'codestream_ga' AND released_at IS NULL)` — a release time exists only with evidence that has one. As a consequence of this coherence it also rejects every value outside ProductReleaseEvidence
+- `chk_ticket_package_product_release_evidence_coherence`: `(release_evidence IS NULL AND released_at IS NULL) OR (release_evidence IS NOT NULL AND release_evidence IN ('advisory', 'track_release') AND released_at IS NOT NULL) OR (release_evidence = 'codestream_ga' AND released_at IS NULL)` — a release time exists only with evidence that has one. As a consequence of this coherence it also rejects every value outside ProductReleaseEvidence. The `release_evidence IS NOT NULL` guard is required: without it, a row with a `released_at` and no evidence makes the `IN` branch NULL, and PostgreSQL accepts a CHECK whose result is NULL
 
 The migration that adds the column sets `release_evidence` on existing rows
 before it adds this CHECK (`docs/features/packages/package-model.md`, Product
