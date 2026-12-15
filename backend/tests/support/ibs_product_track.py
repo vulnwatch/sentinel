@@ -275,6 +275,12 @@ class ProductIBS:
         self._source_failures[project] = responder
         self.server.route("GET", f"/source/{project}", self._serve_source)
 
+    def fail_source_for(self, project: str, package: str, responder: Responder) -> None:
+        """Answer with `responder` every source-info request of `project`
+        that names `package`."""
+        self._source_failures[f"{project}/{package}"] = responder
+        self.server.route("GET", f"/source/{project}", self._serve_source)
+
     def issues(self, project: str, package: str, srcmd5: str, *cves: str) -> None:
         """The issue set of `package` in `project` at `srcmd5`."""
         self.diff(project, package, srcmd5, xml_response(issue_set(*cves)))
@@ -424,14 +430,20 @@ class ProductIBS:
     def _serve_source(self, request: httpx.Request) -> httpx.Response:
         self._record("source", request)
         project = request.url.path.removeprefix("/source/")
-        failure = self._source_failures.get(project)
+        packages = request.url.params.get_list("package")
+        failure = self._source_failures.get(project) or next(
+            (
+                self._source_failures[f"{project}/{package}"]
+                for package in packages
+                if f"{project}/{package}" in self._source_failures
+            ),
+            None,
+        )
         if failure is not None:
             return failure(request)
         scripted = self._sources[project]
         body = "".join(
-            entry
-            for package in request.url.params.get_list("package")
-            for entry in scripted.get(package, [])
+            entry for package in packages for entry in scripted.get(package, [])
         )
         return xml_response(f"<sourceinfolist>{body}</sourceinfolist>".encode())(
             request

@@ -1754,6 +1754,35 @@ class TestReuseAndCost:
                 codestream_diff(build(3)),
             ]
         )
+        # Every issue set is the expanded diff from the empty tree.
+        for served in fake.of("diff"):
+            assert served.params["orev"] == "0"
+            assert served.params["expand"] == "1"
+
+    async def test_source_info_is_partitioned_by_at_most_100_packages(
+        self, fake: ProductIBS
+    ) -> None:
+        """IBS answers HTTP 414 to a source-info URL naming several hundred
+        packages: the codestream's packages are requested in code-point
+        order, at most 100 per request, each package exactly once and each
+        partition once, and a failed partition fails only its packages."""
+        names = [f"example-{n:03d}" for n in range(205)]
+        for name in names[:100] + names[200:]:
+            fake.source(C, name)
+            fake.issues(C, name, CURRENT, OTHER_CVE)
+        fake.fail_source_for(C, names[100], status_response(403))
+
+        results = await evaluate_calls(
+            [(C, name, [occurrence()]) for name in (names[0], names[150], names[204])],
+            track_sources=[(C, name) for name in reversed(names)],
+        )
+
+        assert results == [
+            [NO_EVIDENCE],
+            [EvidenceFailure("http_status")],
+            [NO_EVIDENCE],
+        ]
+        assert source_requests(fake) == [names[:100], names[100:200], names[200:]]
 
 
 # ---------------------------------------------------------------------------
@@ -1791,6 +1820,14 @@ def every_operation(fake: ProductIBS) -> TrackSourceOccurrence:
 
 class TestRequestDelay:
     """Fetcher: Request Delay for the IBS requests of the IBS stage."""
+
+    def test_downloads_take_a_delay_or_a_shared_spacer_not_both(self) -> None:
+        """One spacing state per invocation: the repository downloads reject
+        their own delay next to the caller's shared spacer."""
+        with pytest.raises(ValueError, match="not both"):
+            ibs_product_download.ProductRepositoryDownloads(
+                httpx.AsyncClient(), [], request_delay=0.5, spacer=RequestSpacer()
+            )
 
     async def test_every_request_after_the_first_waits_once(
         self, fake: ProductIBS, monkeypatch: pytest.MonkeyPatch

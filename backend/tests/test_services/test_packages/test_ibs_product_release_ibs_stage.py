@@ -579,6 +579,36 @@ class TestRecordedEvidence:
             occurrence.track_released_event(accepted_z(5), REQUEST_BASE + 5)
         ]
 
+    @pytest.mark.parametrize(
+        "unqualified",
+        [
+            "SUSE:Updates:SLE-Example:15-SP6:x86_64:debug",
+            "SUSE:Updates:SLE-Example:15-SP6:src",
+            "SUSE:Updates:Ubuntu:24.04:x86_64",
+            "SUSE:Products:SLE-Example:15-SP6:x86_64",
+        ],
+        ids=["debug", "src", "ubuntu", "products"],
+    )
+    async def test_release_to_an_unqualified_repository_never_reaches_the_product(
+        self, world: ReleaseWorld, ibs: ProductIBS, unqualified: str
+    ) -> None:
+        """Applicability: the Product repositories are the qualified names;
+        a Product whose only association is unqualified has none, so a
+        release whose target equals that name exactly does not reach it
+        (`J` is empty and the GA evidence, absent here, decides)."""
+        (occurrence,) = await _seeded(world, current=(unqualified,))
+        cve = _cve(occurrence)
+        ibs.track(PACKAGE, [(rr(1, unqualified), (cve,))], current=(cve,))
+
+        result = await _reconcile(
+            DownloadServer(), [occurrence.candidate(current=(unqualified,))]
+        )
+
+        assert result == summary(selected=1, no_op=1)
+        assert await release_evidence(world, occurrence) is None
+        # Only the current state was read: no build reached the Product.
+        assert [rev for _, rev in ibs.diffs()] == [CURRENT]
+
 
 # ---------------------------------------------------------------------------
 # 3. Per-track-source transactions (Local mutation and concurrency)
@@ -828,6 +858,47 @@ class TestIBSClientLifecycle:
 
 
 class TestIBSFailures:
+    async def test_one_event_per_reason_category_of_a_track_source(
+        self, world: ReleaseWorld, ibs: ProductIBS
+    ) -> None:
+        """Two occurrences of one track source fail with different reasons:
+        the last build of the first one has a malformed issue set; the only
+        build of the second one carries its CVE, so its decision needs the
+        GA evidence, whose codestream metadata answers HTTP 403. One
+        `ibs_product_release_track_source_failed` per reason category, each
+        counting its occurrence once, in category order."""
+        first, second = await _seeded(world, 2, current=())
+        first_cve, second_cve = _cve(first), _cve(second)
+        checksums = ibs.track(
+            PACKAGE,
+            [
+                (rr(1, REPOSITORY), (first_cve,)),
+                (rr(2, OTHER_REPOSITORY), (second_cve,)),
+            ],
+            current=(first_cve, second_cve),
+        )
+        ibs.diff(IBS_REFERENCE, PACKAGE, checksums[0], xml_response(b"<<fictional"))
+        ibs.meta_responder(IBS_REFERENCE, status_response(403))
+
+        with capture_logs() as logs:
+            result = await _reconcile(
+                DownloadServer(),
+                [
+                    first.candidate(current=(REPOSITORY,)),
+                    second.candidate(current=(OTHER_REPOSITORY,)),
+                ],
+            )
+
+        assert result == summary(selected=2, failed=2)
+        assert logged(logs, TRACK_SOURCE_FAILED) == [
+            track_source_failed(IBS_REFERENCE, PACKAGE, 1, "http_status"),
+            track_source_failed(IBS_REFERENCE, PACKAGE, 1, "malformed_xml"),
+        ]
+        assert logged(logs, OCCURRENCE_FAILED) == [
+            occurrence_failed(first, None, "malformed_xml"),
+            occurrence_failed(second, None, "http_status"),
+        ]
+
     @pytest.mark.parametrize(
         ("responder", "reason"),
         [

@@ -14,12 +14,12 @@ database.
   result is obtained at most once per reuse key of IBS Operations within
   the invocation, failures included, and every request waits on the
   invocation's shared `RequestSpacer`. Source info of a codestream names
-  every logical package of the invocation in it. The history, release
-  request collection, and issue sets of a track source are dropped when
-  its evaluation ends; project metadata, point details, and the GA
-  project's source info and issue sets are kept for the invocation. An
-  issue set is kept only as the Ticket CVEs of the invocation that it
-  contains.
+  the logical packages of the invocation in it, in partitions of at most
+  `SOURCE_INFO_PARTITION_SIZE`. The history, release request collection,
+  and issue sets of a track source are dropped when its evaluation ends;
+  project metadata, point details, and the GA project's source info and
+  issue sets are kept for the invocation. An issue set is kept only as the
+  Ticket CVEs of the invocation that it contains.
 - `decide_track_release()` is the Track Release Decision over the release
   revisions that reached the occurrence's Product, a presence oracle, and
   a lazy Codestream GA Evidence: it walks back from the last build while
@@ -76,6 +76,10 @@ RELEASE_IN_PROGRESS_CATEGORY: Final = "release_in_progress"
 UNRESOLVED_ACTION_CATEGORY: Final = "unresolved_action"
 OUTSIDE_SUSE_NAMESPACE_CATEGORY: Final = "outside_suse_namespace"
 INVALID_IDENTITY_CATEGORY: Final = "invalid_identity"
+
+SOURCE_INFO_PARTITION_SIZE: Final = 100
+"""Most logical packages named by one source-info request: IBS answers HTTP
+414 to a request URL that names several hundred packages."""
 
 _EMPTY_SOURCE_TREE: Final = "0"
 _EVIDENCE_STATES: Final = frozenset({"added", "changed"})
@@ -233,8 +237,10 @@ class IBSTrackEvidence:
     `client` is the invocation's open `IBSClient`; `spacer` its shared
     request spacing. `track_sources` are the `(codestream, package)` pairs
     the invocation evaluates, which decide the packages named by each
-    codestream's source-info request; `cves` are the Ticket CVEs of the
-    invocation, the only CVEs an issue set is kept for.
+    codestream's source-info requests: the valid packages of a codestream in
+    code-point order, in partitions of at most `SOURCE_INFO_PARTITION_SIZE`,
+    each requested once when its first package is evaluated. `cves` are the
+    Ticket CVEs of the invocation, the only CVEs an issue set is kept for.
     """
 
     def __init__(
@@ -252,9 +258,17 @@ class IBSTrackEvidence:
         for codestream, package in track_sources:
             if identity_failure(codestream, package) is None:
                 packages.setdefault(codestream, set()).add(package)
-        self._packages = {c: sorted(p) for c, p in packages.items()}
+        self._partitions: dict[tuple[str, str], tuple[str, ...]] = {}
+        for codestream, names in packages.items():
+            ordered = sorted(names)
+            for start in range(0, len(ordered), SOURCE_INFO_PARTITION_SIZE):
+                partition = tuple(ordered[start : start + SOURCE_INFO_PARTITION_SIZE])
+                for name in partition:
+                    self._partitions[(codestream, name)] = partition
         # Kept for the invocation.
-        self._source_info: dict[str, dict[str, SourceInfo | _Failed] | _Failed] = {}
+        self._source_info: dict[
+            tuple[str, tuple[str, ...]], dict[str, SourceInfo | _Failed] | _Failed
+        ] = {}
         self._metadata: dict[str, ProjectMeta | _Failed] = {}
         self._details: dict[int, IBSRequestDetail | _Failed] = {}
         self._ga_source_info: dict[tuple[str, str], SourceInfo | _Failed | None] = {}
@@ -504,24 +518,25 @@ class IBSTrackEvidence:
     async def _codestream_source_info(
         self, codestream: str, package: str
     ) -> SourceInfo:
-        """The source info of `package` in `codestream`, from one request
-        that names every package of the invocation in `codestream`."""
-        if codestream not in self._source_info:
+        """The source info of `package` in `codestream`, from the one request
+        that names its partition of the invocation's packages in
+        `codestream`."""
+        partition = self._partitions[(codestream, package)]
+        key = (codestream, partition)
+        if key not in self._source_info:
             try:
                 results = await self._request(
-                    lambda: self._client.get_source_info(
-                        codestream, self._packages[codestream]
-                    )
+                    lambda: self._client.get_source_info(codestream, partition)
                 )
-                self._source_info[codestream] = {
+                self._source_info[key] = {
                     name: result.source_info
                     if result.source_info is not None
                     else _Failed(str(result.failure))
                     for name, result in results.items()
                 }
             except EvidenceUnavailable as exc:
-                self._source_info[codestream] = _Failed(exc.reason_category)
-        by_package = self._source_info[codestream]
+                self._source_info[key] = _Failed(exc.reason_category)
+        by_package = self._source_info[key]
         if isinstance(by_package, _Failed):
             raise EvidenceUnavailable(by_package.reason_category)
         return _value(by_package[package])
