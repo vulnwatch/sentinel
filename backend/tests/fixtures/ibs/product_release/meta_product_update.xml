@@ -1,0 +1,15 @@
+<project name="SUSE:SLE-15-SP4:Update:Products:SLERT:Update" kind="maintenance_release">
+  <link project="SUSE:SLE-15-SP4:Update:Products:SLERT" vrevmode="extend" />
+  <build>
+    <disable />
+  </build>
+  <publish>
+    <disable />
+    <disable repository="snapshot-SLE-MICRO53" />
+    <disable repository="snapshot-SLE-MICRO54" />
+    <disable repository="snapshot-ElementalTeal53" />
+  </publish>
+  <debuginfo>
+    <enable />
+  </debuginfo>
+</project>

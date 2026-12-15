@@ -739,6 +739,17 @@ class TestSourceInfo:
             pytest.param(
                 [source_entry(PACKAGE, "0123")], "invalid_srcmd5", id="invalid-srcmd5"
             ),
+            pytest.param(
+                [
+                    source_entry(PACKAGE, CURRENT).replace(
+                        "</sourceinfo>",
+                        "<originproject>SUSE:A</originproject>"
+                        "<originproject>SUSE:B</originproject></sourceinfo>",
+                    )
+                ],
+                "invalid_origin_project",
+                id="duplicate-origin-project",
+            ),
         ],
     )
     async def test_unusable_package_fails_only_its_tracks(

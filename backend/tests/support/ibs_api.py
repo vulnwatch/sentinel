@@ -14,8 +14,9 @@ and status of each request. All requests targeted
   package; the entry has `srcmd5`, a distinct `lsrcmd5`, and a `linked`
   child.
 - `sourceinfo_multiple.xml`: three repeatable `package` parameters: two
-  linked packages, one of them with an `originproject` child that Sentinel
-  does not consume, and the fictional package `sentinel-nonexistent-pkg`,
+  linked packages, one of them with an `originproject` child (link context,
+  which only Product release detection consumes; ibs-integration.md, Project
+  Source Info), and the fictional package `sentinel-nonexistent-pkg`,
   which IBS does not omit: its entry carries an `<error>` child, no
   checksum, and `linked` children.
 - `diff_first_observation.xml`: an expanded diff from `orev=0` (`sudo`):

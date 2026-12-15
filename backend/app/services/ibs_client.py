@@ -2,15 +2,18 @@
 
 Implements docs/features/integrations/ibs-integration.md (Service Layer >
 IBSClient) for the targeted source-info and expanded source-diff operations
-used by track release detection, and for the request ID search, request
-point detail, request action diff, package source history, and deleted
-package lookup operations used by submission tracking, with the
-SSH-signature authentication of Request Authentication and the in-memory
-cookies of Session Reuse
-(`app.services.ibs_signature_auth`). The source-info and source-diff
-parsing outcomes follow docs/features/packages/ibs-track-release-detection.md
-(Source-Info Validation, Source-Diff Validation, XML and Response Safety);
-the request records, field contracts, and parsers live in
+used by track release detection, submission tracking, and Product release
+detection; for the request ID search, request point detail, request action
+diff, package source history, and deleted package lookup operations used by
+submission tracking; and for the release request collection search and
+project metadata used by Product release detection, with the SSH-signature
+authentication of Request Authentication and the in-memory cookies of
+Session Reuse (`app.services.ibs_signature_auth`). The source-info and
+source-diff parsing outcomes follow
+docs/features/packages/ibs-track-release-detection.md (Source-Info
+Validation, Source-Diff Validation, XML and Response Safety) and, for the
+source-info link context, ibs-integration.md (Project Source Info); the
+request records, field contracts, and parsers live in
 `app.services.ibs_request_evidence` and are re-exported here.
 
 Lifetime: one client per workflow invocation, created on that invocation's
@@ -37,10 +40,11 @@ content.
 
 The request operations return `RequestEvidenceResult` values instead of
 raising for unusable evidence: the operation-specific HTTP statuses (every
-search 4xx except 401 and 403; a detail or history 404; a request action
-diff or deleted package lookup 400 or 404) become incomplete results
-without reading the body, and a parser failure, interrupted body, or
-invalid document becomes an incomplete result with one bounded reason.
+search 4xx except 401 and 403, for both searches; a detail, history, or
+project metadata 404; a request action diff or deleted package lookup 400
+or 404) become incomplete results without reading the body, and a parser
+failure, interrupted body, or invalid document becomes an incomplete result
+with one bounded reason.
 Every other final non-2xx response raises the original
 `httpx.HTTPStatusError`. No request URL ever contains a project outside the
 `SUSE:` namespace.
@@ -77,6 +81,10 @@ from app.services.ibs_request_evidence import (
     IBSRequestDetail,
     IncompleteEvidenceError,
     IncompleteReason,
+    ProjectMeta,
+    ProjectMetaHandler,
+    ReleaseCollectionHandler,
+    ReleaseRequestCollection,
     RequestActionDiff,
     RequestActionIssue,
     RequestDetailHandler,
@@ -90,6 +98,7 @@ from app.services.ibs_request_evidence import (
     is_valid_ibs_name,
     is_valid_request_revision,
     request_action_diff_form,
+    stored_project,
 )
 from app.services.ibs_signature_auth import (
     AuthenticationFailureReason,
@@ -113,6 +122,8 @@ __all__ = [
     "IBSRequestDetail",
     "IBSResponseDataError",
     "IncompleteReason",
+    "ProjectMeta",
+    "ReleaseRequestCollection",
     "RequestActionDiff",
     "RequestActionIssue",
     "RequestEvidenceResult",
@@ -130,7 +141,13 @@ __all__ = [
 
 HTTP_CLIENT_NAME: Final = "ibs_client"
 
-SourceInfoFailure = Literal["missing", "duplicate", "upstream_error", "invalid_srcmd5"]
+SourceInfoFailure = Literal[
+    "missing",
+    "duplicate",
+    "invalid_origin_project",
+    "upstream_error",
+    "invalid_srcmd5",
+]
 """Why one requested source-info package is unusable."""
 
 ResponseDataReason = Literal[
@@ -143,6 +160,8 @@ DiffIssueState = Literal["added", "changed", "deleted"]
 _DIFF_ISSUE_STATES: Final = frozenset(get_args(DiffIssueState))
 _CHECKSUM: Final = re.compile(r"[0-9a-fA-F]{32}")
 _EMPTY_SOURCE_TREE: Final = "0"
+_MAX_IBS_NAME: Final = 255
+"""The longest IBS name; longer `originproject` text is never retained."""
 
 
 class IBSCredentialsNotConfiguredError(Exception):
@@ -192,10 +211,21 @@ class IBSHistoricalRevisionUnavailable(Exception):  # noqa: N818 — specified n
 
 @dataclass(frozen=True, slots=True)
 class SourceInfo:
-    """One validated source-info entry: the expanded source checksum."""
+    """One validated source-info entry.
+
+    `srcmd5` is the expanded source checksum. The link context
+    (ibs-integration.md, Project Source Info) is `origin_project`, the
+    project that provides a package the requested project inherits through
+    its project link, in the stored form (`_redacted_` outside `SUSE:`), or
+    `None` without an `originproject` child; and `has_link`, whether the
+    entry has an `lsrcmd5` attribute or a `linked` child, whatever their
+    content.
+    """
 
     package: str
     srcmd5: str
+    origin_project: str | None = None
+    has_link: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,10 +323,13 @@ class IBSClient:
 
         Calls `GET /source/{project}?view=info&nofilename=1` with one
         repeatable `package` parameter per distinct requested name, in one
-        request. A requested package that is missing, duplicated,
-        error-bearing (even with checksums), or carries a `srcmd5` that is
-        not 32 hexadecimal characters yields a per-package failure; valid
-        siblings remain usable. Unrequested entries are ignored.
+        request. A valid result carries the expanded `srcmd5` and the link
+        context (`SourceInfo`). A requested package that is missing,
+        duplicated, has more than one `originproject` child or one whose
+        text is not an IBS name, is error-bearing (even with checksums), or
+        carries a `srcmd5` that is not 32 hexadecimal characters yields a
+        per-package failure, checked in that order; valid siblings remain
+        usable. Unrequested entries are ignored.
 
         Raises `ValueError` for an invalid project, an empty collection, a
         bare string, or an invalid package name, before any HTTP request;
@@ -448,6 +481,98 @@ class IBSClient:
             [("match", predicate)],
             SearchHandler(),
             incomplete_status=_search_incomplete_status,
+        )
+
+    async def search_release_requests(
+        self, codestream: str, logical_package: str
+    ) -> RequestEvidenceResult[ReleaseRequestCollection]:
+        """Read every accepted release request of `logical_package` into
+        `codestream`: `GET /search/request?match=action[@type=
+        'maintenance_release' and target/@project='{codestream}' and
+        starts-with(target/@package,'{logical_package}.')] and
+        state/@name='accepted'`, without `limit` or `offset`
+        (ibs-integration.md, Release Request Collection Search).
+
+        A complete result holds the reported `matches` and one complete
+        `IBSRequestDetail` per entry, validated and in the stored form as
+        `get_request()` validates a point detail, ascending by request
+        number. Package names are matched case-insensitively upstream, so
+        the caller decides exact identity from the typed actions.
+
+        Raises `ValueError` before any HTTP request for a `codestream` or
+        `logical_package` that is not an IBS name and a `codestream`
+        outside `SUSE:`; then `IBSCredentialsNotConfiguredError`;
+        `IBSAuthenticationError`; and the `httpx` exception of a transport
+        failure, a 403, a 5xx, or a 3xx. Every other 4xx is an incomplete
+        result (`not_found` for 404, `rejected` otherwise), as are a
+        malformed or interrupted document (`malformed_xml`,
+        `interrupted_response`), another root or a missing or invalid
+        `matches` (`invalid_document`), a child that is not a `request`
+        with a positive `id` or an entry in another state than `accepted`
+        (`invalid_entry`), an entry that point detail would make
+        incomplete (its reason), duplicate request numbers
+        (`duplicate_identity`), and a number of entries other than
+        `matches` (`count_mismatch`). An incomplete result never proves
+        that a release does not exist.
+        """
+        _validate_name(codestream, "codestream")
+        _validate_name(logical_package, "package")
+        if not codestream.startswith(SUSE_NAMESPACE):
+            msg = "release request codestream must be in the SUSE: namespace"
+            raise ValueError(msg)
+        self._require_credentials()
+
+        # IBS names contain no quote, bracket, or parenthesis, so the
+        # literals cannot leave their XPath string.
+        predicate = (
+            "action[@type='maintenance_release' and "
+            f"target/@project='{codestream}' and "
+            f"starts-with(target/@package,'{logical_package}.')] and "
+            "state/@name='accepted'"
+        )
+        return await self._read_evidence(
+            "GET",
+            "search/request",
+            [("match", predicate)],
+            ReleaseCollectionHandler(),
+            incomplete_status=_search_incomplete_status,
+        )
+
+    async def get_project_meta(
+        self, project: str
+    ) -> RequestEvidenceResult[ProjectMeta]:
+        """Read the metadata of `project`: `GET /source/{project}/_meta`
+        (ibs-integration.md, Project Metadata).
+
+        A complete result holds the linked projects in document order, each
+        outside `SUSE:` replaced by `_redacted_`, and whether the project is
+        locked: exactly one `lock` whose only content is one `enable`
+        element without attributes. Nothing else is consumed; the `person`
+        and `group` roles are never retained.
+
+        Raises `ValueError` before any HTTP request for a `project` that is
+        not an IBS name or is outside `SUSE:`; then
+        `IBSCredentialsNotConfiguredError`; `IBSAuthenticationError`; and
+        the `httpx` exception of a transport failure and of every final
+        non-2xx response except 404, which is an incomplete result
+        (`not_found`) whose body is not read. Another root or a `name`
+        other than `project` (`invalid_document`), a `link` without a
+        `project` that is an IBS name (`invalid_entry`), and a malformed or
+        interrupted document (`malformed_xml`, `interrupted_response`) are
+        incomplete results.
+        """
+        _validate_name(project, "project")
+        if not project.startswith(SUSE_NAMESPACE):
+            msg = "project metadata project must be in the SUSE: namespace"
+            raise ValueError(msg)
+        self._require_credentials()
+
+        return await self._read_evidence(
+            "GET",
+            f"source/{_segment(project)}/_meta",
+            [],
+            ProjectMetaHandler(project),
+            incomplete_status=_not_found_status,
         )
 
     async def get_request(
@@ -780,17 +905,29 @@ def _rejected_or_not_found_status(status: int) -> IncompleteReason | None:
 @dataclass
 class _SourceInfoEntry:
     srcmd5: str | None
+    has_link: bool
     error: bool = False
+    origins: list[str] = field(default_factory=list)
+    invalid_origin: bool = False
 
 
 @dataclass
 class _SourceInfoHandler:
-    """Collects the `sourceinfo` entries of the requested packages."""
+    """Collects the `sourceinfo` entries of the requested packages.
+
+    Of each requested entry it retains the `srcmd5`, whether it has an
+    `error` child, whether it has link context (an `lsrcmd5` attribute or a
+    `linked` child), and the text of each `originproject` child, at most
+    one IBS name long; an `originproject` with child elements or longer
+    text is marked invalid.
+    """
 
     requested: frozenset[str]
     entries: dict[str, list[_SourceInfoEntry]] = field(default_factory=dict)
     _depth: int = 0
     _current: _SourceInfoEntry | None = None
+    _origin: list[str] | None = None
+    _origin_length: int = 0
 
     def start_element(self, name: str, attributes: dict[str, str]) -> None:
         self._depth += 1
@@ -802,18 +939,41 @@ class _SourceInfoHandler:
             if not package:
                 raise IBSResponseDataError("invalid_document")
             if package in self.requested:
-                self._current = _SourceInfoEntry(srcmd5=attributes.get("srcmd5"))
+                self._current = _SourceInfoEntry(
+                    srcmd5=attributes.get("srcmd5"),
+                    has_link="lsrcmd5" in attributes,
+                )
                 self.entries.setdefault(package, []).append(self._current)
-        elif self._depth == 3 and name == "error" and self._current is not None:
-            self._current.error = True
+        elif self._current is None:
+            return
+        elif self._depth == 3:
+            if name == "error":
+                self._current.error = True
+            elif name == "linked":
+                self._current.has_link = True
+            elif name == "originproject":
+                self._origin, self._origin_length = [], 0
+        elif self._depth == 4 and self._origin is not None:
+            self._current.invalid_origin = True
 
     def end_element(self, name: str) -> None:
-        if self._depth == 2:
+        if self._depth == 3 and self._origin is not None:
+            assert self._current is not None
+            self._current.origins.append("".join(self._origin))
+            self._origin = None
+        elif self._depth == 2:
             self._current = None
         self._depth -= 1
 
     def character_data(self, data: str) -> None:
-        return None
+        if self._origin is None or self._depth != 3:
+            return
+        assert self._current is not None
+        self._origin_length += len(data)
+        if self._origin_length > _MAX_IBS_NAME:
+            self._current.invalid_origin = True
+        else:
+            self._origin.append(data)
 
     def result(self, package: str) -> SourceInfoResult:
         entries = self.entries.get(package, [])
@@ -822,11 +982,25 @@ class _SourceInfoHandler:
         if len(entries) > 1:
             return SourceInfoResult(failure="duplicate")
         [entry] = entries
+        if (
+            entry.invalid_origin
+            or len(entry.origins) > 1
+            or not all(is_valid_ibs_name(origin) for origin in entry.origins)
+        ):
+            return SourceInfoResult(failure="invalid_origin_project")
         if entry.error:
             return SourceInfoResult(failure="upstream_error")
         if entry.srcmd5 is None or not _CHECKSUM.fullmatch(entry.srcmd5):
             return SourceInfoResult(failure="invalid_srcmd5")
-        return SourceInfoResult(source_info=SourceInfo(package, entry.srcmd5))
+        origin = stored_project(entry.origins[0]) if entry.origins else None
+        return SourceInfoResult(
+            source_info=SourceInfo(
+                package,
+                entry.srcmd5,
+                origin_project=origin,
+                has_link=entry.has_link,
+            )
+        )
 
 
 @dataclass

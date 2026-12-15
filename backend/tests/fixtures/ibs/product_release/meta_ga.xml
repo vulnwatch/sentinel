@@ -1,0 +1,18 @@
+<project name="SUSE:SLE-15-SP4:GA">
+  <link project="SUSE:SLE-15-SP3:Update" vrevmode="unextend" />
+  <lock>
+    <enable />
+  </lock>
+  <build>
+    <disable />
+    <disable arch="armv7l" repository="ports" />
+    <disable arch="s390" repository="ports" />
+  </build>
+  <publish>
+    <disable arch="armv7l" repository="ports" />
+    <disable arch="s390" repository="ports" />
+  </publish>
+  <debuginfo>
+    <enable />
+  </debuginfo>
+</project>

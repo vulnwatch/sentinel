@@ -1,0 +1,27 @@
+<project name="SUSE:SLE-15-SP4:Update" kind="maintenance_release">
+  <link project="SUSE:SLE-15-SP4:GA" vrevmode="extend" />
+  <build>
+    <disable />
+  </build>
+  <publish>
+    <enable />
+    <disable repository="snapshot-Manager43" />
+    <disable repository="snapshot-Manager50" />
+    <disable repository="snapshot-Manager51" />
+    <disable repository="snapshot-Manager52" />
+    <disable repository="snapshot-QR3" />
+    <disable repository="snapshot-QR" />
+    <disable repository="snapshot-SLE-MICRO53" />
+    <disable repository="snapshot-SLE-MICRO54" />
+    <disable repository="snapshot-SP5" />
+    <disable repository="snapshot-SP6" />
+    <disable repository="snapshot-SP7" />
+    <disable repository="ports" />
+    <disable repository="snapshot-ElementalTeal53" />
+    <disable repository="snapshot-SAPBONE" />
+    <disable repository="snapshot-ElementalTeal55" />
+  </publish>
+  <debuginfo>
+    <enable />
+  </debuginfo>
+</project>

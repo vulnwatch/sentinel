@@ -641,9 +641,10 @@ GA project.
   - on 2026-11-25, the release diffs and exact lookups of release actions
     whose target package or `opackage` IBS deleted, and the deleted package
     lookup of those packages; and
-  - on 2026-12-14, the project metadata, source-info link context, release
-    request collection search, and historical issue sets used by Product
-    release detection.
+  - on 2026-12-14 and 2026-12-15, the project metadata, source-info link
+    context, release request collection search, and historical issue sets
+    used by Product release detection, with sanitized contract fixtures
+    retained on 2026-12-15.
 
   Verified shapes, fields verified only through OBS source inspection, and
   the remaining unverified details of the track-release, authentication,

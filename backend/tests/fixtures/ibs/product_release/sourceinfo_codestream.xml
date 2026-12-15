@@ -1,0 +1,45 @@
+<sourceinfolist>
+  <sourceinfo package="curl" rev="27" vrev="5.99" srcmd5="1fff243e1b1a7e2a469228b083ef3792" lsrcmd5="f5d77b40ec2afd96d482ba055490772e" verifymd5="796e46e21a9e8894afe03c4023b86373">
+    <linked project="SUSE:SLE-15-SP4:Update" package="curl.83029" />
+  </sourceinfo>
+  <sourceinfo package="openssh" rev="16" vrev="5.1" srcmd5="e2353b6ecf99c4ceab72efe0afc05b0f" lsrcmd5="ea259abacf6bbca843e2438c4c5e5e99" verifymd5="27a98596430f0bb362063b8f713f4ec2">
+    <originproject>SUSE:SLE-15-SP3:Update</originproject>
+    <linked project="SUSE:SLE-15-SP4:GA" package="openssh" />
+    <linked project="SUSE:SLE-15-SP3:Update" package="openssh" />
+    <linked project="SUSE:SLE-15-SP4:Update" package="openssh.83028" />
+    <linked project="SUSE:SLE-15-SP4:GA" package="openssh.83028" />
+    <linked project="SUSE:SLE-15-SP3:Update" package="openssh.83028" />
+  </sourceinfo>
+  <sourceinfo package="zlib" rev="16" vrev="11.1" srcmd5="ce01ba104e34f3d11216b345f243289d" lsrcmd5="0cd182ad2b67e044cd7172f06fb51755" verifymd5="c4449ea9bb3b0bb7684d4ed70b68838c">
+    <originproject>SUSE:SLE-15:Update</originproject>
+    <linked project="SUSE:SLE-15-SP4:GA" package="zlib" />
+    <linked project="SUSE:SLE-15-SP3:Update" package="zlib" />
+    <linked project="SUSE:SLE-15-SP3:GA" package="zlib" />
+    <linked project="SUSE:SLE-15-SP2:Update" package="zlib" />
+    <linked project="SUSE:SLE-15-SP2:GA" package="zlib" />
+    <linked project="SUSE:SLE-15-SP1:Update" package="zlib" />
+    <linked project="SUSE:SLE-15-SP1:GA" package="zlib" />
+    <linked project="SUSE:SLE-15:Update" package="zlib" />
+    <linked project="SUSE:SLE-15-SP4:Update" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP4:GA" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP3:Update" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP3:GA" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP2:Update" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP2:GA" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP1:Update" package="zlib.83011" />
+    <linked project="SUSE:SLE-15-SP1:GA" package="zlib.83011" />
+    <linked project="SUSE:SLE-15:Update" package="zlib.83011" />
+  </sourceinfo>
+  <sourceinfo package="sentinel-nonexistent-pkg">
+    <error>404 package 'sentinel-nonexistent-pkg' does not exist</error>
+    <linked project="SUSE:SLE-15-SP4:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP3:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP3:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP2:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP2:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP1:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP1:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15:GA" package="sentinel-nonexistent-pkg" />
+  </sourceinfo>
+</sourceinfolist>

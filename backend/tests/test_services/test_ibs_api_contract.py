@@ -168,9 +168,18 @@ class TestSourceInfoContract:
         assert entry.get("srcmd5") is None
         assert entry.findall("linked")
 
-    def test_unconsumed_children_occur(self) -> None:
+    def test_link_context_and_error_children_occur(self) -> None:
         tags = {child.tag for entry in _root("sourceinfo_multiple") for child in entry}
         assert tags == {"linked", "originproject", "error"}
+
+    def test_inherited_package_names_its_origin_project_once(self) -> None:
+        [entry] = [
+            e for e in _root("sourceinfo_multiple") if e.get("package") == "libxml2"
+        ]
+        [origin] = entry.findall("originproject")
+        assert origin.text == "SUSE:SLE-15-SP5:Update"
+        assert origin.attrib == {}
+        assert list(origin) == []
 
 
 class TestSourceDiffContract:
