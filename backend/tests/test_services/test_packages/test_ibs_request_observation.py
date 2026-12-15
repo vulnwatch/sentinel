@@ -1983,6 +1983,14 @@ class TestCurrentReleaseEvidence:
                 "upstream_error",
                 id="error-entry",
             ),
+            pytest.param(
+                b'<sourceinfolist><sourceinfo package="PKG" srcmd5="'
+                + b"0" * 32
+                + b'"><originproject>SUSE:A B</originproject>'
+                b"</sourceinfo></sourceinfolist>",
+                "invalid_origin_project",
+                id="origin-project",
+            ),
             pytest.param(b"<sourceinfolist", "malformed_xml", id="malformed"),
             pytest.param(b"<collection/>", "invalid_document", id="other-root"),
         ],

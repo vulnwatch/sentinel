@@ -1,0 +1,21 @@
+<sourceinfolist>
+  <sourceinfo package="curl" rev="4" vrev="3" srcmd5="52fec45130ec100059ded8fc31981701" verifymd5="52fec45130ec100059ded8fc31981701" />
+  <sourceinfo package="kernel-source" rev="28" vrev="22" srcmd5="14e758a46a042118884851f0e3536e57" verifymd5="14e758a46a042118884851f0e3536e57" />
+  <sourceinfo package="openssh" rev="16" vrev="4" srcmd5="e2353b6ecf99c4ceab72efe0afc05b0f" lsrcmd5="ea259abacf6bbca843e2438c4c5e5e99" verifymd5="27a98596430f0bb362063b8f713f4ec2">
+    <originproject>SUSE:SLE-15-SP3:Update</originproject>
+    <linked project="SUSE:SLE-15-SP3:Update" package="openssh" />
+    <linked project="SUSE:SLE-15-SP4:GA" package="openssh.83028" />
+    <linked project="SUSE:SLE-15-SP3:Update" package="openssh.83028" />
+  </sourceinfo>
+  <sourceinfo package="sentinel-nonexistent-pkg">
+    <error>404 package 'sentinel-nonexistent-pkg' does not exist</error>
+    <linked project="SUSE:SLE-15-SP3:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP3:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP2:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP2:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP1:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15-SP1:GA" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15:Update" package="sentinel-nonexistent-pkg" />
+    <linked project="SUSE:SLE-15:GA" package="sentinel-nonexistent-pkg" />
+  </sourceinfo>
+</sourceinfolist>

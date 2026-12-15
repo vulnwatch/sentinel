@@ -69,6 +69,16 @@ from tests.support.ibs_api import (
 from tests.support.ibs_api import ibs_client as _client
 from tests.support.ibs_api import signed_requests as _signed
 from tests.support.ibs_keys import fictional_ed25519_key, fictional_settings_value
+from tests.support.ibs_product_release_api import (
+    CODESTREAM as PRODUCT_RELEASE_CODESTREAM,
+)
+from tests.support.ibs_product_release_api import CVE as PRODUCT_RELEASE_CVE
+from tests.support.ibs_product_release_api import GA_PROJECT as PRODUCT_RELEASE_GA
+from tests.support.ibs_product_release_api import PACKAGE as PRODUCT_RELEASE_PACKAGE
+from tests.support.ibs_product_release_api import (
+    product_release_query,
+    serve_product_release_fixture,
+)
 
 pytestmark = pytest.mark.unit
 pytest_plugins = ["tests.support.ibs_client_fixtures"]
@@ -122,8 +132,17 @@ def _sourceinfo(*entries: str) -> Responder:
     return _document(f"<sourceinfolist>{''.join(entries)}</sourceinfolist>")
 
 
-def _entry(package: str, srcmd5: str = "0" * 32, inner: str = "") -> str:
-    return f'<sourceinfo package="{package}" srcmd5="{srcmd5}">{inner}</sourceinfo>'
+def _entry(
+    package: str, srcmd5: str = "0" * 32, inner: str = "", attributes: str = ""
+) -> str:
+    return (
+        f'<sourceinfo package="{package}" srcmd5="{srcmd5}"{attributes}>'
+        f"{inner}</sourceinfo>"
+    )
+
+
+def _origin(project: str) -> str:
+    return f"<originproject>{project}</originproject>"
 
 
 def _sourcediff(issues: str) -> Responder:
@@ -585,6 +604,18 @@ class TestRequestAuthentication:
                     "SUSE:Maintenance:80001", "curl.SUSE_SLE-15-SP6_Update"
                 ),
             ),
+            "search_release_requests": (
+                "GET",
+                "/search/request",
+                b'<collection matches="0"/>',
+                lambda c: c.search_release_requests(LIVE_PROJECT, "curl"),
+            ),
+            "get_project_meta": (
+                "GET",
+                f"{_PROJECT_PATH}/_meta",
+                f'<project name="{LIVE_PROJECT}"/>'.encode(),
+                lambda c: c.get_project_meta(LIVE_PROJECT),
+            ),
         }
         public = {
             name
@@ -665,7 +696,9 @@ class TestSourceInfo:
         )
         assert results == {
             "openssh": SourceInfoResult(
-                source_info=SourceInfo("openssh", "ab2ccc8c1ee7376c2a639ee600caa123")
+                source_info=SourceInfo(
+                    "openssh", "ab2ccc8c1ee7376c2a639ee600caa123", has_link=True
+                )
             )
         }
 
@@ -679,14 +712,73 @@ class TestSourceInfo:
         )
         assert results == {
             "openssh": SourceInfoResult(
-                source_info=SourceInfo("openssh", "ab2ccc8c1ee7376c2a639ee600caa123")
+                source_info=SourceInfo(
+                    "openssh", "ab2ccc8c1ee7376c2a639ee600caa123", has_link=True
+                )
             ),
             "libxml2": SourceInfoResult(
-                source_info=SourceInfo("libxml2", "de84bf76520480292946d884daf7308a")
+                source_info=SourceInfo(
+                    "libxml2",
+                    "de84bf76520480292946d884daf7308a",
+                    origin_project="SUSE:SLE-15-SP5:Update",
+                    has_link=True,
+                )
             ),
             "sentinel-nonexistent-pkg": SourceInfoResult(failure="upstream_error"),
             "absent-package": SourceInfoResult(failure="missing"),
         }
+
+    async def test_live_link_context_of_codestream_and_ga_packages(
+        self, server: IBSServer
+    ) -> None:
+        """ibs-integration.md (Project Source Info) on the 2026-12-15 capture:
+        a package of the codestream links its incident package; a package
+        that a project inherits names its origin project; a self-contained
+        GA package has no link context; a package that a project neither
+        contains nor inherits is error-bearing."""
+        for name in ("sourceinfo_codestream", "sourceinfo_ga"):
+            serve_product_release_fixture(server, name)
+        async with _client() as client:
+            codestream = await client.get_source_info(
+                PRODUCT_RELEASE_CODESTREAM,
+                [
+                    package
+                    for key, package in product_release_query("sourceinfo_codestream")
+                    if key == "package"
+                ],
+            )
+            ga = await client.get_source_info(
+                PRODUCT_RELEASE_GA,
+                [
+                    package
+                    for key, package in product_release_query("sourceinfo_ga")
+                    if key == "package"
+                ],
+            )
+
+        def context(result: SourceInfoResult) -> tuple[str | None, bool] | str:
+            if result.source_info is None:
+                assert result.failure is not None
+                return result.failure
+            return result.source_info.origin_project, result.source_info.has_link
+
+        assert {package: context(r) for package, r in codestream.items()} == {
+            "curl": (None, True),
+            "openssh": ("SUSE:SLE-15-SP3:Update", True),
+            "zlib": ("SUSE:SLE-15:Update", True),
+            "sentinel-nonexistent-pkg": "upstream_error",
+        }
+        assert {package: context(r) for package, r in ga.items()} == {
+            "curl": (None, False),
+            "kernel-source": (None, False),
+            "openssh": ("SUSE:SLE-15-SP3:Update", True),
+            "sentinel-nonexistent-pkg": "upstream_error",
+        }
+        for request in _signed(server):
+            assert list(request.url.params.multi_items()) in (
+                product_release_query("sourceinfo_codestream"),
+                product_release_query("sourceinfo_ga"),
+            )
 
     async def test_request_is_one_targeted_get_with_repeatable_packages(
         self, server: IBSServer
@@ -715,6 +807,38 @@ class TestSourceInfo:
             ((_entry("a", srcmd5=""),), "invalid_srcmd5"),
             (('<sourceinfo package="a"/>',), "invalid_srcmd5"),
             ((_entry("b"),), "missing"),
+            ((_entry("a", inner=_origin("SUSE:X") * 2),), "invalid_origin_project"),
+            (
+                (_entry("a", inner=_origin("SUSE:X") + _origin("SUSE:Y")),),
+                "invalid_origin_project",
+            ),
+            ((_entry("a", inner=_origin("")),), "invalid_origin_project"),
+            ((_entry("a", inner="<originproject/>"),), "invalid_origin_project"),
+            ((_entry("a", inner=_origin(" SUSE:X")),), "invalid_origin_project"),
+            ((_entry("a", inner=_origin("SUSE:X\n")),), "invalid_origin_project"),
+            ((_entry("a", inner=_origin("SUSE:a/b")),), "invalid_origin_project"),
+            ((_entry("a", inner=_origin("..")),), "invalid_origin_project"),
+            (
+                (_entry("a", inner=_origin("SUSE:" + "x" * 251)),),
+                "invalid_origin_project",
+            ),
+            (
+                (_entry("a", inner="<originproject>SUSE:<b/>X</originproject>"),),
+                "invalid_origin_project",
+            ),
+            (
+                (_entry("a", inner="<originproject>SUSE:X<b/></originproject>"),),
+                "invalid_origin_project",
+            ),
+            (
+                (_entry("a", inner=_origin("") + "<error>fictional</error>"),),
+                "invalid_origin_project",
+            ),
+            (
+                (_entry("a", srcmd5="", inner=_origin("SUSE:a b")),),
+                "invalid_origin_project",
+            ),
+            ((_entry("a", inner=_origin("")), _entry("a")), "duplicate"),
         ],
         ids=[
             "duplicate",
@@ -725,6 +849,20 @@ class TestSourceInfo:
             "empty_checksum",
             "no_checksum",
             "missing",
+            "same_origin_twice",
+            "two_origins",
+            "empty_origin",
+            "self_closing_origin",
+            "origin_with_leading_space",
+            "origin_with_trailing_line_break",
+            "origin_with_slash",
+            "origin_dot_dot",
+            "origin_longer_than_an_ibs_name",
+            "origin_with_child_element",
+            "origin_with_trailing_child_element",
+            "invalid_origin_before_error",
+            "invalid_origin_before_checksum",
+            "duplicate_before_invalid_origin",
         ],
     )
     async def test_unusable_package_fails_alone_and_siblings_stay_usable(
@@ -758,14 +896,117 @@ class TestSourceInfo:
                 '<sourceinfolist extra="1"><unknown><sourceinfo package="a"/></unknown>'
                 + _entry(
                     "a",
-                    inner='<filename>x</filename><linked project="p"/>'
-                    "<originproject>p</originproject><deep><error/></deep>",
+                    attributes=' rev="3" vrev="1.1" verifymd5="x"',
+                    inner="<filename>x</filename><deep><error/><linked/>"
+                    "<originproject>SUSE:X</originproject><originproject/></deep>",
                 )
                 + "</sourceinfolist>"
             ),
             ["a"],
         )
         assert results["a"].source_info == SourceInfo("a", "0" * 32)
+
+    @pytest.mark.parametrize(
+        ("attributes", "inner"),
+        [
+            (f' lsrcmd5="{"1" * 32}"', ""),
+            (' lsrcmd5=""', ""),
+            (' lsrcmd5="not a checksum"', ""),
+            ("", '<linked project="SUSE:SLE-15-SP6:GA" package="a"/>'),
+            ("", "<linked/>"),
+            ("", '<linked project="home:fictional"><x/></linked>'),
+        ],
+        ids=[
+            "lsrcmd5",
+            "empty_lsrcmd5",
+            "malformed_lsrcmd5",
+            "linked",
+            "empty_linked",
+            "malformed_linked",
+        ],
+    )
+    async def test_lsrcmd5_or_linked_is_link_context_whatever_its_content(
+        self, server: IBSServer, attributes: str, inner: str
+    ) -> None:
+        results = await _source_info(
+            server, _sourceinfo(_entry("a", attributes=attributes, inner=inner)), ["a"]
+        )
+        assert results["a"].source_info == SourceInfo("a", "0" * 32, has_link=True)
+        assert "home:" not in repr(results)
+
+    @pytest.mark.parametrize(
+        ("origin", "stored"),
+        [
+            ("SUSE:SLE-15-SP3:Update", "SUSE:SLE-15-SP3:Update"),
+            ("SUSE:" + "x" * 250, "SUSE:" + "x" * 250),
+            ("home:fictional", "_redacted_"),
+            ("openSUSE:Factory", "_redacted_"),
+            ("suse:lower", "_redacted_"),
+        ],
+        ids=["suse", "longest_ibs_name", "personal", "opensuse", "other_case"],
+    )
+    async def test_origin_project_is_returned_in_the_stored_form(
+        self, server: IBSServer, origin: str, stored: str
+    ) -> None:
+        results = await _source_info(
+            server, _sourceinfo(_entry("a", inner=_origin(origin))), ["a"]
+        )
+        assert results["a"].source_info == SourceInfo(
+            "a", "0" * 32, origin_project=stored
+        )
+        if stored == "_redacted_":
+            assert origin not in repr(results)
+
+    async def test_origin_text_split_into_single_bytes_is_one_value(
+        self, server: IBSServer
+    ) -> None:
+        document = (
+            "<sourceinfolist>"
+            + _entry("a", inner=_origin("SUSE:SLE-15:Update") + "<linked/>")
+            + "</sourceinfolist>"
+        ).encode()
+        chunks = [document[i : i + 1] for i in range(len(document))]
+        results = await _source_info(server, chunked_response(chunks), ["a"])
+        assert results["a"].source_info == SourceInfo(
+            "a", "0" * 32, origin_project="SUSE:SLE-15:Update", has_link=True
+        )
+
+    @pytest.mark.parametrize(
+        ("origin", "expected"),
+        [
+            (
+                "SUSE:" + "x" * 250,
+                SourceInfoResult(
+                    source_info=SourceInfo(
+                        "a", "0" * 32, origin_project="SUSE:" + "x" * 250
+                    )
+                ),
+            ),
+            ("SUSE:" + "x" * 251, SourceInfoResult(failure="invalid_origin_project")),
+        ],
+        ids=["longest_ibs_name", "one_character_longer"],
+    )
+    async def test_origin_length_bound_holds_across_split_text(
+        self, server: IBSServer, origin: str, expected: SourceInfoResult
+    ) -> None:
+        """Each fed byte reaches the handler as its own text event, so the
+        bound must reject a name whose retained prefix alone is valid."""
+        document = f"<sourceinfolist>{_entry('a', inner=_origin(origin))}"
+        document += "</sourceinfolist>"
+        encoded = document.encode()
+        chunks = [encoded[i : i + 1] for i in range(len(encoded))]
+        results = await _source_info(server, chunked_response(chunks), ["a"])
+        assert results["a"] == expected
+
+    async def test_invalid_origin_of_an_unrequested_entry_is_ignored(
+        self, server: IBSServer
+    ) -> None:
+        results = await _source_info(
+            server,
+            _sourceinfo(_entry("other", inner=_origin("") * 2), _entry("a")),
+            ["a"],
+        )
+        assert results == {"a": SourceInfoResult(source_info=SourceInfo("a", "0" * 32))}
 
     @pytest.mark.parametrize(
         ("body", "reason"),
@@ -921,6 +1162,30 @@ class TestPathEncoding:
 
 
 class TestSourceDiff:
+    @pytest.mark.parametrize(
+        ("name", "present"),
+        [("diff_history_absent", False), ("diff_history_present", True)],
+    )
+    async def test_live_issue_set_at_a_history_checksum(
+        self, server: IBSServer, name: str, present: bool
+    ) -> None:
+        """ibs-integration.md (Source Diff with Issue Extraction): `rev` may
+        be the checksum of a source-history revision, expanded like the
+        current link state."""
+        serve_product_release_fixture(server, name)
+        history = product_release_query(name)[-1][1]
+        async with _client() as client:
+            issues = await client.get_diff_issues(
+                PRODUCT_RELEASE_CODESTREAM, PRODUCT_RELEASE_PACKAGE, "0", history
+            )
+        assert list(server.requests[-1].url.params.multi_items()) == (
+            product_release_query(name)
+        )
+        assert {issue.state for issue in issues} == {"added"}
+        assert {issue.tracker for issue in issues} == {"cve", "bnc"}
+        labels = {issue.label for issue in issues if issue.tracker == "cve"}
+        assert (PRODUCT_RELEASE_CVE in labels) is present
+
     async def test_live_first_observation_from_the_empty_tree(
         self, server: IBSServer
     ) -> None:
@@ -1649,6 +1914,13 @@ def _inadmissible_documents() -> Iterator[tuple[str, str, bytes]]:
                 f"{field_name}_{case}",
                 b"<sourceinfolist><sourceinfo " + rendered + b"/></sourceinfolist>",
             )
+        yield (
+            "source_info",
+            f"originproject_{case}",
+            b'<sourceinfolist><sourceinfo package="a" srcmd5="' + b"0" * 32 + b'">'
+            b"<originproject>SUSE:X" + value + b"</originproject>"
+            b"</sourceinfo></sourceinfolist>",
+        )
         for field_name in ("tracker", "state", "name", "label"):
             attributes = {
                 "tracker": b"cve",

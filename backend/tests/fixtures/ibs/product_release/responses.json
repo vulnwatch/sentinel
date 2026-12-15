@@ -1,0 +1,137 @@
+{
+  "captured_at": "2026-12-15",
+  "api_url": "https://api.suse.de",
+  "documents": {
+    "collection_release.xml": {
+      "method": "GET",
+      "path": "/search/request",
+      "query": [
+        ["match", "action[@type='maintenance_release' and target/@project='SUSE:SLE-15-SP4:Update' and starts-with(target/@package,'curl.')] and state/@name='accepted'"]
+      ],
+      "status": 200
+    },
+    "collection_release_empty.xml": {
+      "method": "GET",
+      "path": "/search/request",
+      "query": [
+        ["match", "action[@type='maintenance_release' and target/@project='SUSE:SLE-15-SP4:Update' and starts-with(target/@package,'sentinel-nonexistent-pkg.')] and state/@name='accepted'"]
+      ],
+      "status": 200
+    },
+    "collection_release_limited.xml": {
+      "method": "GET",
+      "path": "/search/request",
+      "query": [
+        ["match", "action[@type='maintenance_release' and target/@project='SUSE:SLE-15-SP4:Update' and starts-with(target/@package,'curl.')] and state/@name='accepted'"],
+        ["limit", "2"]
+      ],
+      "status": 200
+    },
+    "diff_history_absent.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "35fa5eee3c1ebb9a0842358633f17379"]
+      ],
+      "status": 200
+    },
+    "diff_history_present.xml": {
+      "method": "POST",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl",
+      "query": [
+        ["cmd", "diff"],
+        ["view", "xml"],
+        ["onlyissues", "1"],
+        ["expand", "1"],
+        ["orev", "0"],
+        ["rev", "dbe758282ad488952f679953f7e1fbcd"]
+      ],
+      "status": 200
+    },
+    "history_codestream.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:Update/curl/_history",
+      "query": [],
+      "status": 200
+    },
+    "meta_codestream.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:Update/_meta",
+      "query": [],
+      "status": 200
+    },
+    "meta_error_unknown_project.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:Sentinel-Nonexistent-Project/_meta",
+      "query": [],
+      "status": 404
+    },
+    "meta_ga.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:GA/_meta",
+      "query": [],
+      "status": 200
+    },
+    "meta_product_update.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:Update:Products:SLERT:Update/_meta",
+      "query": [],
+      "status": 200
+    },
+    "meta_root_ga.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15:GA/_meta",
+      "query": [],
+      "status": 200
+    },
+    "sourceinfo_codestream.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:Update",
+      "query": [
+        ["view", "info"],
+        ["nofilename", "1"],
+        ["package", "curl"],
+        ["package", "openssh"],
+        ["package", "zlib"],
+        ["package", "sentinel-nonexistent-pkg"]
+      ],
+      "status": 200
+    },
+    "sourceinfo_ga.xml": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:GA",
+      "query": [
+        ["view", "info"],
+        ["nofilename", "1"],
+        ["package", "curl"],
+        ["package", "kernel-source"],
+        ["package", "openssh"],
+        ["package", "sentinel-nonexistent-pkg"]
+      ],
+      "status": 200
+    }
+  },
+  "unauthenticated": {
+    "release_request_collection_search": {
+      "method": "GET",
+      "path": "/search/request",
+      "status": 401,
+      "www_authenticate": [
+        "Signature realm=\"Use your developer account\",headers=\"(created)\""
+      ]
+    },
+    "project_metadata": {
+      "method": "GET",
+      "path": "/source/SUSE:SLE-15-SP4:Update/_meta",
+      "status": 401,
+      "www_authenticate": [
+        "Signature realm=\"Use your developer account\",headers=\"(created)\""
+      ]
+    }
+  }
+}

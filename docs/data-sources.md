@@ -637,13 +637,14 @@ GA project.
   - on 2026-11-16, the link-base form of the request action diff for source
     links that conflict with the current codestream;
   - on 2026-11-24, the deleted package lookup for incident packages deleted
-    with and without their incident project; and
+    with and without their incident project;
   - on 2026-11-25, the release diffs and exact lookups of release actions
     whose target package or `opackage` IBS deleted, and the deleted package
     lookup of those packages; and
-  - on 2026-12-14, the project metadata, source-info link context, release
-    request collection search, and historical issue sets used by Product
-    release detection.
+  - on 2026-12-14 and 2026-12-15, the project metadata, source-info link
+    context, release request collection search, and historical issue sets
+    used by Product release detection, with sanitized contract fixtures
+    retained on 2026-12-15.
 
   Verified shapes, fields verified only through OBS source inspection, and
   the remaining unverified details of the track-release, authentication,

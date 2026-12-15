@@ -1,0 +1,228 @@
+<collection matches="27">
+  <request id="930012">
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="curl.SUSE_SLE-15-SP4_Update" rev="c53da5139b20206a3e89665860370455" />
+      <target project="SUSE:SLE-15-SP4:Update" package="curl.83013" />
+      <acceptinfo rev="1" srcmd5="877594902a2c22c41a919c8ba104777e" oproject="SUSE:SLE-15-SP4:Update" opackage="curl.83012" osrcmd5="19184369407949fa0bf6b183e7c43c61" oxsrcmd5="19184369407949fa0bf6b183e7c43c61" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:SLE-15-SP4:Update" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:ppc64le" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Development-Tools-OBS:15-SP4:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:openSUSE-SLE:15.4" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:openSUSE-SLE:15.5" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.3:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.3:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.3:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:openSUSE-Leap-Micro:5.3" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.4:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.4:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.4:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Product-SLES:15-SP4-TERADATA:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP5:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP5:ppc64le" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP5:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP5:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Development-Tools-OBS:15-SP5:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:openSUSE-Leap-Micro:5.4" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.5:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.5:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Micro:5.5:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:openSUSE-Leap-Micro:5.5" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP4:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP4:ppc64le" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP4:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP4:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Product-RT:15-SP4:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP5:aarch64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP5:ppc64le" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP5:s390x" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83013" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-INSTALLER:15-SP5:x86_64" package="patchinfo.83013" />
+      <acceptinfo rev="1" srcmd5="9d5d043f53b7a92c26231e628f46d80a" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <state name="accepted" when="2023-12-22T12:46:56" created="2023-12-19T14:35:29" />
+  </request>
+  <request id="930001">
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="curl.SUSE_SLE-15-SP4_Update" rev="e39ed576dbeda6258a7078be9ce91985" />
+      <target project="SUSE:SLE-15-SP4:Update" package="curl.83001" />
+      <acceptinfo rev="1" srcmd5="7aeae9af1d51b0cbdc8ea07188182eb0" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" rev="f6118ea673b50d080a56ba589aa5efcd" />
+      <target project="SUSE:SLE-15-SP4:Update" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:aarch64" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:ppc64le" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:s390x" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Basesystem:15-SP4:x86_64" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" />
+      <target project="SUSE:Updates:SLE-Module-Development-Tools-OBS:15-SP4:x86_64" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <action type="maintenance_release">
+      <source project="SUSE:Maintenance:83001" package="patchinfo" />
+      <target project="SUSE:Updates:openSUSE-SLE:15.4" package="patchinfo.83001" />
+      <acceptinfo rev="1" srcmd5="f6118ea673b50d080a56ba589aa5efcd" osrcmd5="2bc750e8795775b7aa2428e365b7d569" />
+    </action>
+    <state name="accepted" when="2022-07-06T11:38:50" created="2022-07-04T11:09:57" />
+  </request>
+</collection>

@@ -1,13 +1,14 @@
 """Typed records, field contracts, and parsers of the IBS request evidence.
 
 Implements the parsing and form contracts of
-docs/features/integrations/ibs-integration.md (Request ID Search, Request
-Point Detail, Request Action Diff, Package Source History, Deleted Package
-Lookup, Service Layer > IBSClient) used by `IBSClient.search_request_ids()`,
-`get_request()`, `get_request_action_diff()`, `get_source_history()`, and
-`get_deleted_package()`. The records and
-predicates are re-exported by `app.services.ibs_client`; the handlers and
-the diff-form derivation are internal to `IBSClient`.
+docs/features/integrations/ibs-integration.md (Request ID Search, Release
+Request Collection Search, Request Point Detail, Request Action Diff,
+Package Source History, Deleted Package Lookup, Project Metadata, Service
+Layer > IBSClient) used by `IBSClient.search_request_ids()`,
+`search_release_requests()`, `get_request()`, `get_request_action_diff()`,
+`get_source_history()`, `get_deleted_package()`, and `get_project_meta()`.
+The records and predicates are re-exported by `app.services.ibs_client`;
+the handlers and the diff-form derivation are internal to `IBSClient`.
 
 Each handler receives the events of `app.services.xml_safety.SafeXMLParser`.
 It raises `IncompleteEvidenceError` with one bounded reason as soon as the
@@ -38,6 +39,8 @@ __all__ = [
     "IBSRequestActionDetail",
     "IBSRequestDetail",
     "IncompleteReason",
+    "ProjectMeta",
+    "ReleaseRequestCollection",
     "RequestActionDiff",
     "RequestActionIssue",
     "RequestEvidenceResult",
@@ -46,6 +49,7 @@ __all__ = [
     "SourceHistoryEntry",
     "is_valid_ibs_name",
     "is_valid_request_revision",
+    "stored_project",
 ]
 
 IncompleteReason = Literal[
@@ -178,7 +182,9 @@ def _unix_time(value: str | None) -> datetime | None:
         return None
 
 
-def _stored_project(value: str) -> str:
+def stored_project(value: str) -> str:
+    """The stored form of a validated project name: `value` itself in the
+    `SUSE:` namespace, `REDACTED_PROJECT` otherwise. Pure function."""
     return value if value.startswith(SUSE_NAMESPACE) else REDACTED_PROJECT
 
 
@@ -264,6 +270,28 @@ class IBSRequestDetail:
     upstream_updated_at: datetime
     superseded_by_request_number: int | None
     actions: tuple[IBSRequestActionDetail, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseRequestCollection:
+    """A complete release request collection search: the reported match
+    count and one complete point detail per entry, every one `accepted`,
+    in ascending request-number order (upstream order is not
+    significant)."""
+
+    matches: int
+    requests: tuple[IBSRequestDetail, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectMeta:
+    """The consumed project metadata of `project`: the linked projects in
+    document order, each in the stored form (`REDACTED_PROJECT` outside
+    `SUSE:`), and whether the project is locked."""
+
+    project: str
+    linked_projects: tuple[str, ...]
+    locked: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,7 +466,7 @@ def _build_action(request_number: int, fields: _ActionFields) -> IBSRequestActio
             xsrcmd5=accepted.get("xsrcmd5"),
             osrcmd5=accepted.get("osrcmd5"),
             oxsrcmd5=accepted.get("oxsrcmd5"),
-            oproject=None if oproject is None else _stored_project(oproject),
+            oproject=None if oproject is None else stored_project(oproject),
             opackage=accepted.get("opackage"),
         )
     target_project = target.get("project")
@@ -446,15 +474,15 @@ def _build_action(request_number: int, fields: _ActionFields) -> IBSRequestActio
     return IBSRequestActionDetail(
         request_number=request_number,
         action_type=fields.action_type,
-        source_project=_stored_project(source["project"]),
+        source_project=stored_project(source["project"]),
         source_package=source["package"],
         source_revision=source_revision,
         target_project=None
         if target_project is None
-        else _stored_project(target_project),
+        else stored_project(target_project),
         target_package=target.get("package"),
         target_release_project=(
-            None if release_project is None else _stored_project(release_project)
+            None if release_project is None else stored_project(release_project)
         ),
         acceptinfo=acceptinfo,
     )
@@ -569,6 +597,75 @@ class RequestDetailHandler:
             upstream_updated_at=self._updated,
             superseded_by_request_number=self._superseded_by,
             actions=tuple(self._actions),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Release request collection search
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ReleaseCollectionHandler:
+    """Parses a `<collection matches>` of complete `<request>` entries.
+
+    Each entry is parsed by its own `RequestDetailHandler`, with the entry's
+    `id` as the requested number, and reduced to its typed detail as soon as
+    it ends, so only consumed values of finished entries are retained. An
+    entry that point detail would make incomplete makes the collection
+    incomplete with the same reason; an entry in another state than
+    `accepted`, a child of the collection that is not a `request`, and an
+    entry without a positive `id` are `invalid_entry`.
+    """
+
+    _depth: int = 0
+    _matches: int | None = None
+    _entry: RequestDetailHandler | None = None
+    _requests: list[IBSRequestDetail] = field(default_factory=list)
+
+    def start_element(self, name: str, attributes: dict[str, str]) -> None:
+        self._depth += 1
+        if self._depth == 1:
+            if name != "collection":
+                raise IncompleteEvidenceError("invalid_document")
+            self._matches = _non_negative_int(attributes.get("matches"))
+            if self._matches is None:
+                raise IncompleteEvidenceError("invalid_document")
+            return
+        if self._depth == 2:
+            request_number = positive_int(attributes.get("id"))
+            if name != "request" or request_number is None:
+                raise IncompleteEvidenceError("invalid_entry")
+            self._entry = RequestDetailHandler(request_number)
+        assert self._entry is not None
+        self._entry.start_element(name, attributes)
+
+    def end_element(self, name: str) -> None:
+        if self._depth >= 2:
+            assert self._entry is not None
+            self._entry.end_element(name)
+            if self._depth == 2:
+                detail = self._entry.result()
+                if detail.state is not IBSRequestState.ACCEPTED:
+                    raise IncompleteEvidenceError("invalid_entry")
+                self._requests.append(detail)
+                self._entry = None
+        self._depth -= 1
+
+    def character_data(self, data: str) -> None:
+        return None
+
+    def result(self) -> ReleaseRequestCollection:
+        if self._matches is None:
+            raise IncompleteEvidenceError("invalid_document")
+        numbers = [detail.request_number for detail in self._requests]
+        if len(set(numbers)) != len(numbers):
+            raise IncompleteEvidenceError("duplicate_identity")
+        if len(numbers) != self._matches:
+            raise IncompleteEvidenceError("count_mismatch")
+        return ReleaseRequestCollection(
+            matches=self._matches,
+            requests=tuple(sorted(self._requests, key=lambda d: d.request_number)),
         )
 
 
@@ -772,3 +869,76 @@ class DeletedPackageHandler:
         if not self._named:
             raise IncompleteEvidenceError("invalid_document")
         return DeletedPackage(project=self.project, package=self.package)
+
+
+# ---------------------------------------------------------------------------
+# Project metadata
+# ---------------------------------------------------------------------------
+
+_XML_WHITESPACE: Final = " \t\r\n"
+
+
+@dataclass
+class ProjectMetaHandler:
+    """Parses the `<project>` metadata of `project`.
+
+    Consumes only the `link` and `lock` children of the root. Every `link`
+    needs a `project` that is an IBS name (`invalid_entry` otherwise),
+    returned in the stored form. The project is locked only when it has
+    exactly one `lock` child whose only content is one `enable` element
+    without attributes, children, or text; any other `lock` content, and
+    `enable` elements elsewhere such as in the `debuginfo` or `publish`
+    flags, mean not locked.
+    A root other than `project` or a `name` other than `project` is
+    `invalid_document`.
+    """
+
+    project: str
+    _depth: int = 0
+    _named: bool = False
+    _links: list[str] = field(default_factory=list)
+    _locks: int = 0
+    _in_lock: bool = False
+    _lock_enables: int = 0
+    _lock_other: bool = False
+
+    def start_element(self, name: str, attributes: dict[str, str]) -> None:
+        self._depth += 1
+        if self._depth == 1:
+            if name != "project" or attributes.get("name") != self.project:
+                raise IncompleteEvidenceError("invalid_document")
+            self._named = True
+        elif self._depth == 2:
+            if name == "link":
+                linked = attributes.get("project")
+                if linked is None or not is_valid_ibs_name(linked):
+                    raise IncompleteEvidenceError("invalid_entry")
+                self._links.append(stored_project(linked))
+            elif name == "lock":
+                self._locks += 1
+                self._in_lock = True
+        elif self._in_lock:
+            if self._depth == 3 and name == "enable" and not attributes:
+                self._lock_enables += 1
+            else:
+                self._lock_other = True
+
+    def end_element(self, name: str) -> None:
+        if self._depth == 2:
+            self._in_lock = False
+        self._depth -= 1
+
+    def character_data(self, data: str) -> None:
+        if self._in_lock and data.strip(_XML_WHITESPACE):
+            self._lock_other = True
+
+    def result(self) -> ProjectMeta:
+        if not self._named:
+            raise IncompleteEvidenceError("invalid_document")
+        return ProjectMeta(
+            project=self.project,
+            linked_projects=tuple(self._links),
+            locked=(
+                self._locks == 1 and self._lock_enables == 1 and not self._lock_other
+            ),
+        )

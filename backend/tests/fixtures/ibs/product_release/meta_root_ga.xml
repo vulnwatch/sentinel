@@ -1,0 +1,14 @@
+<project name="SUSE:SLE-15:GA">
+  <lock>
+    <enable />
+  </lock>
+  <build>
+    <disable arch="armv7l" repository="ports" />
+  </build>
+  <publish>
+    <disable arch="armv7l" repository="ports" />
+  </publish>
+  <debuginfo>
+    <enable />
+  </debuginfo>
+</project>

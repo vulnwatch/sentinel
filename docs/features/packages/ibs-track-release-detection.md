@@ -240,7 +240,10 @@ document. For each requested package:
 - exactly one `sourceinfo` entry must identify that package;
 - `srcmd5` must be a 32-character hexadecimal string;
 - an entry containing an upstream `error` child is unusable even if it also
-  contains checksum attributes; and
+  contains checksum attributes;
+- an entry with a duplicate or invalid `originproject` is unusable
+  (`../integrations/ibs-integration.md`, Project Source Info), although the
+  detector does not consume the link context; and
 - a missing entry, duplicate entry, missing or malformed required field, or
   unusable entry fails that package's dependent tracks.
 
@@ -513,9 +516,10 @@ added by the logging infrastructure and are not repeated here.
 `reason_category` is a bounded internal classification, not an upstream error
 string. At minimum it distinguishes transport, HTTP status, malformed XML,
 interrupted response, missing package, duplicate package, upstream package
-error, invalid source checksum, invalid issue structure, invalid CVE label,
-history unavailable, scope changed, Ticket not operable, stale checkpoint,
-database/audit failure, a Ticket convergence effect in consumer mode
+error, invalid source checksum, invalid origin project, invalid issue
+structure, invalid CVE label, history unavailable, scope changed, Ticket not
+operable, stale checkpoint, database/audit failure, a Ticket convergence
+effect in consumer mode
 (`ticket_convergence_required`), IBS API credentials not configured, and each
 bounded `IBSAuthenticationError` reason (`unsupported_challenge`,
 `signature_rejected`). Shared request failures produce one request-level log;

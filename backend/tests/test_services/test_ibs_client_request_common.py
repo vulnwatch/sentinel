@@ -1,4 +1,4 @@
-"""Cross-operation tests of the five `IBSClient` request operations.
+"""Cross-operation tests of the seven `IBSClient` request operations.
 
 Contract under test: docs/features/integrations/ibs-integration.md (Request
 Authentication and Session Reuse as applied to the request operations;
@@ -79,6 +79,20 @@ _HISTORY_DOC: Final = (
     b"<time>1700000000</time><requestid>920001</requestid></revision></revisionlist>"
 )
 _DELETED_DOC: Final = b'<directory name="curl.SUSE_SLE-15-SP6_Update"/>'
+_RELEASES_DOC: Final = (
+    b'<collection matches="1"><request id="920002">'
+    b'<action type="maintenance_release">'
+    b'<source project="SUSE:Maintenance:80001" package="curl.y" rev="'
+    + _SUM.encode()
+    + b'"/><target project="SUSE:SLE-15-SP6:Update" package="curl.80001"/>'
+    b'<acceptinfo rev="3" srcmd5="' + _SUM.encode() + b'"/></action>'
+    b'<state name="accepted" created="2026-10-02T05:20:43" '
+    b'when="2026-10-03T09:16:55"/></request></collection>'
+)
+_META_DOC: Final = (
+    b'<project name="SUSE:SLE-15-SP6:GA"><link project="SUSE:SLE-15-SP5:Update"/>'
+    b"<lock><enable/></lock></project>"
+)
 
 Operation = Callable[[IBSClient], Awaitable[RequestEvidenceResult[Any]]]
 
@@ -124,6 +138,18 @@ _OPERATIONS: Final = {
         lambda c: c.get_deleted_package(
             "SUSE:Maintenance:80001", "curl.SUSE_SLE-15-SP6_Update"
         ),
+    ),
+    "releases": _Op(
+        "GET",
+        "/search/request",
+        _RELEASES_DOC,
+        lambda c: c.search_release_requests(_PROJECT, "curl"),
+    ),
+    "meta": _Op(
+        "GET",
+        "/source/SUSE:SLE-15-SP6:GA/_meta",
+        _META_DOC,
+        lambda c: c.get_project_meta("SUSE:SLE-15-SP6:GA"),
     ),
 }
 _NAMES: Final = list(_OPERATIONS)
@@ -327,6 +353,17 @@ class TestXmlSafety:
                 for n in range(1, count + 1)
             )
             body = f"<revisionlist>{entries}</revisionlist>"
+        elif name == "releases":
+            entry = (
+                _RELEASES_DOC.decode().split('matches="1">')[1].split("</collection>")
+            )
+            entries = "".join(
+                entry[0].replace("920002", str(n)) for n in range(1, count + 1)
+            )
+            body = f'<collection matches="{count}">{entries}</collection>'
+        elif name == "meta":
+            links = "".join(f'<link project="SUSE:P{n}"/>' for n in range(count))
+            body = _META_DOC.decode().replace("<lock>", links + "<lock>")
         else:
             entries = "".join(
                 f'<entry name="f{n}" md5="{_SUM}"/>' for n in range(count)
@@ -343,6 +380,8 @@ class TestXmlSafety:
             "detail": lambda v: len(v.actions) - 1,
             "diff": lambda v: len(v.issues),
             "history": lambda v: len(v.entries),
+            "releases": lambda v: len(v.requests),
+            "meta": lambda v: len(v.linked_projects) - 1,
         }
         assert sizes[name](result.value) == count
 
@@ -390,6 +429,25 @@ _FIELDS: Final = {
         "requestid": b"<requestid>920001",
     },
     "deleted": {"name": b'name="curl.SUSE_SLE-15-SP6_Update"'},
+    "releases": {
+        "matches": b'matches="1"',
+        "request_id": b'request id="920002"',
+        "action_type": b'type="maintenance_release"',
+        "source_project": b'project="SUSE:Maintenance:80001"',
+        "source_package": b'package="curl.y"',
+        "source_rev": b'rev="' + _SUM.encode() + b'"',
+        "target_project": b'project="SUSE:SLE-15-SP6:Update"',
+        "target_package": b'package="curl.80001"',
+        "acceptinfo_rev": b'rev="3"',
+        "acceptinfo_srcmd5": b'srcmd5="' + _SUM.encode() + b'"',
+        "state_name": b'name="accepted"',
+        "state_created": b'created="2026-10-02T05:20:43"',
+        "state_when": b'when="2026-10-03T09:16:55"',
+    },
+    "meta": {
+        "name": b'name="SUSE:SLE-15-SP6:GA"',
+        "link_project": b'project="SUSE:SLE-15-SP5:Update"',
+    },
 }
 
 
@@ -511,6 +569,24 @@ def _noisy(name: str) -> bytes:
             b"/>",
             f' rev="{_MARKER}"><linkinfo project="{_PERSONAL}"/>'
             f'<entry name="{_MARKER}"/></directory>'.encode(),
+        )
+    if name == "releases":
+        return (
+            document.replace(b"SUSE:Maintenance:80001", _PERSONAL.encode())
+            .replace(
+                b"<state ",
+                f'<description>{_MARKER}</description><review by_user="{_MARKER}"/>'
+                f'<history who="{_MARKER}"/><state who="{_MARKER}" '.encode(),
+            )
+            .replace(b"<request ", f'<request creator="{_MARKER}" '.encode())
+        )
+    if name == "meta":
+        return document.replace(
+            b"<lock>",
+            f"<title>{_MARKER}</title><description>{_MARKER}</description>"
+            f'<link project="{_PERSONAL}"/><person userid="{_MARKER}" '
+            f'role="maintainer"/><group groupid="{_MARKER}" role="reviewer"/>'
+            "<lock>".encode(),
         )
     return document.replace(b"<request ", f'<request creator="{_MARKER}" '.encode())
 

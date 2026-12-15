@@ -16,12 +16,16 @@ from typing import Any
 import pytest
 
 from app.services.ibs_request_evidence import (
+    REDACTED_PROJECT,
     IncompleteEvidenceError,
+    ProjectMetaHandler,
+    ReleaseCollectionHandler,
     RequestEvidenceResult,
     RequestIdSearchResult,
     SearchHandler,
     is_valid_request_revision,
     positive_int,
+    stored_project,
 )
 
 pytestmark = pytest.mark.unit
@@ -101,3 +105,31 @@ class TestHandlers:
         with pytest.raises(IncompleteEvidenceError) as raised:
             SearchHandler().result()
         assert raised.value.reason == "invalid_document"
+
+    @pytest.mark.parametrize(
+        "handler",
+        [ReleaseCollectionHandler(), ProjectMetaHandler("SUSE:A")],
+        ids=["release_collection", "project_meta"],
+    )
+    def test_result_without_a_parsed_root_is_incomplete(self, handler: Any) -> None:
+        """`result()` is taken only after a complete parse, which always
+        reads the root; without one it still never yields a value."""
+        with pytest.raises(IncompleteEvidenceError) as raised:
+            handler.result()
+        assert raised.value.reason == "invalid_document"
+
+
+class TestStoredProject:
+    @pytest.mark.parametrize(
+        ("value", "stored"),
+        [
+            ("SUSE:SLE-15-SP6:Update", "SUSE:SLE-15-SP6:Update"),
+            ("SUSE:", "SUSE:"),
+            ("home:fictional", REDACTED_PROJECT),
+            ("openSUSE:Factory", REDACTED_PROJECT),
+            ("suse:lower", REDACTED_PROJECT),
+            ("SUSE", REDACTED_PROJECT),
+        ],
+    )
+    def test_only_the_suse_namespace_is_kept(self, value: str, stored: str) -> None:
+        assert stored_project(value) == stored

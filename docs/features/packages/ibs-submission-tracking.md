@@ -991,8 +991,8 @@ It distinguishes at least:
   (`unsupported_challenge`, `signature_rejected`), `transport`, and
   `http_status`;
 - unusable current release evidence: each `IBSResponseDataError` reason and
-  each source-info package failure (`missing`, `duplicate`, `upstream_error`,
-  `invalid_srcmd5`);
+  each source-info package failure (`missing`, `duplicate`,
+  `invalid_origin_project`, `upstream_error`, `invalid_srcmd5`);
 - each bounded incomplete-evidence reason of the request operations
   (`../integrations/ibs-integration.md`, Service Layer › IBSClient);
 - observation outcomes: an invalid scope identity (`invalid_identity`), a track
