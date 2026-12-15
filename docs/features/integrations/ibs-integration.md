@@ -1279,8 +1279,8 @@ detector's IBS stage, established that:
   account the same `matches` as to a personal account, for three track
   sources in three codestreams, and its entries contain every request number
   of their histories; and
-- every IBS operation of the detector's IBS stage returned a complete result
-  to the dedicated account in a detector run against IBS and the Product
+- every IBS request of the detector's IBS stage returned a complete result to
+  the dedicated account in a detector run against IBS and the Product
   repositories. For one kernel CVE and the Products that package resolution
   placed below its 13 IBS tracks, the run released the 34 Products of the 11
   tracks whose current source contains the CVE with the evidence that the

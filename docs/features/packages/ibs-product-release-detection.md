@@ -484,9 +484,9 @@ to `IBS_API_URL`:
 The implementation may partition the source-info request of a codestream into
 several requests, because IBS rejects an overlong request URL with HTTP 414
 (`../integrations/ibs-integration.md`, Product-Release Contract Verification
-Status). Each `L` is still requested once per invocation, and
-partitioning does not change per-package validation or outcomes; a failed
-request fails only the track sources whose packages it names.
+Status). Each `L` is still requested once per invocation, and partitioning does
+not change per-package validation or outcomes; a failed request fails only the
+track sources whose packages it names.
 
 ### Track Source
 
