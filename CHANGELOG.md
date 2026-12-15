@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.34.0](https://github.com/vulnwatch/sentinel/compare/v0.33.0...v0.34.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* record the evidence of Product releases ([#1493](https://github.com/vulnwatch/sentinel/issues/1493))
+
+### Features
+
+* add IBS release request and project metadata reads ([#1497](https://github.com/vulnwatch/sentinel/issues/1497)) ([7568fc6](https://github.com/vulnwatch/sentinel/commit/7568fc67d40e529ccaf39d0d1a327fd65fa22e29)), closes [#1496](https://github.com/vulnwatch/sentinel/issues/1496)
+* record Product releases from IBS track and GA evidence ([#1498](https://github.com/vulnwatch/sentinel/issues/1498)) ([65fd9fe](https://github.com/vulnwatch/sentinel/commit/65fd9fee9b8bdc90a52e11e01b78cf0945ee280d))
+* record the evidence of Product releases ([#1493](https://github.com/vulnwatch/sentinel/issues/1493)) ([296e6b6](https://github.com/vulnwatch/sentinel/commit/296e6b68f4c7a7acac5f205f1c82aeda3bbf4d80)), closes [#1492](https://github.com/vulnwatch/sentinel/issues/1492)
+
+
+### Bug Fixes
+
+* ignore NVD Source API records it counts but never returns ([#1478](https://github.com/vulnwatch/sentinel/issues/1478)) ([51168b8](https://github.com/vulnwatch/sentinel/commit/51168b877487012e8224d25b002206e5bae143bb))
+
+
+### Dependencies
+
+* **deps:** Lock file maintenance ([#1488](https://github.com/vulnwatch/sentinel/issues/1488)) ([c877952](https://github.com/vulnwatch/sentinel/commit/c877952710f0161caac81257ea03c7434bd4901a))
+* **deps:** Update dependency fastapi to v0.165.2 ([#1486](https://github.com/vulnwatch/sentinel/issues/1486)) ([971c47f](https://github.com/vulnwatch/sentinel/commit/971c47fa41feee2fdd03ca1cb67ba62267330d79))
+* **deps:** Update python minor and patch dependencies ([#1469](https://github.com/vulnwatch/sentinel/issues/1469)) ([2c8542b](https://github.com/vulnwatch/sentinel/commit/2c8542be3fe47c9325dd4e70465d60543e8d3511))
+* **deps:** Update python minor and patch dependencies ([#1480](https://github.com/vulnwatch/sentinel/issues/1480)) ([e6ee10a](https://github.com/vulnwatch/sentinel/commit/e6ee10a4aa9f9ad961bff953deb50133ac823fab))
+* **deps:** Update python:3.15-slim Docker digest to b70a7fb ([#1479](https://github.com/vulnwatch/sentinel/issues/1479)) ([b37cae8](https://github.com/vulnwatch/sentinel/commit/b37cae81b2fd0c51f9e92025b7d4971ec036b41c))
+
 ## [0.33.0](https://github.com/vulnwatch/sentinel/compare/v0.32.2...v0.33.0) (2026-12-10)
 
 
