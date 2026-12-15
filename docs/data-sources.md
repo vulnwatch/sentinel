@@ -637,7 +637,7 @@ GA project.
   - on 2026-11-16, the link-base form of the request action diff for source
     links that conflict with the current codestream;
   - on 2026-11-24, the deleted package lookup for incident packages deleted
-    with and without their incident project; and
+    with and without their incident project;
   - on 2026-11-25, the release diffs and exact lookups of release actions
     whose target package or `opackage` IBS deleted, and the deleted package
     lookup of those packages; and

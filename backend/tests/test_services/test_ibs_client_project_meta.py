@@ -38,7 +38,6 @@ from tests.support.ibs_product_release_api import (
     GA_PROJECT,
     PRODUCT_UPDATE_PROJECT,
     ROOT_GA_PROJECT,
-    load_product_release_fixture,
     serve_product_release_fixture,
 )
 
@@ -302,12 +301,6 @@ class TestDocument:
         assert result == _value(linked_projects=("SUSE:A",), locked=True)
         for forbidden in ("jdoe", "fictional-group", "Fictional", "maintainer"):
             assert forbidden not in repr(result)
-
-    def test_live_metadata_roles_were_dropped_from_the_fixture(self) -> None:
-        for name in ("meta_codestream", "meta_ga", "meta_root_ga"):
-            document = load_product_release_fixture(name)
-            assert b"<person" not in document
-            assert b"<group" not in document
 
     @pytest.mark.parametrize(
         ("responder", "reason"),

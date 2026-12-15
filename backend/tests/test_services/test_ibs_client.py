@@ -838,6 +838,7 @@ class TestSourceInfo:
                 (_entry("a", srcmd5="", inner=_origin("SUSE:a b")),),
                 "invalid_origin_project",
             ),
+            ((_entry("a", inner=_origin("")), _entry("a")), "duplicate"),
         ],
         ids=[
             "duplicate",
@@ -861,6 +862,7 @@ class TestSourceInfo:
             "origin_with_trailing_child_element",
             "invalid_origin_before_error",
             "invalid_origin_before_checksum",
+            "duplicate_before_invalid_origin",
         ],
     )
     async def test_unusable_package_fails_alone_and_siblings_stay_usable(
@@ -968,6 +970,33 @@ class TestSourceInfo:
         assert results["a"].source_info == SourceInfo(
             "a", "0" * 32, origin_project="SUSE:SLE-15:Update", has_link=True
         )
+
+    @pytest.mark.parametrize(
+        ("origin", "expected"),
+        [
+            (
+                "SUSE:" + "x" * 250,
+                SourceInfoResult(
+                    source_info=SourceInfo(
+                        "a", "0" * 32, origin_project="SUSE:" + "x" * 250
+                    )
+                ),
+            ),
+            ("SUSE:" + "x" * 251, SourceInfoResult(failure="invalid_origin_project")),
+        ],
+        ids=["longest_ibs_name", "one_character_longer"],
+    )
+    async def test_origin_length_bound_holds_across_split_text(
+        self, server: IBSServer, origin: str, expected: SourceInfoResult
+    ) -> None:
+        """Each fed byte reaches the handler as its own text event, so the
+        bound must reject a name whose retained prefix alone is valid."""
+        document = f"<sourceinfolist>{_entry('a', inner=_origin(origin))}"
+        document += "</sourceinfolist>"
+        encoded = document.encode()
+        chunks = [encoded[i : i + 1] for i in range(len(encoded))]
+        results = await _source_info(server, chunked_response(chunks), ["a"])
+        assert results["a"] == expected
 
     async def test_invalid_origin_of_an_unrequested_entry_is_ignored(
         self, server: IBSServer

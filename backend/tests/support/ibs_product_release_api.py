@@ -70,7 +70,7 @@ One coherent chain for `curl` in `SUSE:SLE-15-SP4:Update`:
   at the history checksums of revisions 20 and 23, without and with
   CVE-2025-11563;
 - `meta_codestream`: one `link`, to `SUSE:SLE-15-SP4:GA`, no `lock`, and
-  `enable` elements in its build flags.
+  `enable` elements in its `publish` and `debuginfo` flags.
 
 And for the GA evidence: `meta_ga` (`SUSE:SLE-15-SP4:GA`, one `link` to
 `SUSE:SLE-15-SP3:Update`, `<lock><enable/></lock>`), `sourceinfo_ga`

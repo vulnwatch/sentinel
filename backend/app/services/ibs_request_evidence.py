@@ -887,7 +887,8 @@ class ProjectMetaHandler:
     returned in the stored form. The project is locked only when it has
     exactly one `lock` child whose only content is one `enable` element
     without attributes, children, or text; any other `lock` content, and
-    `enable` elements elsewhere such as in build flags, mean not locked.
+    `enable` elements elsewhere such as in the `debuginfo` or `publish`
+    flags, mean not locked.
     A root other than `project` or a `name` other than `project` is
     `invalid_document`.
     """

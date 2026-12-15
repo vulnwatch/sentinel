@@ -248,16 +248,16 @@ Consumed fields:
   project link, used only as link context. An entry has at most one, and its
   text is a non-empty IBS name (see [Request Point
   Detail](#request-point-detail)); a duplicate or invalid `originproject` makes
-  that package's entry invalid. After validation, an origin project outside
-  the `SUSE:` namespace is replaced by `_redacted_`, as in point detail, so it
-  never equals a real project.
+  that package's entry invalid, also when the entry is error-bearing. After
+  validation, an origin project outside the `SUSE:` namespace is replaced by
+  `_redacted_`, as in point detail, so it never equals a real project.
 
 A present `lsrcmd5` attribute or `linked` child counts as link context
 whatever its content; neither content is retained. Product release detection
-uses the link context
-(`docs/features/packages/ibs-product-release-detection.md`, Track Source and
-Codestream GA Evidence); track release detection does not consume it, but an
-entry with an invalid `originproject` is invalid for every consumer.
+uses the link context (`docs/features/packages/ibs-product-release-detection.md`,
+Track Source and Codestream GA Evidence); track release detection does not
+consume it, but an entry with an invalid `originproject` is invalid for every
+consumer.
 
 `verifymd5`, `lsrcmd5`, and revision numbers are not persisted release
 checkpoints. For a linked package, `srcmd5` can change when a target changes
@@ -1249,17 +1249,19 @@ checksums, and personal fields were not recorded in the repository.
   consecutive revisions.
 
 A second sanitized read-only capture on 2026-12-15 retained contract fixtures
-of each of these operations for one package of one SLE 15 SP4 codestream and
-its GA project, and confirmed the shapes above with `IBSClient`'s parsers. It
+of each of these operations, centred on one package of an SLE 15 SP4
+codestream and its GA project, with the source info of inherited and
+self-contained packages and the metadata of a root GA project and a product
+update project, and confirmed the shapes above with `IBSClient`'s parsers. It
 also established that:
 
 - the text of `originproject` is the project name alone, without whitespace,
   attributes, or child elements, and a package that a GA project inherits
   through its own project link names that linked project as its origin, with
   `lsrcmd5` and `linked` children;
-- a locked GA project also carries `enable` elements in its build flags,
-  outside `lock`, and metadata of an unknown project answers HTTP 404 with the
-  status code `unknown_project`;
+- project metadata, locked or not, also carries `enable` elements outside
+  `lock`, in flag elements such as `debuginfo`, and metadata of an unknown
+  project answers HTTP 404 with the status code `unknown_project`;
 - a release request collection search without a match answers
   `<collection matches="0"/>`; and
 - unauthenticated, both the release request collection search and project

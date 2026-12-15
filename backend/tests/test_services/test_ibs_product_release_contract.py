@@ -260,7 +260,7 @@ class TestProjectMetadataContract:
         assert record["path"] == "/source/SUSE:Sentinel-Nonexistent-Project/_meta"
         assert _root("meta_error_unknown_project").attrib == {"code": "unknown_project"}
 
-    def test_ga_project_of_the_codestream_is_locked(self) -> None:
+    def test_codestream_links_its_ga_project(self) -> None:
         [link] = _root("meta_codestream").findall("link")
         assert link.get("project") == _root("meta_ga").get("name")
 
