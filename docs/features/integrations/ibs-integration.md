@@ -1269,11 +1269,25 @@ also established that:
   other operations ([Authentication Contract Verification
   Status](#authentication-contract-verification-status)).
 
+Further read-only verification on 2026-12-15, while implementing the
+detector's IBS stage, established that:
+
+- a source-info request of an SLE 15 SP4 codestream that names 100 or 300
+  packages answers HTTP 200 with one entry per package, while one that names
+  600 packages answers HTTP 414 (Request-URI Too Long);
+- the release request collection search returns to Sentinel's dedicated
+  account the same `matches` and entries as to a personal account, for three
+  track sources of two codestreams, with every request number of their
+  histories among the entries; and
+- a detector run with the dedicated account against IBS and the Product
+  repositories, for one kernel CVE and the Products that package resolution
+  placed below its 13 IBS tracks, released the 34 Products of the 11 tracks
+  whose current source contains the CVE with the evidence that the
+  verification of 2026-12-14 had found for them, and none of the other two.
+
 Documentation-only, not verified: HTTP 403 responses of the release request
-collection search and of project metadata; which requests the collection
-search returns to Sentinel's dedicated account, since verification used
-personal exploratory accounts; the `orev=0` issue set of a history revision
-whose release package IBS deleted; a project link outside the `SUSE:`
+collection search and of project metadata; the `orev=0` issue set of a history
+revision whose release package IBS deleted; a project link outside the `SUSE:`
 namespace; and an `originproject` outside the `SUSE:` namespace, duplicated, or
 invalid.
 
