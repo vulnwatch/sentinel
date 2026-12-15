@@ -79,7 +79,7 @@ INVALID_IDENTITY_CATEGORY: Final = "invalid_identity"
 
 SOURCE_INFO_PARTITION_SIZE: Final = 100
 """Most logical packages named by one source-info request: IBS answers HTTP
-414 to a request URL that names several hundred packages."""
+414 to an overlong request URL, as to one that names 600 packages."""
 
 _EMPTY_SOURCE_TREE: Final = "0"
 _EVIDENCE_STATES: Final = frozenset({"added", "changed"})

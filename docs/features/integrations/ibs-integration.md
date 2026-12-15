@@ -1276,13 +1276,14 @@ detector's IBS stage, established that:
   packages answers HTTP 200 with one entry per package, while one that names
   600 packages answers HTTP 414 (Request-URI Too Long);
 - the release request collection search returns to Sentinel's dedicated
-  account the same `matches` and entries as to a personal account, for three
-  track sources of two codestreams, with every request number of their
-  histories among the entries; and
-- a detector run with the dedicated account against IBS and the Product
-  repositories, for one kernel CVE and the Products that package resolution
-  placed below its 13 IBS tracks, released the 34 Products of the 11 tracks
-  whose current source contains the CVE with the evidence that the
+  account the same `matches` as to a personal account, for three track
+  sources in three codestreams, and its entries contain every request number
+  of their histories; and
+- every IBS operation of the detector's IBS stage returned a complete result
+  to the dedicated account in a detector run against IBS and the Product
+  repositories. For one kernel CVE and the Products that package resolution
+  placed below its 13 IBS tracks, the run released the 34 Products of the 11
+  tracks whose current source contains the CVE with the evidence that the
   verification of 2026-12-14 had found for them, and none of the other two.
 
 Documentation-only, not verified: HTTP 403 responses of the release request
