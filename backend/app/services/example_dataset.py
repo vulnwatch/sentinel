@@ -292,7 +292,8 @@ class _Product:
     name: str
     version: str
     display_name: str
-    repository: str
+    repositories: tuple[str, ...]
+    """The update repository, then any pool repository (Product Catalog)."""
     lifecycle: tuple[int | None, int | None, int | None, int | None] | None
     """FCS, GS end, ES end, and RS end in days from `D`; `None` for none."""
     cvss_threshold: Decimal | None = None
@@ -312,7 +313,7 @@ _PRODUCTS: Final = (
         "FLES",
         "16.0",
         "Fictional Linux Enterprise Server 16.0",
-        "SUSE:Updates:FLES:16.0:x86_64",
+        ("SUSE:Updates:FLES:16.0:x86_64",),
         (-365, 1825, None, None),
     ),
     _Product(
@@ -320,7 +321,7 @@ _PRODUCTS: Final = (
         "FLES",
         "15-SP7",
         "Fictional Linux Enterprise Server 15 SP7",
-        "SUSE:Updates:FLES:15-SP7:x86_64",
+        ("SUSE:Updates:FLES:15-SP7:x86_64",),
         (-730, 365, None, None),
     ),
     _Product(
@@ -328,7 +329,7 @@ _PRODUCTS: Final = (
         "FLES-LTSS",
         "15-SP5",
         "Fictional Linux Enterprise Server LTSS 15 SP5",
-        "SUSE:Updates:FLES-LTSS:15-SP5:x86_64",
+        ("SUSE:Updates:FLES-LTSS:15-SP5:x86_64",),
         (-1460, -365, 730, None),
         Decimal("7.0"),
     ),
@@ -337,7 +338,7 @@ _PRODUCTS: Final = (
         "FLES-LTSS",
         "15-SP4",
         "Fictional Linux Enterprise Server LTSS 15 SP4",
-        "SUSE:Updates:FLES-LTSS:15-SP4:x86_64",
+        ("SUSE:Updates:FLES-LTSS:15-SP4:x86_64",),
         (-1825, -730, -30, 365),
     ),
     _Product(
@@ -345,7 +346,7 @@ _PRODUCTS: Final = (
         "FLES",
         "15-SP3",
         "Fictional Linux Enterprise Server 15 SP3",
-        "SUSE:Updates:FLES:15-SP3:x86_64",
+        ("SUSE:Updates:FLES:15-SP3:x86_64",),
         (-2555, -1460, -365, None),
     ),
     _Product(
@@ -353,7 +354,9 @@ _PRODUCTS: Final = (
         "FLES",
         "17.0",
         "Fictional Linux Enterprise Server 17.0",
-        "SUSE:Updates:FLES:17.0:x86_64",
+        # `SUSE:Products:FLES:17.0:x86_64` is the pool repository of
+        # `Server 17.0`, which holds its upcoming first customer shipment.
+        ("SUSE:Updates:FLES:17.0:x86_64", "SUSE:Products:FLES:17.0:x86_64"),
         (180, 2000, None, None),
     ),
     _Product(
@@ -361,7 +364,7 @@ _PRODUCTS: Final = (
         "FLES-Micro",
         "6.2",
         "Fictional Linux Enterprise Micro 6.2",
-        "SUSE:Updates:FLES-Micro:6.2:x86_64",
+        ("SUSE:Updates:FLES-Micro:6.2:x86_64",),
         None,
     ),
 )
@@ -838,7 +841,9 @@ _PACKAGES: Final[frozendict[str, _Package]] = frozendict(
                 "fictional-libxml",
                 "asmith",
                 (
-                    _Track(_SP7_UPDATE, _IBS, (_SERVER_15_SP7, _LTSS_15_SP5)),
+                    _Track(
+                        _SP7_UPDATE, _IBS, (_SERVER_15_SP7, _LTSS_15_SP5, _SERVER_17)
+                    ),
                     _Track(_MICRO_6_2_UPDATE, _IBS, (_MICRO_6_2,)),
                 ),
                 ("dbrown",),
@@ -997,7 +1002,9 @@ _DELETED_REFERENCE: Final = ManualReferenceCreateInput(
 # The Product release records of `SNTL-14`, one of each kind of evidence
 # (Tickets, `SNTL-14`): an advisory at `T - 2d`, the track release of the
 # release request `900003` at its acceptance time `T - 3d` (IBS Requests),
-# and the codestream GA project, without a time.
+# the Product GA evidence of the same release request, whose build the pool
+# of `Server 17.0` ships, and the codestream GA project, both without a
+# time.
 _RELEASE_ADVISORY: Final = "SUSE-SU-2099:0001-1"
 _RELEASED_DAYS_AGO: Final = 2
 _TRACK_RELEASE_REQUEST: Final = 900003
@@ -1555,7 +1562,7 @@ class _Load:
                 name=product.name,
                 version=product.version,
                 display_name=product.display_name,
-                repos=(product.repository,),
+                repos=product.repositories,
             )
             for product in _PRODUCTS
         ]
@@ -1934,6 +1941,8 @@ class _Load:
             case ProductReleaseEvidence.TRACK_RELEASE:
                 released_at = self.now - timedelta(days=_TRACK_RELEASED_DAYS_AGO)
                 release_request_number = _TRACK_RELEASE_REQUEST
+            case ProductReleaseEvidence.PRODUCT_GA:
+                release_request_number = _TRACK_RELEASE_REQUEST
             case ProductReleaseEvidence.CODESTREAM_GA:
                 ga_project = _GA_PROJECT
 
@@ -2275,6 +2284,12 @@ class _Load:
             _SP7_UPDATE,
             _LTSS_15_SP5,
             ProductReleaseEvidence.TRACK_RELEASE,
+        )
+        await self.product_release(
+            "fictional-libxml",
+            _SP7_UPDATE,
+            _SERVER_17,
+            ProductReleaseEvidence.PRODUCT_GA,
         )
         await self.product_release(
             "fictional-libxml",

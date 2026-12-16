@@ -1,11 +1,12 @@
 """The IBS Product release reconciliation boundary.
 
 Implements docs/features/packages/ibs-product-release-detection.md
-(Scope; Release Evidence; Reconciliation Boundary and its Local mutation
-and concurrency; Irreversibility, Audit, and Observability: the track
-source, occurrence, and run events; Fetcher: Algorithm and Request Delay)
-for the periodic fetcher and the per-Ticket catch-up of
-`detect_ibs_product_releases`:
+(Scope; Release Evidence; Product GA Evidence: Pool Repositories and the
+pool failure log of Pool Builds; Reconciliation Boundary and its Local
+mutation and concurrency; Irreversibility, Audit, and Observability: the
+pool repository, track source, occurrence, and run events; Fetcher:
+Algorithm, Request Delay, and Error Handling) for the periodic fetcher and
+the per-Ticket catch-up of `detect_ibs_product_releases`:
 
 - `load_product_release_candidates()` is the read-only candidate selection:
   occurrences without release evidence below an IBS track of an active
@@ -18,20 +19,22 @@ for the periodic fetcher and the per-Ticket catch-up of
   through one `ProductRepositoryDownloads` context (repository reuse per
   invocation), closes it, and runs each match as one independent
   caller-owned transaction. The IBS stage then opens one `IBSClient` and
-  evaluates the occurrences whose advisory evidence completed without a
-  match one track source at a time, in code-point order of codestream and
-  package, through `IBSTrackEvidence`; the transactions of a track source
-  complete before the next track source's IBS I/O, so no Ticket lock is
-  ever held during external I/O and the outcomes of a track source persist
-  when a later one fails or the run ends. One `RequestSpacer` spaces every
-  repository and IBS request of the invocation.
+  one `ProductPoolExaminations` (pool reuse per invocation, over the same
+  anonymous download client) and evaluates the occurrences whose advisory
+  evidence completed without a match one track source at a time, in
+  code-point order of codestream and package, through `IBSTrackEvidence`;
+  the transactions of a track source complete before the next track
+  source's IBS I/O and pool examinations, so no Ticket lock is ever held
+  during external I/O and the outcomes of a track source persist when a
+  later one fails or the run ends. One `RequestSpacer` spaces every
+  repository, pool, and IBS request of the invocation.
 - `_release_occurrence()` is the only function that takes the Ticket row
   lock: it reloads the occurrence under the lock, revalidates the selected
   scope, treats already-recorded release evidence as a concurrent no-op,
   and otherwise delegates to `package_service.record_product_release()`
-  with the `advisory`, `track_release`, or `codestream_ga` evidence, the
-  sole owner of the mutation, its `product_released` event, and Ticket
-  reconciliation.
+  with the `advisory`, `track_release`, `product_ga`, or `codestream_ga`
+  evidence, the sole owner of the mutation, its `product_released` event,
+  and Ticket reconciliation.
 
 After a committed unit, the per-outcome hook (periodic metrics) runs
 before the session's Ticket convergence effects are drained; a broker
@@ -50,7 +53,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final, Literal
+from typing import Final, Literal, assert_never
 
 import httpx
 import structlog
@@ -76,6 +79,7 @@ from app.models.ticket_package_track import TicketPackageTrack
 from app.services import package_service
 from app.services.ibs_client import IBSClient, is_valid_ibs_name
 from app.services.packages.ibs_product_download import (
+    REPOSITORY_FAILED_EVENT,
     ProductOccurrenceCandidate,
     ProductReleaseIncomplete,
     ProductReleaseMatch,
@@ -83,12 +87,19 @@ from app.services.packages.ibs_product_download import (
     ProductRepositoryDownloads,
     RequestSpacer,
 )
+from app.services.packages.ibs_product_pool import (
+    PoolFailure,
+    ProductPoolExaminations,
+    pool_order,
+)
 from app.services.packages.ibs_product_track_evidence import (
     SUSE_NAMESPACE,
     CodestreamGAEvidence,
     EvidenceFailure,
     IBSTrackEvidence,
     NoEvidence,
+    ProductGAEvidence,
+    TrackEvidenceOutcome,
     TrackReleaseEvidence,
     TrackSourceOccurrence,
 )
@@ -108,7 +119,12 @@ SCOPE_CHANGED_CATEGORY: Final = "scope_changed"
 
 ProductReleaseOutcomeKind = Literal["updated", "no_op", "failed"]
 
-ReleaseEvidence = ProductReleaseMatch | TrackReleaseEvidence | CodestreamGAEvidence
+ReleaseEvidence = (
+    ProductReleaseMatch
+    | TrackReleaseEvidence
+    | ProductGAEvidence
+    | CodestreamGAEvidence
+)
 """The evidence an occurrence's transaction records."""
 
 
@@ -143,6 +159,12 @@ class ProductReleaseCandidate:
             for name in (*self.current_repositories, *self.historical_repositories)
             if qualify_repository_name(name) is not None
         )
+
+    @property
+    def pool_repositories(self) -> tuple[str, ...]:
+        """The qualified pool names in traversal order (Product GA Evidence,
+        Pool Repositories; Pool Builds, step 1)."""
+        return pool_order(self.current_repositories, self.historical_repositories)
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,14 +311,21 @@ async def reconcile_ibs_product_releases(
     incomplete observation is `failed` (one
     `ibs_product_release_occurrence_failed` naming its repository) and gets
     no IBS evaluation; each match runs as one unit. The IBS stage then opens
-    one `IBSClient`, closed on every outcome, and evaluates the occurrences
-    without a match per track source in ascending code-point order of
-    codestream and package: an occurrence without evidence is `no_op`; one
-    whose required IBS result failed is `failed`, with one
+    one `IBSClient` and one `ProductPoolExaminations` over `client`, both
+    closed on every outcome, and evaluates the occurrences without a match
+    per track source in ascending code-point order of codestream and
+    package: an occurrence without evidence is `no_op`; one whose required
+    IBS result failed is `failed`, with one
     `ibs_product_release_track_source_failed` per track source and reason
     category and one `ibs_product_release_occurrence_failed` with a `null`
-    repository; each `track_release` or `codestream_ga` evidence runs as
-    one unit before the next track source's IBS I/O. In a unit, an
+    repository; one whose required pool examination failed is `failed`,
+    with one `ibs_product_release_repository_failed` for the pool after the
+    track source whose evaluation examined it (counting that track
+    source's occurrences that the failure fails) and one
+    `ibs_product_release_occurrence_failed` naming the pool, also in later
+    track sources; each `track_release`, `product_ga`, or `codestream_ga`
+    evidence runs as one unit before the next track source's IBS I/O. In a
+    unit, an
     effective release commits and is `updated`; an already-released or
     stale outcome rolls back and is `no_op` (a stale one emits one
     `ibs_product_release_occurrence_stale`); a `SQLAlchemyError` before
@@ -418,12 +447,16 @@ async def reconcile_ibs_product_releases(
 
     # IBS stage: one track source at a time.
     if track_sources:
-        async with IBSClient() as ibs_client:
+        async with (
+            IBSClient() as ibs_client,
+            ProductPoolExaminations(client, spacer=spacer) as pools,
+        ):
             evidence = IBSTrackEvidence(
                 ibs_client,
                 spacer,
                 track_sources=track_sources,
                 cves=(c.cve_id for members in track_sources.values() for c in members),
+                pools=pools,
             )
             for codestream, package in sorted(track_sources):
                 members = track_sources[(codestream, package)]
@@ -435,11 +468,13 @@ async def reconcile_ibs_product_releases(
                             occurrence_id=c.occurrence_id,
                             cve_id=c.cve_id,
                             repositories=c.product_repositories,
+                            pools=c.pool_repositories,
                         )
                         for c in members
                     ],
                 )
                 _log_track_source_failures(codestream, package, outcomes.values())
+                _log_pool_failures(pools.drain_new_failures(), outcomes.values())
                 established: list[tuple[ProductReleaseCandidate, ReleaseEvidence]] = []
                 for candidate in members:
                     outcome = outcomes[candidate.occurrence_id]
@@ -447,7 +482,7 @@ async def reconcile_ibs_product_releases(
                         _log_failed(
                             candidate,
                             fetcher_name=fetcher_name,
-                            repository=None,
+                            repository=outcome.repository,
                             reason_category=outcome.reason_category,
                         )
                         finish(candidate, "failed")
@@ -487,8 +522,9 @@ async def _release_occurrence(
     evidence; `no_op` when release evidence is already recorded or the
     package service observes a concurrent winner; `updated` for an
     effective release, recorded as `advisory` (issued time and advisory
-    ID), `track_release` (acceptance time and release request number), or
-    `codestream_ga` (GA project, no time).
+    ID), `track_release` (acceptance time and release request number),
+    `product_ga` (release request number, no time), or `codestream_ga` (GA
+    project, no time).
     `TicketNotMutableError` and database exceptions propagate.
     """
     ticket = (
@@ -552,9 +588,15 @@ async def _release_occurrence(
         kind = ProductReleaseEvidence.TRACK_RELEASE
         released_at = evidence.accepted_at
         release_request_number = evidence.release_request_number
-    else:
+    elif isinstance(evidence, ProductGAEvidence):
+        kind = ProductReleaseEvidence.PRODUCT_GA
+        released_at = None
+        release_request_number = evidence.release_request_number
+    elif isinstance(evidence, CodestreamGAEvidence):
         kind = ProductReleaseEvidence.CODESTREAM_GA
         released_at, ga_project = None, evidence.ga_project
+    else:
+        assert_never(evidence)
     result = await package_service.record_product_release(
         db,
         ticket_id=candidate.ticket_id,
@@ -585,15 +627,16 @@ def _download_candidate(
 
 
 def _log_track_source_failures(
-    codestream: str, package: str, outcomes: Iterable[object]
+    codestream: str, package: str, outcomes: Iterable[TrackEvidenceOutcome]
 ) -> None:
     """One `ibs_product_release_track_source_failed` per reason category of
-    the track source's failed occurrences, in category order; `codestream`
-    only when it is a `SUSE:` project (an IBS name in that namespace)."""
+    the track source's occurrences failed by an IBS result, in category
+    order; `codestream` only when it is a `SUSE:` project (an IBS name in
+    that namespace). A failed pool examination never emits this event."""
     affected = Counter(
         outcome.reason_category
         for outcome in outcomes
-        if isinstance(outcome, EvidenceFailure)
+        if isinstance(outcome, EvidenceFailure) and outcome.repository is None
     )
     fields: dict[str, object] = {"package_name": package}
     if codestream.startswith(SUSE_NAMESPACE) and is_valid_ibs_name(codestream):
@@ -605,6 +648,32 @@ def _log_track_source_failures(
             affected_occurrence_count=affected[category],
             reason_category=category,
         )
+
+
+def _log_pool_failures(
+    failures: Iterable[tuple[str, PoolFailure]],
+    outcomes: Iterable[TrackEvidenceOutcome],
+) -> None:
+    """One `ibs_product_release_repository_failed` per pool whose
+    examination failed during the evaluation of the track source whose
+    `outcomes` are given, in examination order: `affected_occurrence_count`
+    counts that track source's occurrences that the failure fails, and
+    `http_status` is present only when known (Pool Builds; Error
+    Handling)."""
+    affected = Counter(
+        outcome.repository
+        for outcome in outcomes
+        if isinstance(outcome, EvidenceFailure) and outcome.repository is not None
+    )
+    for pool, failure in failures:
+        fields: dict[str, object] = {
+            "repository": pool,
+            "affected_occurrence_count": affected[pool],
+            "reason_category": failure.category,
+        }
+        if failure.http_status is not None:
+            fields["http_status"] = failure.http_status
+        logger.warning(REPOSITORY_FAILED_EVENT, **fields)
 
 
 def _log_failed(

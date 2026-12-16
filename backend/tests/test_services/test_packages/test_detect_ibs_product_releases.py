@@ -174,8 +174,8 @@ NAME: Final = FETCHER
 SCHEDULE: Final = "0 4 * * *"
 DESCRIPTION: Final = (
     "Reconcile unreleased active-Ticket IBS Product occurrences against "
-    "validated updateinfo advisories, track releases, and codestream GA "
-    "projects"
+    "validated updateinfo advisories, track releases, Product pool builds, "
+    "and codestream GA projects"
 )
 TIMEOUT: Final = httpx.Timeout(10.0, read=120.0)
 ENUMERATION_FAILED: Final = "Failed to enumerate IBS Product release candidates"

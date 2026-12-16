@@ -280,5 +280,159 @@
         "slessp4-firefox38-20150820-12083"
       ]
     }
+  },
+  "pools": {
+    "captured_at": "2026-12-16",
+    "repomd": {
+      "gzip": {
+        "repo_name": "SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64",
+        "url_path": "/ibs/SUSE/Products/SLE-Module-Basesystem/15-SP7/x86_64/product/repodata/repomd.xml",
+        "status": 200,
+        "content_type": "application/xml;name=\"repomd.xml\"",
+        "content_length": [
+          "9270"
+        ]
+      },
+      "zstd": {
+        "repo_name": "SUSE:Products:SL-Micro:6.1:x86_64",
+        "url_path": "/ibs/SUSE/Products/SL-Micro/6.1/x86_64/product/repodata/repomd.xml",
+        "status": 200,
+        "content_type": "application/xml;name=\"repomd.xml\"",
+        "content_length": [
+          "12968"
+        ]
+      },
+      "legacy_sha1": {
+        "repo_name": "SUSE:Products:SLE-SERVER:11-SP4:x86_64",
+        "url_path": "/ibs/SUSE/Products/SLE-SERVER/11-SP4/x86_64/product/repodata/repomd.xml",
+        "status": 200,
+        "content_type": "text/xml",
+        "content_length": [
+          "1166"
+        ]
+      },
+      "absent": {
+        "repo_name": "SUSE:Products:SLE-SERVER:11-SP2:x86_64",
+        "url_path": "/ibs/SUSE/Products/SLE-SERVER/11-SP2/x86_64/product/repodata/repomd.xml",
+        "status": 404,
+        "content_type": "text/html; charset=utf-8"
+      }
+    },
+    "primary": {
+      "gzip": {
+        "repo_name": "SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-Module-Basesystem/15-SP7/x86_64/product/repodata/5cef803011f6f2ca36da763ad331e0908839a21c7ae485ed3e11e55deb17d91b-primary.xml.gz",
+            "status": 302,
+            "content_type": "application/x-gzip",
+            "content_length": [
+              "0"
+            ],
+            "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-Module-Basesystem/15-SP7/x86_64/product/repodata/5cef803011f6f2ca36da763ad331e0908839a21c7ae485ed3e11e55deb17d91b-primary.xml.gz"
+          },
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-Module-Basesystem/15-SP7/x86_64/product/repodata/5cef803011f6f2ca36da763ad331e0908839a21c7ae485ed3e11e55deb17d91b-primary.xml.gz",
+            "status": 200,
+            "content_type": "application/x-gzip",
+            "content_length": [
+              "1942787"
+            ]
+          }
+        ],
+        "verification": {
+          "compressed_bytes": 1942787,
+          "open_bytes": 14717649,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "gzip_magic": "1f8b",
+          "single_member": true,
+          "root": "{http://linux.duke.edu/metadata/common}metadata",
+          "packages_attribute": 4123,
+          "package_entries": 4123,
+          "depth": 5,
+          "elements": 216312,
+          "arches": {
+            "x86_64": 2838,
+            "noarch": 1285
+          },
+          "binary_entries_without_sourcerpm": 0,
+          "distinct_source_rpms": 1732,
+          "nosrc_source_rpms": 2,
+          "source_rpm_names_matching_contract": true
+        }
+      },
+      "legacy_sha1": {
+        "repo_name": "SUSE:Products:SLE-SERVER:11-SP4:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-SERVER/11-SP4/x86_64/product/repodata/primary.xml.gz",
+            "status": 302,
+            "content_type": "application/x-gzip",
+            "content_length": [
+              "0"
+            ],
+            "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-SERVER/11-SP4/x86_64/product/repodata/primary.xml.gz"
+          },
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-SERVER/11-SP4/x86_64/product/repodata/primary.xml.gz",
+            "status": 200,
+            "content_type": "application/x-gzip",
+            "content_length": [
+              "1045196"
+            ]
+          }
+        ],
+        "verification": {
+          "compressed_bytes": 1045196,
+          "open_bytes": 7550832,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "gzip_magic": "1f8b",
+          "single_member": true,
+          "root": "{http://linux.duke.edu/metadata/common}metadata",
+          "packages_attribute": 2913,
+          "package_entries": 2913,
+          "depth": 5,
+          "elements": 127696,
+          "arches": {
+            "x86_64": 2416,
+            "noarch": 496,
+            "i586": 1
+          },
+          "binary_entries_without_sourcerpm": 0,
+          "distinct_source_rpms": 1558,
+          "source_rpm_names_matching_contract": true
+        }
+      }
+    },
+    "primary_excerpt": {
+      "fixture": "primary_pool.xml",
+      "repo_name": "SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64",
+      "reduction": "Decompressed live primary of 4123 package entries reduced to 16 complete, unmodified package entries in document order, chosen across codestreams (libvpx7 and libvpx-devel of one source RPM, a nosrc build, noarch entries); the XML declaration and root start tag are kept with the `packages` attribute set to 16",
+      "sanitization": "Unconsumed values replaced with fictional ones: every `packager` (https://packager.example.test/), `url` (https://project.example.test/), `rpm:buildhost` (build.example.test), and any e-mail address (maintainer@example.invalid); no personal name occurred in the kept text",
+      "kept_packages": [
+        "DirectX-Headers",
+        "GeoIP",
+        "GeoIP-data",
+        "aaa_base-extras",
+        "acpica",
+        "adcli-doc",
+        "adwaita-icon-theme",
+        "aide",
+        "alsa-plugins",
+        "apache-commons-codec",
+        "apr-devel",
+        "arpwatch",
+        "binutils-devel",
+        "kernel-firmware-nvidia-gsp-G06",
+        "libvpx-devel",
+        "libvpx7"
+      ]
+    }
   }
 }

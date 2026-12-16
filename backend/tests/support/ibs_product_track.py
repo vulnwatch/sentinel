@@ -14,12 +14,14 @@ orchestration in ibs_product_release.py):
   package, revision, and request number: source info entries (a valid
   linked entry, an inherited one with an `originproject`, a self-contained
   one, or an error-bearing one), issue sets per source checksum, unpaged
-  histories, release request collections, point details, and project
-  metadata; `track()` scripts a complete track source and `ga()` Codestream
-  GA Evidence. An issue set that was not scripted is a valid empty one; every
-  other unscripted operation answers HTTP 404. `served` records every
-  authenticated request in order, and `events`, when set, receives
-  `"ibs:<kind>"` per request.
+  histories, release request collections, point details, project metadata,
+  and the build results of release packages (Build Result Source Packages:
+  a request that names a package without scripted build results answers
+  HTTP 404 for the whole request, as IBS does); `track()` scripts a
+  complete track source and `ga()` Codestream GA Evidence. An issue set
+  that was not scripted is a valid empty one; every other unscripted
+  operation answers HTTP 404. `served` records every authenticated request
+  in order, and `events`, when set, receives `"ibs:<kind>"` per request.
 - `record_ibs_clients()` replaces the boundary's `IBSClient` by a subclass
   that records each instance and each completed `aclose()`.
 
@@ -33,7 +35,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -160,6 +162,12 @@ class Release:
     def incident_number(self) -> int:
         return self.incident or INCIDENT_BASE + (self.number - REQUEST_BASE)
 
+    @property
+    def release_package(self) -> str:
+        """The target package `{package}.{incident}` of its matching
+        release action: the package whose build it released."""
+        return f"{self.package}.{self.incident_number}"
+
     def actions(self) -> list[Action]:
         incident = self.incident_number
         patchinfo = [
@@ -208,11 +216,37 @@ def collection_document(
     return f'<collection matches="{count}">{entries}</collection>'.encode()
 
 
+def binary_list(package: str, source_rpms: Iterable[str]) -> str:
+    """One live-shaped `binarylist` of `package` (a release package or
+    `{package}:{flavor}`): build statistics, one binary RPM, and
+    `source_rpms`."""
+    binaries = [
+        "_statistics",
+        "example-bin-1.0-150600.1.1.x86_64.rpm",
+        *source_rpms,
+    ]
+    rendered = "".join(
+        f'<binary filename="{name}" size="1" mtime="1783577290"/>' for name in binaries
+    )
+    return f'<binarylist package="{package}">{rendered}</binarylist>'
+
+
+def build_result_document(project: str, *lists: str) -> bytes:
+    """A build result of the `standard` repository of `project` with one
+    architecture holding `lists`."""
+    return (
+        f'<resultlist state="{checksum("build-state")}">'
+        f'<result project="{project}" repository="standard" arch="x86_64" '
+        f'code="published" state="published">{"".join(lists)}</result>'
+        "</resultlist>"
+    ).encode()
+
+
 # ---------------------------------------------------------------------------
 # Fake IBS API
 # ---------------------------------------------------------------------------
 
-Kind = Literal["source", "diff", "history", "collection", "request", "meta"]
+Kind = Literal["source", "diff", "history", "collection", "request", "meta", "build"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +275,12 @@ class ProductIBS:
     _source_failures: dict[str, Responder] = field(default_factory=dict)
     _diffs: dict[tuple[str, str, str], Responder] = field(default_factory=dict)
     _collections: dict[str, Responder] = field(default_factory=dict)
+    _builds: dict[str, dict[str, tuple[str, ...]]] = field(
+        default_factory=lambda: defaultdict(dict)
+    )
+    _build_responders: dict[tuple[str, tuple[str, ...]], Responder] = field(
+        default_factory=dict
+    )
 
     # -- Scripting -----------------------------------------------------------
 
@@ -352,6 +392,24 @@ class ProductIBS:
             "GET", f"/source/{project}/_meta", self._recorded("meta", responder)
         )
 
+    def build_results(self, project: str, results: Mapping[str, Iterable[str]]) -> None:
+        """The build results of release packages of `project`: each key, a
+        release package or one of its `{package}:{flavor}` multibuild
+        flavors, lists the given source RPM file names (none: a known
+        package without a source RPM). A request that names a release
+        package without a key answers HTTP 404."""
+        for name, source_rpms in results.items():
+            self._builds[project][name] = tuple(source_rpms)
+        self.server.route("GET", f"/build/{project}/_result", self._serve_build)
+
+    def build_responder(
+        self, project: str, packages: Sequence[str], responder: Responder
+    ) -> None:
+        """Answer the build-result request of `project` that names exactly
+        `packages`, in order, with `responder`."""
+        self._build_responders[(project, tuple(packages))] = responder
+        self.server.route("GET", f"/build/{project}/_result", self._serve_build)
+
     def track(
         self,
         package: str,
@@ -411,6 +469,24 @@ class ProductIBS:
         """`(path, rev)` of every served issue set, in order."""
         return [(s.path, s.params["rev"]) for s in self.of("diff")]
 
+    def builds(self) -> list[list[str]]:
+        """The `package` values of every served build-result request, in
+        order."""
+        return [
+            [value for key, value in served.query if key == "package"]
+            for served in self.of("build")
+        ]
+
+    def build_paths(self) -> list[str]:
+        """The path of every request attempt to a build-result endpoint that
+        reached the server, served or not (an unscripted one answers HTTP
+        404)."""
+        return [
+            request.url.path
+            for request in self.server.requests
+            if request.url.path.startswith("/build/")
+        ]
+
     # -- Responders ----------------------------------------------------------
 
     def _record(self, kind: Kind, request: httpx.Request) -> None:
@@ -455,6 +531,24 @@ class ProductIBS:
         if responder is None:
             return not_found()(request)
         return responder(request)
+
+    def _serve_build(self, request: httpx.Request) -> httpx.Response:
+        self._record("build", request)
+        project = request.url.path.removeprefix("/build/").removesuffix("/_result")
+        packages = tuple(request.url.params.get_list("package"))
+        responder = self._build_responders.get((project, packages))
+        if responder is not None:
+            return responder(request)
+        scripted = self._builds[project]
+        if any(package not in scripted for package in packages):
+            return not_found()(request)
+        lists = [
+            binary_list(name, source_rpms)
+            for package in packages
+            for name, source_rpms in scripted.items()
+            if name == package or name.startswith(f"{package}:")
+        ]
+        return xml_response(build_result_document(project, *lists))(request)
 
     def _serve_diff(self, request: httpx.Request) -> httpx.Response:
         self._record("diff", request)

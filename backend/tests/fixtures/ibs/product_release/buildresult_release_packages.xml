@@ -1,0 +1,164 @@
+<resultlist state="5e1f0c3a9b7d4e2f8a6c1b3d5f7e9a0c">
+  <result project="SUSE:SLE-15-SP4:Update" repository="standard" arch="i586" code="published" state="published">
+    <binarylist package="libvpx.83101">
+      <binary filename="_buildenv" size="109932" mtime="1695912220" />
+      <binary filename="_slsa_provenance.config" size="78428" mtime="1695912220" />
+      <binary filename="_slsa_provenance.json" size="84141" mtime="1695912221" />
+      <binary filename="_statistics" size="1016" mtime="1695912220" />
+      <binary filename="libvpx-1.11.0-150400.3.3.1.src.rpm" size="4254889" mtime="1695912220" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.3.1.i586.rpm" size="1077320" mtime="1695912220" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.3.1.i586.rpm" size="50316" mtime="1695912220" />
+      <binary filename="libvpx7-1.11.0-150400.3.3.1.i586.rpm" size="866560" mtime="1695912220" />
+      <binary filename="libvpx7-32bit-1.11.0-150400.3.3.1.x86_64.rpm" size="848536" mtime="1695912220" />
+      <binary filename="libvpx7-32bit-debuginfo-1.11.0-150400.3.3.1.x86_64.rpm" size="2759692" mtime="1695912220" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.3.1.i586.rpm" size="2759172" mtime="1695912220" />
+      <binary filename="rpmlint.log" size="58" mtime="1695912219" />
+      <binary filename="vpx-tools-1.11.0-150400.3.3.1.i586.rpm" size="209184" mtime="1695912220" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.3.1.i586.rpm" size="600468" mtime="1695912220" />
+    </binarylist>
+    <binarylist package="libvpx.83102">
+      <binary filename="_buildenv" size="113337" mtime="1720078075" />
+      <binary filename="_slsa_provenance.config" size="81593" mtime="1720078075" />
+      <binary filename="_slsa_provenance.json" size="85861" mtime="1720078076" />
+      <binary filename="_statistics" size="1019" mtime="1720078075" />
+      <binary filename="libvpx-1.11.0-150400.3.7.1.src.rpm" size="4259198" mtime="1720078075" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.7.1.i586.rpm" size="1076944" mtime="1720078075" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.7.1.i586.rpm" size="49992" mtime="1720078075" />
+      <binary filename="libvpx7-1.11.0-150400.3.7.1.i586.rpm" size="866508" mtime="1720078075" />
+      <binary filename="libvpx7-32bit-1.11.0-150400.3.7.1.x86_64.rpm" size="848428" mtime="1720078076" />
+      <binary filename="libvpx7-32bit-debuginfo-1.11.0-150400.3.7.1.x86_64.rpm" size="2753996" mtime="1720078076" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.7.1.i586.rpm" size="2754624" mtime="1720078076" />
+      <binary filename="rpmlint.log" size="58" mtime="1720078075" />
+      <binary filename="vpx-tools-1.11.0-150400.3.7.1.i586.rpm" size="208812" mtime="1720078076" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.7.1.i586.rpm" size="601156" mtime="1720078076" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-15-SP4:Update" repository="standard" arch="x86_64" code="published" state="published">
+    <binarylist package="libvpx.83101">
+      <binary filename="::import::i586::libvpx7-32bit-1.11.0-150400.3.3.1.x86_64.rpm" size="848536" mtime="1695912220" />
+      <binary filename="::import::i586::libvpx7-32bit-debuginfo-1.11.0-150400.3.3.1.x86_64.rpm" size="2759692" mtime="1695912220" />
+      <binary filename="_buildenv" size="110598" mtime="1695912182" />
+      <binary filename="_slsa_provenance.config" size="78428" mtime="1695912182" />
+      <binary filename="_slsa_provenance.json" size="84921" mtime="1695912183" />
+      <binary filename="_statistics" size="959" mtime="1695912182" />
+      <binary filename="libvpx-1.11.0-150400.3.3.1.src.rpm" size="4254894" mtime="1695912182" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.3.1.x86_64.rpm" size="1074000" mtime="1695912182" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.3.1.x86_64.rpm" size="50288" mtime="1695912182" />
+      <binary filename="libvpx7-1.11.0-150400.3.3.1.x86_64.rpm" size="838788" mtime="1695912182" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.3.1.x86_64.rpm" size="2882700" mtime="1695912183" />
+      <binary filename="rpmlint.log" size="58" mtime="1695912182" />
+      <binary filename="vpx-tools-1.11.0-150400.3.3.1.x86_64.rpm" size="182516" mtime="1695912183" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.3.1.x86_64.rpm" size="660612" mtime="1695912183" />
+    </binarylist>
+    <binarylist package="libvpx.83102">
+      <binary filename="::import::i586::libvpx7-32bit-1.11.0-150400.3.7.1.x86_64.rpm" size="848428" mtime="1720078076" />
+      <binary filename="::import::i586::libvpx7-32bit-debuginfo-1.11.0-150400.3.7.1.x86_64.rpm" size="2753996" mtime="1720078076" />
+      <binary filename="_buildenv" size="114005" mtime="1720078055" />
+      <binary filename="_slsa_provenance.config" size="81593" mtime="1720078055" />
+      <binary filename="_slsa_provenance.json" size="86645" mtime="1720078057" />
+      <binary filename="_statistics" size="958" mtime="1720078055" />
+      <binary filename="libvpx-1.11.0-150400.3.7.1.src.rpm" size="4259202" mtime="1720078056" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.7.1.x86_64.rpm" size="1074088" mtime="1720078056" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.7.1.x86_64.rpm" size="49968" mtime="1720078056" />
+      <binary filename="libvpx7-1.11.0-150400.3.7.1.x86_64.rpm" size="838616" mtime="1720078056" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.7.1.x86_64.rpm" size="2881384" mtime="1720078056" />
+      <binary filename="rpmlint.log" size="58" mtime="1720078055" />
+      <binary filename="vpx-tools-1.11.0-150400.3.7.1.x86_64.rpm" size="182036" mtime="1720078056" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.7.1.x86_64.rpm" size="659928" mtime="1720078056" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-15-SP4:Update" repository="standard" arch="s390x" code="published" state="published">
+    <binarylist package="libvpx.83101">
+      <binary filename="_buildenv" size="109535" mtime="1695912383" />
+      <binary filename="_slsa_provenance.config" size="78428" mtime="1695912383" />
+      <binary filename="_slsa_provenance.json" size="82529" mtime="1695912384" />
+      <binary filename="_statistics" size="1020" mtime="1695912383" />
+      <binary filename="libvpx-1.11.0-150400.3.3.1.src.rpm" size="4254890" mtime="1695912383" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.3.1.s390x.rpm" size="908588" mtime="1695912383" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.3.1.s390x.rpm" size="50296" mtime="1695912383" />
+      <binary filename="libvpx7-1.11.0-150400.3.3.1.s390x.rpm" size="560192" mtime="1695912383" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.3.1.s390x.rpm" size="1533816" mtime="1695912384" />
+      <binary filename="rpmlint.log" size="58" mtime="1695912383" />
+      <binary filename="vpx-tools-1.11.0-150400.3.3.1.s390x.rpm" size="149156" mtime="1695912384" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.3.1.s390x.rpm" size="536932" mtime="1695912384" />
+    </binarylist>
+    <binarylist package="libvpx.83102">
+      <binary filename="_buildenv" size="112941" mtime="1720078226" />
+      <binary filename="_slsa_provenance.config" size="81593" mtime="1720078226" />
+      <binary filename="_slsa_provenance.json" size="84245" mtime="1720078227" />
+      <binary filename="_statistics" size="1022" mtime="1720078226" />
+      <binary filename="libvpx-1.11.0-150400.3.7.1.src.rpm" size="4259202" mtime="1720078227" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.7.1.s390x.rpm" size="908356" mtime="1720078227" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.7.1.s390x.rpm" size="49972" mtime="1720078227" />
+      <binary filename="libvpx7-1.11.0-150400.3.7.1.s390x.rpm" size="559924" mtime="1720078227" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.7.1.s390x.rpm" size="1533672" mtime="1720078227" />
+      <binary filename="rpmlint.log" size="58" mtime="1720078226" />
+      <binary filename="vpx-tools-1.11.0-150400.3.7.1.s390x.rpm" size="148704" mtime="1720078227" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.7.1.s390x.rpm" size="536748" mtime="1720078227" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-15-SP4:Update" repository="standard" arch="ppc64le" code="published" state="published">
+    <binarylist package="libvpx.83101">
+      <binary filename="_buildenv" size="110377" mtime="1695912268" />
+      <binary filename="_slsa_provenance.config" size="78428" mtime="1695912268" />
+      <binary filename="_slsa_provenance.json" size="84305" mtime="1695912269" />
+      <binary filename="_statistics" size="899" mtime="1695912268" />
+      <binary filename="libvpx-1.11.0-150400.3.3.1.src.rpm" size="4254903" mtime="1695912269" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.3.1.ppc64le.rpm" size="910820" mtime="1695912269" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.3.1.ppc64le.rpm" size="50316" mtime="1695912269" />
+      <binary filename="libvpx7-1.11.0-150400.3.3.1.ppc64le.rpm" size="604864" mtime="1695912269" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.3.1.ppc64le.rpm" size="1564792" mtime="1695912269" />
+      <binary filename="rpmlint.log" size="58" mtime="1695912268" />
+      <binary filename="vpx-tools-1.11.0-150400.3.3.1.ppc64le.rpm" size="171892" mtime="1695912269" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.3.1.ppc64le.rpm" size="570192" mtime="1695912269" />
+    </binarylist>
+    <binarylist package="libvpx.83102">
+      <binary filename="_buildenv" size="113785" mtime="1720078098" />
+      <binary filename="_slsa_provenance.config" size="81593" mtime="1720078098" />
+      <binary filename="_slsa_provenance.json" size="86025" mtime="1720078099" />
+      <binary filename="_statistics" size="898" mtime="1720078098" />
+      <binary filename="libvpx-1.11.0-150400.3.7.1.src.rpm" size="4259214" mtime="1720078098" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.7.1.ppc64le.rpm" size="910308" mtime="1720078098" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.7.1.ppc64le.rpm" size="49976" mtime="1720078098" />
+      <binary filename="libvpx7-1.11.0-150400.3.7.1.ppc64le.rpm" size="604500" mtime="1720078098" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.7.1.ppc64le.rpm" size="1563276" mtime="1720078098" />
+      <binary filename="rpmlint.log" size="58" mtime="1720078098" />
+      <binary filename="vpx-tools-1.11.0-150400.3.7.1.ppc64le.rpm" size="171488" mtime="1720078098" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.7.1.ppc64le.rpm" size="569796" mtime="1720078098" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-15-SP4:Update" repository="standard" arch="aarch64" code="published" state="published">
+    <binarylist package="libvpx.83101">
+      <binary filename="_buildenv" size="110199" mtime="1695912186" />
+      <binary filename="_slsa_provenance.config" size="78428" mtime="1695912186" />
+      <binary filename="_slsa_provenance.json" size="84449" mtime="1695912188" />
+      <binary filename="_statistics" size="1011" mtime="1695912186" />
+      <binary filename="libvpx-1.11.0-150400.3.3.1.src.rpm" size="4254896" mtime="1695912187" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.3.1.aarch64.rpm" size="1049612" mtime="1695912187" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.3.1.aarch64.rpm" size="50296" mtime="1695912187" />
+      <binary filename="libvpx7-1.11.0-150400.3.3.1.aarch64.rpm" size="728804" mtime="1695912187" />
+      <binary filename="libvpx7-64bit-1.11.0-150400.3.3.1.aarch64_ilp32.rpm" size="710832" mtime="1695912187" />
+      <binary filename="libvpx7-64bit-debuginfo-1.11.0-150400.3.3.1.aarch64_ilp32.rpm" size="2606408" mtime="1695912187" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.3.1.aarch64.rpm" size="2603208" mtime="1695912187" />
+      <binary filename="rpmlint.log" size="58" mtime="1695912186" />
+      <binary filename="vpx-tools-1.11.0-150400.3.3.1.aarch64.rpm" size="167780" mtime="1695912187" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.3.1.aarch64.rpm" size="625500" mtime="1695912187" />
+    </binarylist>
+    <binarylist package="libvpx.83102">
+      <binary filename="_buildenv" size="113607" mtime="1720078082" />
+      <binary filename="_slsa_provenance.config" size="81593" mtime="1720078082" />
+      <binary filename="_slsa_provenance.json" size="86173" mtime="1720078083" />
+      <binary filename="_statistics" size="954" mtime="1720078082" />
+      <binary filename="libvpx-1.11.0-150400.3.7.1.src.rpm" size="4259206" mtime="1720078082" />
+      <binary filename="libvpx-debugsource-1.11.0-150400.3.7.1.aarch64.rpm" size="1049108" mtime="1720078082" />
+      <binary filename="libvpx-devel-1.11.0-150400.3.7.1.aarch64.rpm" size="49984" mtime="1720078082" />
+      <binary filename="libvpx7-1.11.0-150400.3.7.1.aarch64.rpm" size="728544" mtime="1720078082" />
+      <binary filename="libvpx7-64bit-1.11.0-150400.3.7.1.aarch64_ilp32.rpm" size="710652" mtime="1720078082" />
+      <binary filename="libvpx7-64bit-debuginfo-1.11.0-150400.3.7.1.aarch64_ilp32.rpm" size="2603080" mtime="1720078082" />
+      <binary filename="libvpx7-debuginfo-1.11.0-150400.3.7.1.aarch64.rpm" size="2602792" mtime="1720078083" />
+      <binary filename="rpmlint.log" size="58" mtime="1720078082" />
+      <binary filename="vpx-tools-1.11.0-150400.3.7.1.aarch64.rpm" size="167424" mtime="1720078083" />
+      <binary filename="vpx-tools-debuginfo-1.11.0-150400.3.7.1.aarch64.rpm" size="624048" mtime="1720078083" />
+    </binarylist>
+  </result>
+</resultlist>

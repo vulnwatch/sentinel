@@ -241,8 +241,12 @@ class TestTreeProjection:
             workflow_type=WorkflowType.GIT.value,
             status=PackageStatus.NOT_AFFECTED.value,
         )
+        # `product_ga` evidence has no time (data-model.md,
+        # ProductReleaseEvidence Enum).
         delta = await ticket_package_product_factory(
-            ticket_package_track_id=excluded_track.id, product_id=supported.id
+            ticket_package_track_id=excluded_track.id,
+            product_id=supported.id,
+            release_evidence=ProductReleaseEvidence.PRODUCT_GA,
         )
 
         packages = await _read(db_session, ticket)
@@ -366,7 +370,7 @@ class TestTreeProjection:
                                 is_eligible_override=False,
                                 eligibility_override_by=None,
                                 eligibility_override_at=None,
-                                release_evidence=None,
+                                release_evidence=ProductReleaseEvidence.PRODUCT_GA,
                                 released_at=None,
                                 lifecycle_phase=LifecyclePhase.GENERAL_SUPPORT,
                                 deleted_at=None,

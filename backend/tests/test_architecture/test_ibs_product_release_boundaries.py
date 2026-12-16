@@ -51,6 +51,7 @@ _FOR_UPDATE: Final = re.compile(r"\bfor\s+(no\s+key\s+)?update\b", re.IGNORECASE
 _IO_NAMES: Final = {
     "httpx",
     "ProductRepositoryDownloads",
+    "ProductPoolExaminations",
     "IBSClient",
     "IBSTrackEvidence",
     "RequestSpacer",

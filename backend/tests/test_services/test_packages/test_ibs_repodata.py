@@ -9,6 +9,12 @@ identity tuple) and docs/conventions.md (External String Admissibility:
 an inadmissible character in `repomd.xml` is an XML failure of the whole
 document).
 
+The pool tests cover Product GA Evidence > Pool Repositories
+(`SUSE:Products:` qualification, the `/product` root, the shared tier
+order) and Pool Examination, Metadata (exactly one `primary` entry, a
+non-gzip location that ships nothing without validating the other
+fields, and the pool primary size limits).
+
 Every function under test is pure: the live `repomd.xml` captures from
 `tests/support/ibs_download.py` and synthetic documents are parsed
 in-process, with no network, database, or Redis.
@@ -24,6 +30,9 @@ from typing import Any, Final
 import pytest
 
 from app.services.packages.ibs_repodata import (
+    POOL_PRIMARY_MAX_COMPRESSED_BYTES,
+    POOL_PRIMARY_MAX_OPEN_BYTES,
+    POOL_PRIMARY_MAX_RATIO,
     RECOGNIZED_ARCHITECTURES,
     REPOMD_MAX_BYTES,
     REPOMD_MAX_DEPTH,
@@ -31,10 +40,14 @@ from app.services.packages.ibs_repodata import (
     UPDATEINFO_MAX_COMPRESSED_BYTES,
     UPDATEINFO_MAX_OPEN_BYTES,
     UPDATEINFO_MAX_RATIO,
+    ArtifactIdentity,
+    NonGzipPrimary,
     RepositoryDataError,
-    UpdateinfoIdentity,
     order_tier,
+    parse_pool_repomd,
     parse_repomd,
+    pool_root_url,
+    qualify_pool_name,
     qualify_repository_name,
     repository_root_url,
     validate_artifact_location,
@@ -51,6 +64,7 @@ from tests.support.ibs_download import (
     updateinfo_data,
     updateinfo_document,
 )
+from tests.support.ibs_pool import ZSTD_PRIMARY_DATA, pool_repomd, primary_data
 from tests.support.inadmissible import INADMISSIBLE_CHARACTERS
 
 pytestmark = pytest.mark.unit
@@ -78,8 +92,8 @@ _ITEM: Final = artifact(
 )
 
 
-def _identity(item: Artifact) -> UpdateinfoIdentity:
-    return UpdateinfoIdentity(
+def _identity(item: Artifact) -> ArtifactIdentity:
+    return ArtifactIdentity(
         location=item.href,
         checksum_type=item.checksum_type,
         checksum=item.checksum,
@@ -354,7 +368,7 @@ def test_validate_artifact_location_unsafe_path_raises_unsafe_path(href: str) ->
 # --- Repomd: live fixtures ----------------------------------------------------
 
 
-def _fixture_identity(name: str) -> UpdateinfoIdentity:
+def _fixture_identity(name: str) -> ArtifactIdentity:
     root = ET.fromstring(load_repomd_fixture(name))
     (entry,) = [d for d in root.findall(f"{_NS}data") if d.get("type") == "updateinfo"]
 
@@ -363,7 +377,7 @@ def _fixture_identity(name: str) -> UpdateinfoIdentity:
         assert element is not None
         return element
 
-    return UpdateinfoIdentity(
+    return ArtifactIdentity(
         location=child("location").get("href", ""),
         checksum_type=child("checksum").get("type", ""),
         checksum=(child("checksum").text or "").lower(),
@@ -383,7 +397,7 @@ def test_parse_repomd_live_fixture_returns_the_declared_identity(name: str) -> N
 def test_parse_repomd_current_fixture_returns_exact_values() -> None:
     checksum = "fa618aba4fb91be6c4ba5d732e175f4a89c81af8cd1667e64c167c15540b79c8"
 
-    assert parse_repomd(load_repomd_fixture("current")) == UpdateinfoIdentity(
+    assert parse_repomd(load_repomd_fixture("current")) == ArtifactIdentity(
         location=f"repodata/{checksum}-updateinfo.xml.gz",
         checksum_type="sha256",
         checksum=checksum,
@@ -922,7 +936,7 @@ def test_identity_any_differing_field_is_unequal(overrides: dict[str, str]) -> N
 
 
 @pytest.mark.parametrize(
-    "field", [field.name for field in dataclasses.fields(UpdateinfoIdentity)]
+    "field", [field.name for field in dataclasses.fields(ArtifactIdentity)]
 )
 def test_identity_each_tuple_field_takes_part_in_equality(field: str) -> None:
     identity = _identity(_ITEM)
@@ -930,4 +944,445 @@ def test_identity_each_tuple_field_takes_part_in_equality(field: str) -> None:
     current = values[field]
     values[field] = current + 1 if isinstance(current, int) else f"{current}x"
 
-    assert UpdateinfoIdentity(**values) != identity
+    assert ArtifactIdentity(**values) != identity
+
+
+# --- Pool repositories (Product GA Evidence > Pool Repositories) -------------
+
+
+@pytest.mark.parametrize(
+    "repo_name",
+    [
+        "SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64",
+        "SUSE:Products:SL-Micro:6.1:x86_64",
+        "SUSE:Products:SLE-SERVER:11-SP4:x86_64",
+        "SUSE:Products:MultiLinuxManagerTools:EL-10:x86_64",
+        "SUSE:Products:Example+Plus:1.0_beta:s390x",
+        "SUSE:Products:Example:15-SP7:debuginfo",
+        "SUSE:Products:xUbuntu:24.04",
+        "SUSE:Products:DebianTools:12",
+        "SUSE:Products:Example",
+    ],
+)
+def test_qualify_pool_name_valid_name_returns_segments(repo_name: str) -> None:
+    assert qualify_pool_name(repo_name) == tuple(repo_name.split(":"))
+
+
+@pytest.mark.parametrize(
+    "repo_name",
+    [
+        pytest.param("SUSE:Updates:SLE-Module-Basesystem:15-SP7:x86_64", id="updates"),
+        pytest.param("suse:products:SLE-Module-Basesystem:15-SP7", id="lowercase"),
+        pytest.param("SUSE:Products", id="prefix-without-separator"),
+        pytest.param("SUSE:Products:", id="prefix-only"),
+        pytest.param("SUSE:ProductsX:Example:1", id="prefix-extended"),
+        pytest.param("", id="empty"),
+        pytest.param("SUSE:Products::x86_64", id="empty-segment"),
+        pytest.param("SUSE:Products:Example:1:", id="trailing-colon"),
+        pytest.param("SUSE:Products:SLE Module:15", id="space"),
+        pytest.param("SUSE:Products:SLE/Module:15", id="slash"),
+        pytest.param("SUSE:Products:SLE%2FModule:15", id="percent"),
+        pytest.param("SUSE:Products:SLE\\Module:15", id="backslash"),
+        pytest.param("SUSE:Products:Example?x:15", id="query"),
+        pytest.param("SUSE:Products:Exämple:15", id="non-ascii"),
+        pytest.param("SUSE:Products:Example\x00:15", id="nul"),
+        pytest.param("SUSE:Products:.:Example:x86_64", id="dot"),
+        pytest.param("SUSE:Products:..:..:SUSE:Updates:Example:1", id="dot-dot"),
+        pytest.param("SUSE:Products:Example:..", id="dot-dot-terminal"),
+        pytest.param("SUSE:Products:SLE-Module-Basesystem:15-SP7:debug", id="debug"),
+        pytest.param("SUSE:Products:SLE-Module-Basesystem:15-SP7:src", id="src"),
+        pytest.param("SUSE:Products:Debian:12", id="debian"),
+        pytest.param("SUSE:Products:Ubuntu:24.04:x86_64", id="ubuntu"),
+        pytest.param(
+            "SUSE:Products:MultiLinuxManagerTools:Debian-12:x86_64", id="debian-prefix"
+        ),
+        pytest.param(
+            "SUSE:Products:MultiLinuxManagerTools:Ubuntu-24.04:x86_64",
+            id="ubuntu-prefix",
+        ),
+    ],
+)
+def test_qualify_pool_name_excluded_or_invalid_returns_none(repo_name: str) -> None:
+    assert qualify_pool_name(repo_name) is None
+
+
+def test_pool_and_update_qualification_are_disjoint() -> None:
+    pool = "SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64"
+    update = "SUSE:Updates:SLE-Module-Basesystem:15-SP7:x86_64"
+
+    assert qualify_repository_name(pool) is None
+    assert qualify_pool_name(update) is None
+
+
+def test_pool_root_url_joins_segments_under_base_with_product() -> None:
+    segments = qualify_pool_name("SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64")
+    assert segments is not None
+
+    assert pool_root_url(TEST_BASE_URL, segments) == (
+        "https://download.example.test/ibs/SUSE/Products/SLE-Module-Basesystem/"
+        "15-SP7/x86_64/product"
+    )
+    assert pool_root_url("https://ibs.example.test:8443/a", segments) == (
+        "https://ibs.example.test:8443/a/SUSE/Products/SLE-Module-Basesystem/"
+        "15-SP7/x86_64/product"
+    )
+
+
+def test_order_tier_with_pool_qualification_uses_the_same_order() -> None:
+    pools = [name.replace("SUSE:Updates:", "SUSE:Products:") for name in _ORDERED_TIER]
+    noise = [
+        "SUSE:Updates:SLE-Module-Basesystem:15-SP6:x86_64",
+        "SUSE:Products:Example:15-SP6:debug",
+        pools[3],
+    ]
+
+    assert order_tier([*reversed(pools), *noise], qualify=qualify_pool_name) == pools
+
+
+def test_order_tier_default_drops_pool_names() -> None:
+    assert order_tier(["SUSE:Products:Example:1:x86_64"]) == []
+
+
+# --- Pool repomd (Product GA Evidence > Pool Examination, Metadata) ----------
+
+_POOL_ITEM: Final = artifact(
+    b'<metadata xmlns="http://linux.duke.edu/metadata/common"/>',
+    location="repodata/primary.xml.gz",
+)
+
+
+def _pool_repomd(
+    *,
+    overrides: dict[str, str] | None = None,
+    omit: tuple[str, ...] = (),
+    extra: str = "",
+    item: Artifact = _POOL_ITEM,
+) -> bytes:
+    return pool_repomd(primary_data(item, overrides=overrides, omit=omit), extra)
+
+
+def _pool_failure(content: bytes) -> str:
+    with pytest.raises(RepositoryDataError) as caught:
+        parse_pool_repomd(content)
+    return caught.value.category
+
+
+_ZSTD_LOCATION: Final = '<location href="repodata/primary.xml.zst"/>'
+
+
+def test_parse_pool_repomd_gzip_entry_returns_identity() -> None:
+    assert parse_pool_repomd(_pool_repomd()) == _identity(_POOL_ITEM)
+
+
+@pytest.mark.parametrize("checksum_type", ["sha256", "sha"])
+def test_parse_pool_repomd_supported_checksums_are_accepted(
+    checksum_type: str,
+) -> None:
+    item = artifact(_POOL_ITEM.open_bytes, checksum_type=checksum_type)
+
+    assert parse_pool_repomd(_pool_repomd(item=item)) == _identity(item)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(pool_repomd(), id="no-primary"),
+        pytest.param(
+            pool_repomd(updateinfo_data(_ITEM)), id="updateinfo-without-primary"
+        ),
+        pytest.param(
+            pool_repomd(primary_data(_POOL_ITEM), primary_data(_POOL_ITEM)),
+            id="two-primary",
+        ),
+        pytest.param(
+            pool_repomd(primary_data(_POOL_ITEM), ZSTD_PRIMARY_DATA),
+            id="gzip-and-zstd-primary",
+        ),
+        pytest.param(
+            pool_repomd(ZSTD_PRIMARY_DATA, ZSTD_PRIMARY_DATA), id="two-zstd-primary"
+        ),
+        pytest.param(
+            pool_repomd(f"<tags>{primary_data(_POOL_ITEM)}</tags>"),
+            id="nested-primary",
+        ),
+        pytest.param(
+            pool_repomd(
+                primary_data(_POOL_ITEM).replace('type="primary"', 'type="Primary"')
+            ),
+            id="inexact-type",
+        ),
+        pytest.param(
+            pool_repomd(
+                primary_data(_POOL_ITEM)
+                .replace("<data ", f'<o:data xmlns:o="{_OTHER_NAMESPACE}" ', 1)
+                .replace("</data>", "</o:data>")
+            ),
+            id="other-namespace-data",
+        ),
+    ],
+)
+def test_parse_pool_repomd_without_exactly_one_primary_raises_xml_structure(
+    content: bytes,
+) -> None:
+    assert _pool_failure(content) == "xml_structure"
+
+
+def test_parse_pool_repomd_other_root_namespace_raises_xml_structure() -> None:
+    content = pool_repomd(primary_data(_POOL_ITEM), namespace=_OTHER_NAMESPACE)
+
+    assert _pool_failure(content) == "xml_structure"
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "repodata/primary.xml.zst",
+        f"repodata/{_HEX64}-primary.xml.zst",
+        "repodata/primary.xml",
+        "repodata/primary.xml.xz",
+        "repodata/primary.xml.GZ",
+        "repodata/primary.gzip",
+    ],
+)
+def test_parse_pool_repomd_non_gzip_location_ships_nothing(href: str) -> None:
+    location = f'<location href="{href}"/>'
+
+    assert parse_pool_repomd(_pool_repomd(overrides={"location": location})) == (
+        NonGzipPrimary()
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"checksum": f'<checksum type="sha512">{"c" * 128}</checksum>'}),
+        pytest.param({"checksum": '<checksum type="md5">zz</checksum>'}, id="md5"),
+        pytest.param({"checksum": "<checksum><x/></checksum>"}, id="child-element"),
+        pytest.param(
+            {"open-checksum": f"<open-checksum>{'1' * 1000}</open-checksum>"},
+            id="overlong-text",
+        ),
+        pytest.param({"size": "<size>-1</size>"}, id="signed-size"),
+        pytest.param({"size": "<size>0</size>"}, id="zero-size"),
+        pytest.param(
+            {"open-size": f"<open-size>{10**12}</open-size>"}, id="open-size-over"
+        ),
+        pytest.param({"timestamp": "<timestamp>x</timestamp>" * 2}, id="duplicate"),
+        pytest.param({"size": "", "open-size": "", "timestamp": ""}, id="missing"),
+    ],
+)
+def test_parse_pool_repomd_non_gzip_entry_does_not_validate_other_fields(
+    overrides: dict[str, str],
+) -> None:
+    content = _pool_repomd(overrides={**overrides, "location": _ZSTD_LOCATION})
+
+    assert parse_pool_repomd(content) == NonGzipPrimary()
+
+
+def test_parse_pool_repomd_live_shaped_zstd_entry_ships_nothing() -> None:
+    assert parse_pool_repomd(pool_repomd(ZSTD_PRIMARY_DATA)) == NonGzipPrimary()
+
+
+def test_parse_pool_repomd_non_gzip_location_with_overlong_text_ships_nothing() -> None:
+    location = f'<location href="repodata/primary.xml.zst">{"x" * 200}</location>'
+
+    assert parse_pool_repomd(_pool_repomd(overrides={"location": location})) == (
+        NonGzipPrimary()
+    )
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        pytest.param('<location href="../primary.xml.zst"/>', id="traversal-zst"),
+        pytest.param('<location href="/repodata/primary.xml.zst"/>', id="absolute"),
+        pytest.param(
+            '<location href="https://example.test/repodata/primary.xml.zst"/>',
+            id="url-zst",
+        ),
+        pytest.param('<location href="repodata/a%2e.xml.gz"/>', id="percent-gz"),
+        pytest.param('<location href=""/>', id="empty-href"),
+        pytest.param("<location/>", id="missing-href"),
+    ],
+)
+def test_parse_pool_repomd_unsafe_location_raises_unsafe_path(location: str) -> None:
+    content = _pool_repomd(overrides={"location": location})
+
+    assert _pool_failure(content) == "unsafe_path"
+
+
+@pytest.mark.parametrize("location", ['<location href="repodata/p.xml.zst"/>', None])
+def test_parse_pool_repomd_location_cardinality_raises_xml_structure(
+    location: str | None,
+) -> None:
+    markup = "" if location is None else location * 2
+
+    assert _pool_failure(_pool_repomd(overrides={"location": markup})) == (
+        "xml_structure"
+    )
+
+
+@pytest.mark.parametrize("field", _FIELDS)
+def test_parse_pool_repomd_gzip_missing_field_raises_xml_structure(field: str) -> None:
+    assert _pool_failure(_pool_repomd(omit=(field,))) == "xml_structure"
+
+
+@pytest.mark.parametrize("field", _TEXT_FIELDS)
+def test_parse_pool_repomd_gzip_duplicate_field_raises_xml_structure(
+    field: str,
+) -> None:
+    entry = primary_data(_POOL_ITEM)
+    start = entry.index(f"<{field}")
+    end = entry.index(f"</{field}>", start) + len(f"</{field}>")
+    markup = entry[start:end]
+
+    assert _pool_failure(_pool_repomd(overrides={field: markup * 2})) == (
+        "xml_structure"
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "category"),
+    [
+        pytest.param(
+            {"checksum": f'<checksum type="sha512">{"c" * 128}</checksum>'},
+            "checksum",
+            id="sha512",
+        ),
+        pytest.param(
+            {
+                "open-checksum": (
+                    f'<open-checksum type="md5">{_HEX64[:32]}</open-checksum>'
+                )
+            },
+            "checksum",
+            id="md5",
+        ),
+        pytest.param(
+            {"checksum": f'<checksum type="sha256">{_HEX40}</checksum>'},
+            "checksum",
+            id="length",
+        ),
+        pytest.param({"size": "<size>010</size>"}, "xml_structure", id="leading-zero"),
+        pytest.param(
+            {"timestamp": "<timestamp>1<x/></timestamp>"}, "xml_structure", id="child"
+        ),
+        pytest.param(
+            {"open-checksum": f"<open-checksum>{'1' * 129}</open-checksum>"},
+            "xml_structure",
+            id="overlong-text",
+        ),
+        pytest.param(
+            {"location": f'<location href="{_POOL_ITEM.href}">{"x" * 129}</location>'},
+            "xml_structure",
+            id="overlong-location-text",
+        ),
+    ],
+)
+def test_parse_pool_repomd_gzip_malformed_field_fails(
+    overrides: dict[str, str], category: str
+) -> None:
+    assert _pool_failure(_pool_repomd(overrides=overrides)) == category
+
+
+@pytest.mark.parametrize(
+    ("size", "open_size"),
+    [
+        pytest.param(POOL_PRIMARY_MAX_COMPRESSED_BYTES, 1, id="compressed-at-limit"),
+        pytest.param(
+            POOL_PRIMARY_MAX_COMPRESSED_BYTES,
+            POOL_PRIMARY_MAX_OPEN_BYTES,
+            id="open-at-limit",
+        ),
+        pytest.param(1000, 1000 * POOL_PRIMARY_MAX_RATIO, id="ratio-at-limit"),
+    ],
+)
+def test_parse_pool_repomd_sizes_at_pool_limits_are_accepted(
+    size: int, open_size: int
+) -> None:
+    identity = parse_pool_repomd(_pool_repomd(overrides=_sizes(size, open_size)))
+
+    assert isinstance(identity, ArtifactIdentity)
+    assert (identity.size, identity.open_size) == (size, open_size)
+
+
+@pytest.mark.parametrize(
+    ("size", "open_size", "category"),
+    [
+        pytest.param(0, 0, "size", id="zero"),
+        pytest.param(
+            POOL_PRIMARY_MAX_COMPRESSED_BYTES + 1, 1, "resource_limit", id="compressed"
+        ),
+        pytest.param(
+            POOL_PRIMARY_MAX_COMPRESSED_BYTES,
+            POOL_PRIMARY_MAX_OPEN_BYTES + 1,
+            "resource_limit",
+            id="open",
+        ),
+        pytest.param(
+            1000, 1000 * POOL_PRIMARY_MAX_RATIO + 1, "resource_limit", id="ratio"
+        ),
+    ],
+)
+def test_parse_pool_repomd_sizes_outside_pool_limits_fail(
+    size: int, open_size: int, category: str
+) -> None:
+    assert _pool_failure(_pool_repomd(overrides=_sizes(size, open_size))) == category
+
+
+def test_pool_primary_limit_constants_match_the_specification() -> None:
+    assert POOL_PRIMARY_MAX_COMPRESSED_BYTES == 32 * 1024 * 1024
+    assert POOL_PRIMARY_MAX_OPEN_BYTES == 256 * 1024 * 1024
+    assert POOL_PRIMARY_MAX_RATIO == 100
+
+
+@pytest.mark.parametrize(
+    ("content", "category"),
+    [
+        pytest.param(
+            _pool_repomd().replace(b"<repomd", b"<!DOCTYPE repomd><repomd", 1),
+            "xml_structure",
+            id="dtd",
+        ),
+        pytest.param(_pool_repomd()[:-20], "xml_structure", id="truncated"),
+        pytest.param(
+            _pool_repomd(extra="<x>" * REPOMD_MAX_DEPTH + "</x>" * REPOMD_MAX_DEPTH),
+            "resource_limit",
+            id="depth",
+        ),
+        pytest.param(
+            _pool_repomd(extra="<x/>" * REPOMD_MAX_ELEMENTS),
+            "resource_limit",
+            id="elements",
+        ),
+    ],
+)
+def test_parse_pool_repomd_document_failure(content: bytes, category: str) -> None:
+    assert _pool_failure(content) == category
+
+
+def test_parse_pool_repomd_unrelated_entries_and_unknown_content_are_ignored() -> None:
+    entry = primary_data(_POOL_ITEM).replace(
+        "</data>", "<database_version>10</database_version><x a='1'/></data>"
+    )
+    content = pool_repomd(updateinfo_data(_ITEM), entry, "<unknown><data/></unknown>")
+
+    assert parse_pool_repomd(content) == _identity(_POOL_ITEM)
+
+
+@pytest.mark.parametrize("character", INADMISSIBLE_CHARACTERS)
+@pytest.mark.parametrize("encoding", ["raw", "reference"])
+def test_parse_pool_repomd_inadmissible_character_raises_xml_structure(
+    character: str, encoding: str
+) -> None:
+    """Also in the location of a primary that would otherwise ship nothing."""
+    injected = (
+        character.encode("utf-8", "surrogatepass")
+        if encoding == "raw"
+        else f"&#x{ord(character):X};".encode()
+    )
+    content = _pool_repomd(overrides={"location": _ZSTD_LOCATION}).replace(
+        b"primary.xml.zst", b"primary" + injected + b".xml.zst"
+    )
+
+    assert _pool_failure(content) == "xml_structure"

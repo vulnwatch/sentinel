@@ -64,8 +64,8 @@ class MatrixProduct:
     is only the persisted marker, which the gate does not read (an override
     participates through `eligible`). `phase=None` is lifecycle-unavailable.
     `released` records release evidence of the kind `evidence`; a
-    persistence-backed consumer stores `codestream_ga` without a
-    `released_at`, which the gate never reads.
+    persistence-backed consumer stores `product_ga` and `codestream_ga`
+    without a `released_at`, which the gate never reads.
     """
 
     eligible: bool = True
@@ -126,6 +126,7 @@ def pure_inputs(case: GateCase) -> tuple[GateTrackInput, ...]:
 _P = MatrixProduct
 _T = MatrixTrack
 _S = PackageStatus
+_PRODUCT_GA: Final = ProductReleaseEvidence.PRODUCT_GA
 _CODESTREAM_GA: Final = ProductReleaseEvidence.CODESTREAM_GA
 
 
@@ -225,9 +226,14 @@ GATE_CASES: Final[tuple[GateCase, ...]] = (
     GateCase("fixed-unreleased-cve", (_T(_S.FIXED),), ANALYZED),
     GateCase("fixed-unreleased-cveless", (_T(_S.FIXED),), RESOLVED, has_cve=False),
     *_both("fixed-released", (_T(_S.FIXED, (_P(released=True),)),), RESOLVED),
-    # `codestream_ga` evidence has no `released_at`: the gate tests the
-    # recorded evidence, never the time (tickets.md, Gate: Analyzed →
-    # Resolved).
+    # `product_ga` and `codestream_ga` evidence have no `released_at`: the
+    # gate tests the recorded evidence, never the time (tickets.md, Gate:
+    # Analyzed → Resolved).
+    GateCase(
+        "fixed-released-by-product-ga-cve",
+        (_T(_S.FIXED, (_P(released=True, evidence=_PRODUCT_GA),)),),
+        RESOLVED,
+    ),
     GateCase(
         "fixed-released-by-codestream-ga-cve",
         (_T(_S.FIXED, (_P(released=True, evidence=_CODESTREAM_GA),)),),

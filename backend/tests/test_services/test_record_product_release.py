@@ -14,8 +14,8 @@ Owning specifications:
 - docs/features/packages/package-model.md (Product Release Confirmation;
   Ticket Lifecycle Integration).
 - docs/features/packages/ibs-product-release-detection.md (Release
-  Evidence: `advisory`, `track_release`, and `codestream_ga`, which has no
-  time).
+  Evidence: `advisory`, `track_release`, and `product_ga` and
+  `codestream_ga`, which have no time).
 - docs/features/tickets/tickets.md (Gate: Analyzed -> Resolved, clause
   (b), which tests `release_evidence`, never `released_at`).
 - docs/features/tickets/ticket-audit-log.md (Event Type Contract:
@@ -123,6 +123,10 @@ ISSUED_Z = "2024-03-01T12:00:00Z"
 RELEASE_REQUEST = 404040
 """A fictional IBS release request number (`track_release` context)."""
 
+POOL_RELEASE_REQUEST = 505050
+"""A fictional IBS release request number whose build a Product's pool
+ships (`product_ga` context)."""
+
 GA_PROJECT = "SUSE:Example-15-SP9:GA"
 """A fictional IBS GA project (`codestream_ga` context)."""
 
@@ -130,11 +134,17 @@ NEXT_DAY = EVAL + timedelta(days=1)
 
 ADVISORY_EVIDENCE = ProductReleaseEvidence.ADVISORY
 TRACK_RELEASE = ProductReleaseEvidence.TRACK_RELEASE
+PRODUCT_GA = ProductReleaseEvidence.PRODUCT_GA
 CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
+
+TIMELESS = frozenset({PRODUCT_GA, CODESTREAM_GA})
+"""The evidence without a time (package-service.md,
+`record_product_release()` parameters)."""
 
 CONTEXT_KEYS: dict[ProductReleaseEvidence, str] = {
     ADVISORY_EVIDENCE: "advisory_id",
     TRACK_RELEASE: "release_request_number",
+    PRODUCT_GA: "release_request_number",
     CODESTREAM_GA: "ga_project",
 }
 """The context argument and audit key of each evidence, transcribed from
@@ -144,6 +154,7 @@ ticket-audit-log.md (`product_released` note)."""
 CONTEXTS: dict[ProductReleaseEvidence, str | int] = {
     ADVISORY_EVIDENCE: ADVISORY,
     TRACK_RELEASE: RELEASE_REQUEST,
+    PRODUCT_GA: POOL_RELEASE_REQUEST,
     CODESTREAM_GA: GA_PROJECT,
 }
 
@@ -174,7 +185,8 @@ async def _release(
     """Call the service as the release detector would, for `occurrence`'s
     own path unless a locator level is overridden, with `evidence` and its
     context (`advisory_id` for `advisory`, `CONTEXTS` otherwise).
-    `codestream_ga` evidence ignores `released_at` and passes `None`."""
+    `product_ga` and `codestream_ga` evidence ignore `released_at` and pass
+    `None`."""
     own_ticket, own_package, own_track = await occurrence_path(db, occurrence)
     context: dict[str, Any] = {
         CONTEXT_KEYS[evidence]: (
@@ -190,7 +202,7 @@ async def _release(
             occurrence.id if occurrence_id is None else occurrence_id
         ),
         evidence=evidence,
-        released_at=None if evidence is CODESTREAM_GA else released_at,
+        released_at=None if evidence in TIMELESS else released_at,
         **context,
     )
 
@@ -231,14 +243,15 @@ async def _released_event(
     evidence: ProductReleaseEvidence = ADVISORY_EVIDENCE,
 ) -> EventRow:
     """The system `product_released` event: `old_value` and `comment`
-    `NULL`, the UTC `Z` instant (`NULL` for `codestream_ga`), and the
+    `NULL`, the UTC `Z` instant (`NULL` for `product_ga` and
+    `codestream_ga`), and the
     Product subject plus `evidence` and its context key."""
     context = advisory_id if evidence is ADVISORY_EVIDENCE else CONTEXTS[evidence]
     return EventRow(
         "product_released",
         None,
         None,
-        None if evidence is CODESTREAM_GA else new_value,
+        None if evidence in TIMELESS else new_value,
         None,
         {
             **await product_subject(db, occurrence),
@@ -437,6 +450,7 @@ EVIDENCE_KINDS = [
     # (evidence, persisted `released_at`, audit `new_value`)
     pytest.param(ADVISORY_EVIDENCE, ISSUED, ISSUED_Z, id="advisory"),
     pytest.param(TRACK_RELEASE, ISSUED, ISSUED_Z, id="track-release"),
+    pytest.param(PRODUCT_GA, None, None, id="product-ga"),
     pytest.param(CODESTREAM_GA, None, None, id="codestream-ga"),
 ]
 
@@ -444,9 +458,10 @@ EVIDENCE_KINDS = [
 @pytest.mark.integration
 class TestEvidenceKinds:
     """package-service.md, `record_product_release()` steps 5-6 and Q4;
-    ibs-product-release-detection.md, Release Evidence (`codestream_ga` has
-    no time); ticket-audit-log.md, `product_released` note (`evidence`,
-    exactly its context key, `new_value` `NULL` only for `codestream_ga`)."""
+    ibs-product-release-detection.md, Release Evidence (`product_ga` and
+    `codestream_ga` have no time); ticket-audit-log.md, `product_released`
+    note (`evidence`, exactly its context key, `new_value` `NULL` only for
+    `product_ga` and `codestream_ga`)."""
 
     @pytest.mark.parametrize(("evidence", "stored", "new_value"), EVIDENCE_KINDS)
     async def test_each_evidence_persists_its_time_and_one_event(
@@ -770,8 +785,15 @@ INCOHERENT = [
         CODESTREAM_GA,
         ISSUED,
         {"ga_project": GA_PROJECT},
-        "released_at must be None",
+        "released_at must be None for codestream_ga evidence",
         id="ga-with-time",
+    ),
+    pytest.param(
+        PRODUCT_GA,
+        ISSUED,
+        {"release_request_number": POOL_RELEASE_REQUEST},
+        "released_at must be None for product_ga evidence",
+        id="product-ga-with-time",
     ),
     pytest.param(
         ADVISORY_EVIDENCE, ISSUED, {}, "advisory_id is required", id="no-advisory-id"
@@ -803,6 +825,34 @@ INCOHERENT = [
         {"release_request_number": True},
         "release_request_number must be a positive integer",
         id="boolean-request-number",
+    ),
+    pytest.param(
+        PRODUCT_GA,
+        None,
+        {},
+        "release_request_number must be a positive integer for product_ga",
+        id="product-ga-no-request-number",
+    ),
+    pytest.param(
+        PRODUCT_GA,
+        None,
+        {"release_request_number": -1},
+        "release_request_number must be a positive integer for product_ga",
+        id="product-ga-negative-request-number",
+    ),
+    pytest.param(
+        PRODUCT_GA,
+        None,
+        {"release_request_number": POOL_RELEASE_REQUEST, "ga_project": GA_PROJECT},
+        "ga_project must be None for product_ga",
+        id="product-ga-with-ga-project",
+    ),
+    pytest.param(
+        CODESTREAM_GA,
+        None,
+        {"ga_project": GA_PROJECT, "release_request_number": POOL_RELEASE_REQUEST},
+        "release_request_number must be None for codestream_ga",
+        id="ga-with-request-number",
     ),
     pytest.param(CODESTREAM_GA, None, {}, "ga_project is required", id="no-ga-project"),
     pytest.param(
@@ -978,6 +1028,9 @@ class TestIrreversibleNoOp:
             pytest.param(CODESTREAM_GA, ADVISORY_EVIDENCE, id="ga-then-advisory"),
             pytest.param(TRACK_RELEASE, CODESTREAM_GA, id="track-release-then-ga"),
             pytest.param(ADVISORY_EVIDENCE, TRACK_RELEASE, id="advisory-then-track"),
+            pytest.param(PRODUCT_GA, TRACK_RELEASE, id="product-ga-then-track"),
+            pytest.param(TRACK_RELEASE, PRODUCT_GA, id="track-release-then-product-ga"),
+            pytest.param(CODESTREAM_GA, PRODUCT_GA, id="ga-then-product-ga"),
         ],
     )
     async def test_another_evidence_never_replaces_the_first(
@@ -996,7 +1049,7 @@ class TestIrreversibleNoOp:
         track = await tree(ticket, status=PackageStatus.ANALYSIS)
         occurrence = await only_occurrence(db_session, track)
         reconcile = Spy(monkeypatch, "reconcile_ticket_status")
-        stored = None if first is CODESTREAM_GA else ISSUED
+        stored = None if first in TIMELESS else ISSUED
 
         await _release(db_session, occurrence, evidence=first)
         second = await _release(
@@ -1512,8 +1565,9 @@ class TestForwardTransitions:
         tree: TreeBuilder,
     ) -> None:
         """tickets.md, Gate: Analyzed -> Resolved (the gate tests
-        `release_evidence`). The `codestream_ga` recording, which has no
-        `released_at`, is covered on committed data by
+        `release_evidence`). The `product_ga` and `codestream_ga`
+        recordings, which have no `released_at`, are covered on committed
+        data by
         `test_record_product_release_atomicity.py`
         (`test_ga_release_without_a_time_commits_and_resolves`)."""
         evidence = TRACK_RELEASE

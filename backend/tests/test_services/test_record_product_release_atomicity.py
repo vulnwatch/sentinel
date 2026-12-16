@@ -110,9 +110,24 @@ LATER_Z = "2024-03-02T08:30:00Z"
 
 GA_PROJECT = "SUSE:Example-15-SP9:GA"
 """A fictional IBS GA project."""
+POOL_RELEASE_REQUEST = 505050
+"""A fictional IBS release request whose build a Product's pool ships."""
 
 ADVISORY_EVIDENCE = ProductReleaseEvidence.ADVISORY
+PRODUCT_GA = ProductReleaseEvidence.PRODUCT_GA
 CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
+
+TIMELESS_CONTEXTS: dict[ProductReleaseEvidence, tuple[str, str | int]] = {
+    PRODUCT_GA: ("release_request_number", POOL_RELEASE_REQUEST),
+    CODESTREAM_GA: ("ga_project", GA_PROJECT),
+}
+"""The context key and value of each evidence without a time
+(package-service.md, `record_product_release()` parameters)."""
+
+TIMELESS_EVIDENCE = [
+    pytest.param(PRODUCT_GA, id="product-ga"),
+    pytest.param(CODESTREAM_GA, id="codestream-ga"),
+]
 
 ANALYZED = TicketStatus.ANALYZED.value
 RESOLVED = TicketStatus.RESOLVED.value
@@ -225,18 +240,23 @@ def _release(
 
 
 def _release_from_ga(
-    session: AsyncSession, occurrence: _Occurrence
+    session: AsyncSession,
+    occurrence: _Occurrence,
+    evidence: ProductReleaseEvidence,
 ) -> Coroutine[Any, Any, ProductReleasedResult]:
-    """The service call with `codestream_ga` evidence, which has no time."""
+    """The service call with `product_ga` or `codestream_ga` evidence, which
+    has no time, and its context."""
+    key, value = TIMELESS_CONTEXTS[evidence]
+    context: dict[str, Any] = {key: value}
     return record_product_release(
         session,
         ticket_id=occurrence.ticket_id,
         package_id=occurrence.package_id,
         track_id=occurrence.track_id,
         ticket_package_product_id=occurrence.id,
-        evidence=CODESTREAM_GA,
+        evidence=evidence,
         released_at=None,
-        ga_project=GA_PROJECT,
+        **context,
     )
 
 
@@ -255,16 +275,19 @@ def _released_event(
     )
 
 
-def _ga_released_event(occurrence: _Occurrence) -> EventRow:
+def _ga_released_event(
+    occurrence: _Occurrence, evidence: ProductReleaseEvidence
+) -> EventRow:
     """The system `product_released` event of `occurrence` with
-    `codestream_ga` evidence: no `new_value`."""
+    `product_ga` or `codestream_ga` evidence: no `new_value`."""
+    key, context = TIMELESS_CONTEXTS[evidence]
     return EventRow(
         "product_released",
         None,
         None,
         None,
         None,
-        {**occurrence.subject, "evidence": "codestream_ga", "ga_project": GA_PROJECT},
+        {**occurrence.subject, "evidence": evidence.value, key: context},
     )
 
 
@@ -341,24 +364,26 @@ class TestAtomicComposition:
     back all three) and `record_product_release()` Exceptions;
     ticket-audit-log.md, Testing Requirement 7."""
 
+    @pytest.mark.parametrize("evidence", TIMELESS_EVIDENCE)
     async def test_ga_release_without_a_time_commits_and_resolves(
-        self, committed_world: CommittedWorld
+        self, committed_world: CommittedWorld, evidence: ProductReleaseEvidence
     ) -> None:
-        """A `codestream_ga` recording with `released_at = NULL` satisfies
-        clause (b) and resolves the Ticket (package-service.md, Architectural
-        Test Requirement: Product release composition)."""
+        """A `product_ga` or `codestream_ga` recording with `released_at =
+        NULL` satisfies clause (b) and resolves the Ticket
+        (package-service.md, Architectural Test Requirement: Product release
+        composition)."""
         _ticket, occurrence = await _analyzed_ticket(committed_world)
         session = await committed_world.open_session()
 
-        result = await _release_from_ga(session, occurrence)
+        result = await _release_from_ga(session, occurrence, evidence)
         await session.commit()
 
         assert (result.outcome, result.released_at) == (MutationOutcome.CHANGED, None)
         assert await _committed(committed_world, occurrence) == _Committed(
             None,
             (RESOLVED, None),
-            [_ga_released_event(occurrence), RESOLUTION],
-            "codestream_ga",
+            [_ga_released_event(occurrence, evidence), RESOLUTION],
+            evidence.value,
         )
 
     async def test_effective_release_commits_with_its_event_and_status(
@@ -501,18 +526,22 @@ class TestConcurrentRelease:
             ISSUED, (RESOLVED, None), [_released_event(occurrence), RESOLUTION]
         )
 
+    @pytest.mark.parametrize("evidence", TIMELESS_EVIDENCE)
     async def test_waiter_observes_a_committed_ga_winner_as_a_no_op(
-        self, committed_world: CommittedWorld, monkeypatch: pytest.MonkeyPatch
+        self,
+        committed_world: CommittedWorld,
+        monkeypatch: pytest.MonkeyPatch,
+        evidence: ProductReleaseEvidence,
     ) -> None:
-        """A winner recording `codestream_ga` evidence, which has no time,
-        keeps it: the waiter's advisory evidence never replaces another
-        kind (package-service.md, Irreversibility)."""
+        """A winner recording `product_ga` or `codestream_ga` evidence, which
+        has no time, keeps it: the waiter's advisory evidence never replaces
+        another kind (package-service.md, Irreversibility)."""
         _ticket, occurrence = await _analyzed_ticket(committed_world)
         winner = await committed_world.open_session()
         waiter = await committed_world.open_session()
         reconcile = Spy(monkeypatch, "reconcile_ticket_status")
 
-        first = await _release_from_ga(winner, occurrence)
+        first = await _release_from_ga(winner, occurrence, evidence)
         with SessionStatementRecorder(waiter) as recorder:
             task = committed_world.start(waiter, _release(waiter, occurrence))
             await assert_lock_wait(task, waiter=waiter, blocked_by=winner)
@@ -524,7 +553,7 @@ class TestConcurrentRelease:
         assert result == ProductReleasedResult(
             outcome=MutationOutcome.NO_OP,
             ticket_package_product_id=occurrence.id,
-            release_evidence=CODESTREAM_GA,
+            release_evidence=evidence,
             released_at=None,
         )
         assert recorder.writes() == []
@@ -532,8 +561,8 @@ class TestConcurrentRelease:
         assert await _committed(committed_world, occurrence) == _Committed(
             None,
             (RESOLVED, None),
-            [_ga_released_event(occurrence), RESOLUTION],
-            "codestream_ga",
+            [_ga_released_event(occurrence, evidence), RESOLUTION],
+            evidence.value,
         )
 
     async def test_waiter_after_a_rolled_back_holder_releases_its_own_instant(

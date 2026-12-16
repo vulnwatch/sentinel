@@ -1,5 +1,6 @@
-"""Unit tests for the IBS track release and codestream GA evidence of Product
-release detection (backend/app/services/packages/ibs_product_track_evidence.py):
+"""Unit tests for the IBS track release, Product GA, and codestream GA
+evidence of Product release detection
+(backend/app/services/packages/ibs_product_track_evidence.py):
 `decide_track_release()`, `reaching()`, `identity_failure()`, and
 `IBSTrackEvidence.evaluate()`.
 
@@ -7,16 +8,19 @@ Owning specifications:
 
 - docs/features/packages/ibs-product-release-detection.md (Release Evidence;
   Track Release Evidence > Applicability, IBS Operations, Track Source,
-  Release Revisions, Track Release Decision, Codestream GA Evidence, IBS
-  Evidence Outcomes, Reuse and Cost, Accepted Limitations; Irreversibility,
-  Audit, and Observability > `reason_category`; Fetcher > Request Delay and
-  Error Handling; Testing Requirements).
+  Release Revisions, Track Release Decision, Codestream GA Evidence, Product
+  GA Evidence > Pool Builds, IBS Evidence Outcomes, Reuse and Cost,
+  Accepted Limitations; Irreversibility, Audit, and Observability >
+  `reason_category`; Fetcher > Request Delay and Error Handling; Testing
+  Requirements).
 - docs/features/integrations/ibs-integration.md (Project Source Info; Source
   Diff with Issue Extraction; Release Request Collection Search; Request
-  Point Detail; Package Source History; Project Metadata; Service Layer >
-  IBSClient escaping outcomes).
+  Point Detail; Package Source History; Project Metadata; Build Result
+  Source Packages; Service Layer > IBSClient escaping outcomes).
 - docs/features/packages/ibs-submission-tracking.md (Package and Codestream
   Identity: matching, unresolved, and non-matching release actions).
+- Decisions D3 (release packages of a revision: the union of the matching
+  actions' targets) and D8 (pool order) of issue #1502.
 
 The decision tests drive `decide_track_release()` with recording async
 oracles and compare it with an independent reference transcribed from the
@@ -24,14 +28,21 @@ Track Release Decision. Every other test drives a real `IBSClient` over the
 scripted, authenticating fake IBS API of `tests/support/ibs_product_track.py`
 (`ProductIBS`): `served` records each request that reached a responder, an
 unscripted issue set is a valid empty one, and every other unscripted
-operation answers HTTP 404. No database, Redis, or network is used.
+operation answers HTTP 404, also a build-result request that names a
+release package without scripted build results. Pool examinations come from
+`FakePools`, a scripted examiner that records every `examine()` call (an
+unscripted pool ships nothing), except where the once-per-invocation reuse
+is proven with the real `ProductPoolExaminations` over the fake pool server
+of `tests/support/ibs_pool.py`. No database, Redis, or network is used.
 
 Unless a test states otherwise, the track source is `PACKAGE` in
-`IBS_REFERENCE` (`C`), an occurrence's Ticket CVE is `CVE` and its Product
-repository `REPOSITORY`, the current expanded state of `C` carries `CVE`,
-and the metadata of `C` has no link, so `C` has no GA project. All data is
-fictional: CVE identifiers `CVE-2099-*`, packages `example*`, repositories
-`SUSE:Updates:SLE-Example:*`, release requests from `REQUEST_BASE`.
+`IBS_REFERENCE` (`C`), an occurrence's Ticket CVE is `CVE`, its Product
+repository `REPOSITORY`, and its Product has no pool; the current expanded
+state of `C` carries `CVE`, and the metadata of `C` has no link, so `C` has
+no GA project. All data is fictional: CVE identifiers `CVE-2099-*`,
+packages `example*`, repositories `SUSE:Updates:SLE-Example:*`, pools
+`SUSE:Products:SLE-Example:*`, release requests from `REQUEST_BASE`, and
+source RPM file names from `srpm()`.
 """
 
 from __future__ import annotations
@@ -50,15 +61,27 @@ import httpx
 import pytest
 
 from app.core.enums import IBSRequestActionType, IBSRequestState
-from app.services.ibs_client import IBSClient
+from app.services.ibs_client import (
+    BUILD_RESULT_MAX_PACKAGES,
+    IBSAuthenticationError,
+    IBSClient,
+    IBSCredentialsNotConfiguredError,
+)
 from app.services.packages import ibs_product_download
 from app.services.packages.ibs_product_download import RequestSpacer
+from app.services.packages.ibs_product_pool import (
+    PoolContents,
+    PoolFailure,
+    ProductPoolExaminations,
+)
 from app.services.packages.ibs_product_track_evidence import (
     NO_EVIDENCE,
     CodestreamGAEvidence,
     EvidenceFailure,
     EvidenceUnavailable,
     IBSTrackEvidence,
+    PoolExaminer,
+    ProductGAEvidence,
     ReleaseRevision,
     TrackEvidenceOutcome,
     TrackReleaseEvidence,
@@ -67,11 +90,19 @@ from app.services.packages.ibs_product_track_evidence import (
     identity_failure,
     reaching,
 )
+from app.services.packages.ibs_repodata import RepositoryFailureCategory
 from tests.support.ibs_api import (
     Responder,
     chunked_response,
     status_response,
     xml_response,
+)
+from tests.support.ibs_download import TEST_BASE_URL
+from tests.support.ibs_pool import (
+    PoolServer,
+    binary_entry,
+    pool_artifact,
+    primary_document,
 )
 from tests.support.ibs_product_release import (
     HISTORICAL_REPOSITORY,
@@ -84,9 +115,12 @@ from tests.support.ibs_product_release import (
 from tests.support.ibs_product_track import (
     CURRENT,
     GA_PROJECT,
+    INCIDENT_BASE,
     REQUEST_BASE,
     ProductIBS,
     Release,
+    binary_list,
+    build_result_document,
     checksum,
     install_product_ibs,
     source_entry,
@@ -216,9 +250,51 @@ def diff_document(*issues: str) -> bytes:
 
 
 def occurrence(
-    cve: str = CVE, repositories: Iterable[str] = (REPOSITORY,)
+    cve: str = CVE,
+    repositories: Iterable[str] = (REPOSITORY,),
+    pools: Sequence[str] = (),
 ) -> TrackSourceOccurrence:
-    return TrackSourceOccurrence(uuid.uuid4(), cve, frozenset(repositories))
+    return TrackSourceOccurrence(
+        uuid.uuid4(), cve, frozenset(repositories), pools=tuple(pools)
+    )
+
+
+POOL: Final = "SUSE:Products:SLE-Example:15-SP6:x86_64"
+SECOND_POOL: Final = "SUSE:Products:SLE-Example:15-SP6:aarch64"
+THIRD_POOL: Final = "SUSE:Products:SLE-Example:15-SP6:s390x"
+
+
+def srpm(label: str | int) -> str:
+    """A fictional source RPM file name distinct per `label`."""
+    return f"example-1.{label}-150600.3.{label}.1.src.rpm"
+
+
+@dataclass
+class FakePools:
+    """A scripted pool examiner (`PoolExaminer`): `results` per pool (an
+    unscripted pool ships nothing); `calls` records every `examine()` call
+    in order and, when `events` is set, appends `"pool:<pool>"` to it."""
+
+    results: dict[str, PoolContents | PoolFailure] = field(default_factory=dict)
+    calls: list[str] = field(default_factory=list)
+    events: list[str] | None = None
+
+    def ships(self, pool: str, *source_rpms: str) -> None:
+        self.results[pool] = PoolContents(source_rpms=frozenset(source_rpms))
+
+    def fails(
+        self,
+        pool: str,
+        category: RepositoryFailureCategory = "http_status",
+        status: int | None = 403,
+    ) -> None:
+        self.results[pool] = PoolFailure(category=category, http_status=status)
+
+    async def examine(self, pool: str) -> PoolContents | PoolFailure:
+        self.calls.append(pool)
+        if self.events is not None:
+            self.events.append(f"pool:{pool}")
+        return self.results.get(pool, PoolContents(source_rpms=frozenset()))
 
 
 # ---------------------------------------------------------------------------
@@ -235,11 +311,12 @@ async def evaluate_calls(
     track_sources: Iterable[tuple[str, str]] | None = None,
     cves: Iterable[str] | None = None,
     spacer: RequestSpacer | None = None,
+    pools: PoolExaminer | None = None,
 ) -> list[list[TrackEvidenceOutcome]]:
     """Evaluate `calls` in order through one client and one
     `IBSTrackEvidence`; the outcomes of each call in occurrence order.
     `track_sources` defaults to the calls' track sources, `cves` to their
-    occurrences' CVEs."""
+    occurrences' CVEs, `pools` to a `FakePools` whose pools ship nothing."""
     sources = (
         [(c, p) for c, p, _ in calls] if track_sources is None else list(track_sources)
     )
@@ -255,6 +332,7 @@ async def evaluate_calls(
             RequestSpacer() if spacer is None else spacer,
             track_sources=sources,
             cves=ticket_cves,
+            pools=FakePools() if pools is None else pools,
         )
         for codestream, package, occurrences in calls:
             outcomes = await evidence.evaluate(codestream, package, occurrences)
@@ -270,6 +348,7 @@ async def evaluate(
     track_sources: Iterable[tuple[str, str]] | None = None,
     cves: Iterable[str] | None = None,
     spacer: RequestSpacer | None = None,
+    pools: PoolExaminer | None = None,
 ) -> list[TrackEvidenceOutcome]:
     """The outcomes of one track source, in occurrence order."""
     [outcomes] = await evaluate_calls(
@@ -277,6 +356,7 @@ async def evaluate(
         track_sources=track_sources,
         cves=cves,
         spacer=spacer,
+        pools=pools,
     )
     return outcomes
 
@@ -323,6 +403,7 @@ def revision(n: int, *, request: int | None = None) -> ReleaseRevision:
         request_number=REQUEST_BASE + offset,
         accepted_at=accepted_at(offset),
         reach=frozenset({REPOSITORY}),
+        release_packages=frozenset({f"{PACKAGE}.{INCIDENT_BASE + offset}"}),
     )
 
 
@@ -501,6 +582,185 @@ class TestDecideTrackRelease:
         assert ga_calls == []
 
 
+Numbers = tuple[int, ...]
+
+SUBSETS: Final[list[Numbers]] = [
+    combination
+    for size in range(4)
+    for combination in itertools.combinations((1, 2, 3), size)
+]
+"""Every set of the revisions 1-3, for `J` and for `G`: overlapping and
+disjoint sets, `G` earlier and later than `J`, either one empty."""
+
+
+def subset_id(numbers: Numbers) -> str:
+    return "".join(map(str, numbers)) or "none"
+
+
+def reference_with_pools(
+    j: Numbers, g: Numbers, presence: dict[int, bool], ga: GAOutcome
+) -> Expected:
+    """The Track Release Decision over `B`, the union of `J` and `G`,
+    transcribed from the specification, with its cost: presence only of the
+    walked suffix of `B` and of the first absent revision before it; GA
+    only when `B` is empty or, with `G` empty, `k` is the first revision of
+    `B`."""
+    ga_outcome: object = {
+        "holds": CodestreamGAEvidence(GA_PROJECT),
+        "negative": NO_EVIDENCE,
+        "unavailable": EvidenceUnavailable,
+    }[ga]
+    held = sorted(set(j) | set(g))
+    if not held:  # step 1
+        return Expected(ga_outcome, [], 1)
+    if not presence[held[-1]]:  # step 2
+        return Expected(NO_EVIDENCE, [held[-1]], 0)
+    # Step 3: the earliest revision of B such that X is present in it and
+    # in every later revision of B.
+    index = min(i for i in range(len(held)) if all(presence[n] for n in held[i:]))
+    asked = held[max(index - 1, 0) :]
+    k = held[index]
+    if k in g and k not in j:
+        return Expected(ProductGAEvidence(REQUEST_BASE + k), asked, 0)
+    track = TrackReleaseEvidence(REQUEST_BASE + k, accepted_at(k))
+    if not g and index == 0:
+        return Expected(track if ga == "negative" else ga_outcome, asked, 1)
+    return Expected(track, asked, 0)
+
+
+async def decide_with_pools(j: Numbers, g: Numbers, oracles: Oracles) -> object:
+    return await decide_track_release(
+        [revision(n) for n in j],
+        present=oracles.present,
+        codestream_ga=oracles.codestream_ga,
+        pool_builds=[revision(n) for n in g],
+    )
+
+
+class TestDecideWithPoolBuilds:
+    """Track Release Decision over `B`, the union of `J` and `G` (Product
+    GA Evidence)."""
+
+    @pytest.mark.parametrize("g", SUBSETS, ids=subset_id)
+    @pytest.mark.parametrize("j", SUBSETS, ids=subset_id)
+    async def test_every_combination_matches_the_specification(
+        self, j: Numbers, g: Numbers
+    ) -> None:
+        """Every presence pattern over `B` and every GA outcome. The oracle
+        knows only the revisions of `B`, so reading another revision's
+        presence fails the test."""
+        held = sorted(set(j) | set(g))
+        for pattern in itertools.product((True, False), repeat=len(held)):
+            for ga in ("holds", "negative", "unavailable"):
+                presence = dict(zip(held, pattern, strict=True))
+                oracles = Oracles(presence, ga)
+                expected = reference_with_pools(j, g, presence, ga)
+                case = f"presence={presence} ga={ga}"
+
+                if expected.outcome is EvidenceUnavailable:
+                    with pytest.raises(EvidenceUnavailable):
+                        await decide_with_pools(j, g, oracles)
+                else:
+                    assert await decide_with_pools(j, g, oracles) == expected.outcome, (
+                        case
+                    )
+                assert sorted(oracles.asked) == expected.asked, case
+                assert oracles.ga_calls == expected.ga_calls, case
+                if g:
+                    assert oracles.ga_calls == 0, case
+
+    @pytest.mark.parametrize(
+        ("j", "g", "presence", "expected"),
+        [
+            pytest.param(
+                (),
+                (2,),
+                {2: True},
+                ProductGAEvidence(REQUEST_BASE + 2),
+                id="product-ga-without-j",
+            ),
+            pytest.param(
+                (3,),
+                (1,),
+                {1: True, 3: True},
+                ProductGAEvidence(REQUEST_BASE + 1),
+                id="product-ga-run-starts-at-undelivered-pool-build",
+            ),
+            pytest.param(
+                (1, 3),
+                (1,),
+                {1: True, 3: True},
+                TrackReleaseEvidence(REQUEST_BASE + 1, accepted_at(1)),
+                id="track-release-pool-build-also-delivered",
+            ),
+            pytest.param(
+                (1,),
+                (2,),
+                {1: True, 2: False},
+                NO_EVIDENCE,
+                id="last-build-is-a-pool-build-without-cve",
+            ),
+            pytest.param(
+                (2,),
+                (1,),
+                {1: False, 2: True},
+                TrackReleaseEvidence(REQUEST_BASE + 2, accepted_at(2)),
+                id="pool-build-earlier-than-j-without-cve",
+            ),
+            pytest.param(
+                (1,),
+                (2,),
+                {1: False, 2: True},
+                ProductGAEvidence(REQUEST_BASE + 2),
+                id="pool-build-later-than-j",
+            ),
+        ],
+    )
+    async def test_named_scenarios_never_ask_for_ga(
+        self,
+        j: Numbers,
+        g: Numbers,
+        presence: dict[int, bool],
+        expected: object,
+    ) -> None:
+        oracles = Oracles(presence, "holds")
+
+        assert await decide_with_pools(j, g, oracles) == expected
+        assert oracles.ga_calls == 0
+
+    async def test_several_revisions_of_one_request_record_its_number(self) -> None:
+        """Revisions 2 and 3 of request 2 are pool builds: `k` is revision
+        2, whose request number is recorded."""
+        builds = [revision(n, request=2) for n in (2, 3)]
+        oracles = Oracles({2: True, 3: True}, "holds")
+
+        outcome = await decide_track_release(
+            [],
+            present=oracles.present,
+            codestream_ga=oracles.codestream_ga,
+            pool_builds=builds,
+        )
+
+        assert outcome == ProductGAEvidence(REQUEST_BASE + 2)
+        assert oracles.ga_calls == 0
+
+    async def test_unavailable_presence_of_a_pool_build_propagates(self) -> None:
+        async def present(_: ReleaseRevision) -> bool:
+            raise EvidenceUnavailable("malformed_xml")
+
+        async def codestream_ga() -> str | None:
+            raise AssertionError("GA evidence must not be asked")
+
+        with pytest.raises(EvidenceUnavailable) as raised:
+            await decide_track_release(
+                [],
+                present=present,
+                codestream_ga=codestream_ga,
+                pool_builds=[revision(1)],
+            )
+        assert raised.value.reason_category == "malformed_xml"
+
+
 # ---------------------------------------------------------------------------
 # J and track source identity (pure)
 # ---------------------------------------------------------------------------
@@ -513,6 +773,7 @@ def reaching_revision(n: int, *reach: str) -> ReleaseRevision:
         request_number=REQUEST_BASE + n,
         accepted_at=accepted_at(n),
         reach=frozenset(reach),
+        release_packages=frozenset({f"{PACKAGE}.{INCIDENT_BASE + n}"}),
     )
 
 
@@ -1923,3 +2184,733 @@ class TestIssueRules:
         # Present: the decision reads the history, which answers HTTP 404.
         assert outcomes == [EvidenceFailure("not_found") if present else NO_EVIDENCE]
         assert len(fake.of("history")) == (1 if present else 0)
+
+
+# ---------------------------------------------------------------------------
+# Product GA Evidence: release packages, source RPMs, and pool builds
+# ---------------------------------------------------------------------------
+
+
+def script_builds(fake: ProductIBS, *results: tuple[Release, Sequence[str]]) -> None:
+    """The build results of the release package of each release: its
+    source RPM file names."""
+    fake.build_results(C, {release.release_package: rpms for release, rpms in results})
+
+
+def package_of(incident: int) -> str:
+    return f"{PACKAGE}.{incident}"
+
+
+def incident_of(release_package: str) -> str:
+    return release_package.rsplit(".", 1)[1]
+
+
+def distinct(requests: Sequence[Sequence[str]]) -> list[tuple[str, ...]]:
+    """The served build-result requests without the consecutive repeats of
+    the shared transport retries."""
+    collapsed: list[tuple[str, ...]] = []
+    for request in requests:
+        if not collapsed or collapsed[-1] != tuple(request):
+            collapsed.append(tuple(request))
+    return collapsed
+
+
+class TestReleasePackages:
+    """Release Revisions: the release package of a release revision."""
+
+    async def test_target_package_of_the_matching_action_is_requested(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        # The patchinfo actions of the request are not release packages.
+        assert fake.builds() == [[package_of(INCIDENT_BASE + 1)]]
+
+    async def test_several_revisions_of_one_request_share_its_release_package(
+        self, fake: ProductIBS
+    ) -> None:
+        repeated = rr(2, OTHER_REPOSITORY)
+        script_track(
+            fake,
+            [(rr(1, OTHER_REPOSITORY), ()), (repeated, (CVE,)), (repeated, (CVE,))],
+        )
+        script_builds(fake, (rr(1), [srpm(1)]), (repeated, [srpm(2)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(2))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        # Revisions 2 and 3 are pool builds; the run starts at revision 2.
+        assert outcomes == [ProductGAEvidence(repeated.number)]
+        assert fake.builds() == [[rr(1).release_package, repeated.release_package]]
+        assert codestream_diff(build(1)) not in diffs(fake)
+        assert diffs(fake)[-2:] == [
+            codestream_diff(build(3)),
+            codestream_diff(build(2)),
+        ]
+
+    async def test_union_of_two_matching_actions(self, fake: ProductIBS) -> None:
+        """D3: a request with two matching release actions for `L` in `C`
+        gives its revision both release packages."""
+        other_incident = INCIDENT_BASE + 50
+        first = rr(
+            1, OTHER_REPOSITORY, extra=(release(PACKAGE, other_incident, codestream=C),)
+        )
+        script_track(fake, [(first, (CVE,))])
+        fake.build_results(
+            C,
+            {first.release_package: [srpm(1)], package_of(other_incident): [srpm(50)]},
+        )
+        pools = FakePools()
+        pools.ships(POOL, srpm(50))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        assert fake.builds() == [[first.release_package, package_of(other_incident)]]
+
+
+class TestBuildResults:
+    """IBS Operations: the build-result requests of `R`."""
+
+    @pytest.mark.parametrize(("count", "requests"), [(100, 1), (101, 2), (250, 3)])
+    async def test_at_most_100_release_packages_per_request(
+        self, fake: ProductIBS, count: int, requests: int
+    ) -> None:
+        """One release request with `count` matching release actions (D3),
+        so the track source has `count` release packages: they are
+        requested in code-point order, at most 100 per request."""
+        incidents = [INCIDENT_BASE + 1000 + i for i in range(count - 1)]
+        first = rr(
+            1,
+            OTHER_REPOSITORY,
+            extra=tuple(release(PACKAGE, n, codestream=C) for n in incidents),
+        )
+        script_track(fake, [(first, (CVE,))])
+        packages = sorted([first.release_package, *map(package_of, incidents)])
+        fake.build_results(C, {name: [srpm(incident_of(name))] for name in packages})
+        pools = FakePools()
+        pools.ships(POOL, srpm(incident_of(packages[-1])))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        assert fake.builds() == [
+            packages[start : start + BUILD_RESULT_MAX_PACKAGES]
+            for start in range(0, count, BUILD_RESULT_MAX_PACKAGES)
+        ]
+        assert len(fake.builds()) == requests
+
+    async def test_several_package_404_repeated_per_package_as_spaced_requests(
+        self, fake: ProductIBS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The release package of revision 1 is unknown to IBS: the request
+        naming both answers HTTP 404 and is repeated once per package, each
+        a separate request after the delay; the unknown one contributes
+        nothing, and the earlier revision without source RPMs keeps `G`."""
+        events = record_sleeps(monkeypatch, fake)
+        unknown = rr(1, OTHER_REPOSITORY)
+        shipped = rr(2, OTHER_REPOSITORY)
+        script_track(fake, [(unknown, (CVE,)), (shipped, (CVE,))])
+        script_builds(fake, (shipped, [srpm(2)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(2))
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL,)), pools=pools, spacer=RequestSpacer(0.5)
+        )
+
+        assert outcomes == [ProductGAEvidence(shipped.number)]
+        assert fake.builds() == [
+            [unknown.release_package, shipped.release_package],
+            [unknown.release_package],
+            [shipped.release_package],
+        ]
+        build_positions = [i for i, event in enumerate(events) if event == "ibs:build"]
+        assert len(build_positions) == 3
+        assert all(events[i - 1] == "sleep:0.5" for i in build_positions)
+
+    async def test_single_package_404_is_not_repeated_and_contributes_nothing(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        fake.build_results(C, {})  # IBS no longer knows the release package
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        # No source RPM: `G` is empty and `J` decides.
+        assert outcomes == [released(first)]
+        assert fake.builds() == [[first.release_package]]
+
+    async def test_known_package_without_source_rpm_contributes_nothing(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, []))
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        assert await evaluate(occurrence(pools=(POOL,)), pools=pools) == [
+            released(first)
+        ]
+        assert fake.builds() == [[first.release_package]]
+
+    @pytest.mark.parametrize("position", ["request", "repeat"])
+    @pytest.mark.parametrize(
+        ("responder", "reason"),
+        [
+            (status_response(403), "http_status"),
+            (status_response(500), "http_status"),
+            (status_response(400), "http_status"),
+            (xml_response(MALFORMED), "malformed_xml"),
+            (xml_response(b"<collection/>"), "invalid_document"),
+            (
+                xml_response(
+                    build_result_document(C, binary_list("other.1", [srpm(9)]))
+                ),
+                "invalid_entry",
+            ),
+            (raising(httpx.ConnectError("fictional")), "transport"),
+            (raising(httpx.ReadTimeout("fictional")), "timeout"),
+        ],
+        ids=[
+            "http-403",
+            "http-500",
+            "http-400",
+            "malformed",
+            "root",
+            "unrequested-package",
+            "transport",
+            "timeout",
+        ],
+    )
+    async def test_other_failure_fails_the_pool_builds_of_the_track_source(
+        self, fake: ProductIBS, responder: Responder, reason: str, position: str
+    ) -> None:
+        """A failed build-result request, the request naming both release
+        packages or the single-package repeat after its HTTP 404, fails
+        every occurrence of the track source that needs `R`; `R` is not
+        requested again, and an occurrence without a pool still decides."""
+        first = rr(1, OTHER_REPOSITORY)
+        second = rr(2, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,)), (second, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]), (second, [srpm(2)]))
+        both = [first.release_package, second.release_package]
+        if position == "request":
+            fake.build_responder(C, both, responder)
+            expected_requests = [tuple(both)]
+        else:
+            fake.build_responder(C, both, status_response(404))
+            fake.build_responder(C, [second.release_package], responder)
+            expected_requests = [
+                tuple(both),
+                (first.release_package,),
+                (second.release_package,),
+            ]
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL,)),
+            occurrence(pools=(SECOND_POOL, POOL)),
+            occurrence(repositories=(OTHER_REPOSITORY,)),
+            pools=pools,
+        )
+
+        assert outcomes == [
+            EvidenceFailure(reason),
+            EvidenceFailure(reason),
+            released(first),
+        ]
+        assert distinct(fake.builds()) == expected_requests
+
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            (IBSCredentialsNotConfiguredError(), "ibs_credentials"),
+            (IBSAuthenticationError("signature_rejected"), "signature_rejected"),
+            (IBSAuthenticationError("unsupported_challenge"), "unsupported_challenge"),
+        ],
+        ids=["credentials", "signature-rejected", "unsupported-challenge"],
+    )
+    async def test_credentials_and_authentication_failures(
+        self,
+        fake: ProductIBS,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+        reason: str,
+    ) -> None:
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        calls: list[object] = []
+
+        async def failing(self: IBSClient, *args: object) -> object:
+            calls.append(args)
+            raise error
+
+        monkeypatch.setattr(IBSClient, "get_build_source_rpms", failing)
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL,)), occurrence(pools=(POOL,)), pools=pools
+        )
+
+        assert outcomes == [EvidenceFailure(reason)] * 2
+        assert len(calls) == 1
+
+    async def test_requested_once_per_track_source_and_never_shared(
+        self, fake: ProductIBS
+    ) -> None:
+        """Two occurrences of one track source need `R`: one request. The
+        same track source evaluated again requests it again: `R` is dropped
+        when a track source's evaluation ends."""
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+        pools.ships(SECOND_POOL, srpm("other"))
+        targets = [occurrence(pools=(POOL,)), occurrence(pools=(SECOND_POOL, POOL))]
+
+        results = await evaluate_calls(
+            [(C, PACKAGE, targets), (C, PACKAGE, targets)], pools=pools
+        )
+
+        assert results == [[ProductGAEvidence(first.number)] * 2] * 2
+        assert fake.builds() == [[first.release_package]] * 2
+
+    async def test_no_request_when_no_pool_ships_anything(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()  # every pool ships nothing (404 or not gzip)
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL, SECOND_POOL)), occurrence(), pools=pools
+        )
+
+        assert outcomes == [released(first)] * 2
+        assert pools.calls == [POOL, SECOND_POOL]
+        assert fake.build_paths() == []
+
+
+class TestPoolBuilds:
+    """Product GA Evidence, Pool Builds steps 1-5, through `evaluate()`."""
+
+    async def test_first_pool_with_contents_fetches_r_and_first_match_decides(
+        self, fake: ProductIBS
+    ) -> None:
+        """The first pool ships nothing, the second ships the build of
+        revision 1 and decides `G`; the third, which ships the build of
+        revision 2, is never examined."""
+        first = rr(1, OTHER_REPOSITORY)
+        second = rr(2, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,)), (second, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]), (second, [srpm(2)]))
+        pools = FakePools()
+        pools.ships(SECOND_POOL, srpm(1), srpm("unrelated"))
+        pools.ships(THIRD_POOL, srpm(2))
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL, SECOND_POOL, THIRD_POOL)), pools=pools
+        )
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        assert pools.calls == [POOL, SECOND_POOL]
+        assert len(fake.builds()) == 1
+
+    async def test_pool_with_contents_but_no_match_continues(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm("unrelated"))
+        pools.ships(SECOND_POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL, SECOND_POOL)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        assert pools.calls == [POOL, SECOND_POOL]
+        assert len(fake.builds()) == 1
+
+    async def test_exact_whole_name_matching(self, fake: ProductIBS) -> None:
+        """A pool name that differs in case, or in its release, or that
+        extends the name, is no source RPM of `R`."""
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        name = srpm(1)
+        pools = FakePools()
+        pools.ships(
+            POOL,
+            name.upper(),
+            name.replace(".1.src.rpm", ".2.src.rpm"),
+            f"x{name}",
+            name.removesuffix(".src.rpm"),
+        )
+
+        assert await evaluate(occurrence(pools=(POOL,)), pools=pools) == [NO_EVIDENCE]
+
+    async def test_pools_that_ship_nothing_leave_codestream_ga_possible(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        ga_holds(fake, CVE)
+        pools = FakePools()
+
+        outcomes = await evaluate(occurrence(pools=(POOL, SECOND_POOL)), pools=pools)
+
+        assert outcomes == [CodestreamGAEvidence(GA_PROJECT)]
+        assert pools.calls == [POOL, SECOND_POOL]
+        assert fake.build_paths() == []
+
+    @pytest.mark.parametrize("shipped", ["main", "flavor"])
+    async def test_pool_ships_one_build_of_a_multibuild_release_package(
+        self, fake: ProductIBS, shipped: str
+    ) -> None:
+        """A pool ships the main build and need not ship the flavors; one
+        source RPM of the release package is enough."""
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        fake.build_results(
+            C,
+            {
+                first.release_package: [srpm("main")],
+                f"{first.release_package}:flavor": [srpm("flavor")],
+            },
+        )
+        pools = FakePools()
+        pools.ships(POOL, srpm(shipped))
+
+        assert await evaluate(occurrence(pools=(POOL,)), pools=pools) == [
+            ProductGAEvidence(first.number)
+        ]
+
+    async def test_source_rpm_of_two_release_packages_matches_neither(
+        self, fake: ProductIBS
+    ) -> None:
+        """`shared` is listed for both release packages: the pool that
+        ships only it has no pool build, and the GA evidence decides; a
+        pool that also ships another source RPM of revision 2 matches it."""
+        first = rr(1, OTHER_REPOSITORY)
+        second = rr(2, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,)), (second, (CVE,))])
+        script_builds(
+            fake, (first, [srpm("shared")]), (second, [srpm("shared"), srpm(2)])
+        )
+        ga_holds(fake, CVE)
+        pools = FakePools()
+        pools.ships(POOL, srpm("shared"))
+        pools.ships(SECOND_POOL, srpm("shared"), srpm(2))
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL,)), occurrence(pools=(SECOND_POOL,)), pools=pools
+        )
+
+        assert outcomes == [
+            CodestreamGAEvidence(GA_PROJECT),
+            ProductGAEvidence(second.number),
+        ]
+
+    @pytest.mark.parametrize(
+        ("rpms", "reach", "expected"),
+        [
+            pytest.param(
+                ([srpm(1)], [], [srpm(3)]),
+                (OTHER_REPOSITORY, OTHER_REPOSITORY, OTHER_REPOSITORY),
+                "ga",
+                id="later-revision-without-source-rpms-empties",
+            ),
+            pytest.param(
+                ([srpm(1), srpm("shared")], [srpm(2), srpm("shared")], [srpm(3)]),
+                (OTHER_REPOSITORY, OTHER_REPOSITORY, OTHER_REPOSITORY),
+                "ga",
+                id="later-revision-that-lost-one-empties",
+            ),
+            pytest.param(
+                ([], [srpm(2)], [srpm(3)]),
+                (OTHER_REPOSITORY, OTHER_REPOSITORY, OTHER_REPOSITORY),
+                "product_ga:2",
+                id="earlier-revision-without-source-rpms-keeps",
+            ),
+            pytest.param(
+                ([srpm(1)], [], [srpm(3)]),
+                (OTHER_REPOSITORY, OTHER_REPOSITORY, REPOSITORY),
+                "product_ga:1",
+                id="revision-earlier-than-j-keeps",
+            ),
+            pytest.param(
+                ([srpm(1)], [srpm(2)], []),
+                (REPOSITORY, OTHER_REPOSITORY, OTHER_REPOSITORY),
+                "ga",
+                id="revision-later-than-j-and-g-empties",
+            ),
+        ],
+    )
+    async def test_step_5(
+        self,
+        fake: ProductIBS,
+        rpms: tuple[list[str], list[str], list[str]],
+        reach: tuple[str, str, str],
+        expected: str,
+    ) -> None:
+        """Three release revisions, each carrying `CVE`, reaching `reach`
+        with source RPMs `rpms`. The pool ships the first source RPM of
+        revision 1 (or of revision 2 when revision 1 has none). The GA
+        evidence holds, so a `G` emptied by step 5 records `codestream_ga`
+        (`J` is empty or starts at the first build): the GA evidence is
+        evaluated after `G` is emptied, and never while `G` is kept."""
+        releases = [rr(n, target) for n, target in enumerate(reach, start=1)]
+        script_track(fake, [(r, (CVE,)) for r in releases])
+        script_builds(fake, *zip(releases, rpms, strict=True))
+        ga_holds(fake, CVE)
+        pools = FakePools()
+        pools.ships(POOL, (rpms[0] or rpms[1])[0])
+
+        [outcome] = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        kind, _, number = expected.partition(":")
+        if kind == "ga":
+            assert outcome == CodestreamGAEvidence(GA_PROJECT)
+        else:
+            assert outcome == ProductGAEvidence(releases[int(number) - 1].number)
+            assert fake.of("meta") == []
+
+    async def test_failed_pool_before_the_stopping_point_fails_the_occurrence(
+        self, fake: ProductIBS
+    ) -> None:
+        """The first pool fails: the occurrences that need it fail with its
+        category and name it; later pools are not examined, no `R` is read,
+        and an occurrence without that pool decides."""
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()
+        pools.fails(POOL, "xml_structure", None)
+        pools.ships(SECOND_POOL, srpm(1))
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL, SECOND_POOL)),
+            occurrence(pools=(POOL,)),
+            occurrence(),
+            pools=pools,
+        )
+
+        failure = EvidenceFailure("xml_structure", repository=POOL)
+        assert outcomes == [failure, failure, released(first)]
+        assert pools.calls == [POOL, POOL]
+        assert fake.build_paths() == []
+
+    async def test_failed_pool_after_the_stopping_point_is_never_examined(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+        pools.fails(SECOND_POOL)
+
+        outcomes = await evaluate(occurrence(pools=(POOL, SECOND_POOL)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        assert pools.calls == [POOL]
+
+    async def test_no_pool_examination_without_a_release_revision(
+        self, fake: ProductIBS
+    ) -> None:
+        declined = rr(1, REPOSITORY, state=IBSRequestState.DECLINED)
+        script_track(fake, [(None, (CVE,)), (declined, (CVE,))], collected=())
+        fake.request(declined.number, declined.document())
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [NO_EVIDENCE]
+        assert pools.calls == []
+        assert fake.build_paths() == []
+
+    async def test_no_pool_examination_for_an_occurrence_without_pool(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        pools = FakePools()
+
+        assert await evaluate(occurrence(), pools=pools) == [released(first)]
+        assert pools.calls == []
+        assert fake.build_paths() == []
+
+    async def test_pool_shared_by_occurrences_and_track_sources_examined_once(
+        self, fake: ProductIBS
+    ) -> None:
+        """The real `ProductPoolExaminations`: one pool of two occurrences
+        of each of two track sources is examined once for the invocation
+        (two `repomd.xml` requests and one primary artifact)."""
+        first = rr(1, OTHER_REPOSITORY)
+        sibling = rr(2, OTHER_REPOSITORY, package=SIBLING_PACKAGE)
+        script_track(fake, [(first, (CVE,))])
+        script_track(fake, [(sibling, (CVE,))], package=SIBLING_PACKAGE)
+        fake.build_results(
+            C,
+            {
+                first.release_package: [srpm(1)],
+                sibling.release_package: ["example-libs-2.0-150600.3.2.1.src.rpm"],
+            },
+        )
+        item = pool_artifact(
+            primary_document(
+                binary_entry("example", srpm(1)),
+                binary_entry("example-libs", "example-libs-2.0-150600.3.2.1.src.rpm"),
+            )
+        )
+        server = PoolServer()
+        server.add(POOL, item)
+        spacer = RequestSpacer()
+        async with (
+            server.client() as client,
+            ProductPoolExaminations(
+                client, spacer=spacer, base_url=TEST_BASE_URL
+            ) as pools,
+        ):
+            results = await evaluate_calls(
+                [
+                    (
+                        C,
+                        PACKAGE,
+                        [occurrence(pools=(POOL,)), occurrence(pools=(POOL,))],
+                    ),
+                    (
+                        C,
+                        SIBLING_PACKAGE,
+                        [occurrence(pools=(POOL,)), occurrence(pools=(POOL,))],
+                    ),
+                ],
+                pools=pools,
+                spacer=spacer,
+            )
+
+        assert results == [
+            [ProductGAEvidence(first.number)] * 2,
+            [ProductGAEvidence(sibling.number)] * 2,
+        ]
+        assert len(server.requests_to(server.repomd_url(POOL))) == 2
+        assert len(server.requests_to(server.artifact_url(POOL, item))) == 1
+
+
+class TestProductGADecision:
+    """The Track Release Decision with pool builds, through `evaluate()`."""
+
+    async def test_product_ga_without_j_never_asks_for_ga(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        ga_holds(fake, CVE)
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(first.number)]
+        assert fake.of("meta") == []
+
+    async def test_product_ga_when_the_run_starts_at_an_undelivered_pool_build(
+        self, fake: ProductIBS
+    ) -> None:
+        pool_build = rr(1, OTHER_REPOSITORY)
+        delivered = rr(2, REPOSITORY)
+        script_track(fake, [(pool_build, (CVE,)), (delivered, (CVE,))])
+        script_builds(fake, (pool_build, [srpm(1)]), (delivered, [srpm(2)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [ProductGAEvidence(pool_build.number)]
+
+    async def test_track_release_when_a_release_also_delivered_the_pool_build(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        ga_holds(fake, CVE)
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [released(first)]
+        assert fake.of("meta") == []
+
+    async def test_no_evidence_when_the_last_build_is_a_pool_build_without_cve(
+        self, fake: ProductIBS
+    ) -> None:
+        delivered = rr(1, REPOSITORY)
+        pool_build = rr(2, OTHER_REPOSITORY)
+        script_track(fake, [(delivered, (CVE,)), (pool_build, ())])
+        script_builds(fake, (delivered, [srpm(1)]), (pool_build, [srpm(2)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(2))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [NO_EVIDENCE]
+        assert codestream_diff(build(1)) not in diffs(fake)
+
+    async def test_pool_build_earlier_than_j_without_cve(
+        self, fake: ProductIBS
+    ) -> None:
+        pool_build = rr(1, OTHER_REPOSITORY)
+        delivered = rr(2, REPOSITORY)
+        script_track(fake, [(pool_build, ()), (delivered, (CVE,))])
+        script_builds(fake, (pool_build, [srpm(1)]), (delivered, [srpm(2)]))
+        ga_holds(fake, CVE)
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+
+        outcomes = await evaluate(occurrence(pools=(POOL,)), pools=pools)
+
+        assert outcomes == [released(delivered)]
+        assert fake.of("meta") == []
+
+    async def test_failed_pool_does_not_fail_a_sibling_without_it(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        pools = FakePools()
+        pools.fails(POOL, "transport", None)
+
+        outcomes = await evaluate(
+            occurrence(pools=(POOL,)),
+            occurrence(pools=(SECOND_POOL,)),
+            pools=pools,
+        )
+
+        assert outcomes == [
+            EvidenceFailure("transport", repository=POOL),
+            released(first),
+        ]

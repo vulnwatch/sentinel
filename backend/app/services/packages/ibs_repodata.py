@@ -6,11 +6,15 @@ Pure functions of the IBS Product repository download boundary
 - Download Origin and Repository Paths > Repository qualification and URL
   construction: which retained `ProductRepository.repo_name` values are
   requested, and the URL built from their validated segments;
+- Product GA Evidence > Pool Repositories: the same rules for the
+  `SUSE:Products:` pool names and their `/product` roots;
 - Repository Traversal: the deterministic order within one tier;
 - Download Origin and Repository Paths > Artifact location: validation of
-  the updateinfo `location/@href`;
+  the updateinfo and pool primary `location/@href`;
 - Repomd Contract (with Checksums) and the `repomd.xml` rows of Resource
-  and XML Safety: the updateinfo identity tuple of a complete document.
+  and XML Safety: the updateinfo identity tuple of a complete document,
+  and (Product GA Evidence > Pool Examination, Metadata and Snapshot) the
+  identity tuple of the pool `primary` entry under the pool primary limits.
 
 `RepositoryDataError` carries the bounded failure category shared by the
 whole boundary (Irreversibility, Audit, and Observability:
@@ -20,7 +24,7 @@ whole boundary (Irreversibility, Audit, and Observability:
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -70,10 +74,16 @@ REPOMD_MAX_ELEMENTS: Final = 10_000
 UPDATEINFO_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
 UPDATEINFO_MAX_OPEN_BYTES: Final = 256 * 1024 * 1024
 UPDATEINFO_MAX_RATIO: Final = 100
+# The pool primary rows are separate rows of the specification; their values
+# equal the updateinfo rows (32 MiB, 256 MiB) and the shared 100:1 ratio.
+POOL_PRIMARY_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
+POOL_PRIMARY_MAX_OPEN_BYTES: Final = 256 * 1024 * 1024
+POOL_PRIMARY_MAX_RATIO: Final = 100
 
 # --- Repository names --------------------------------------------------------
 
 _REPOSITORY_PREFIX: Final = "SUSE:Updates:"
+_POOL_PREFIX: Final = "SUSE:Products:"
 _SEGMENT: Final = re.compile(r"[A-Za-z0-9._+-]+")
 _EXCLUDED_TERMINAL_SEGMENTS: Final = frozenset({"debug", "src"})
 _NON_RPM_TARGETS: Final = ("Debian", "Ubuntu")
@@ -94,7 +104,21 @@ def qualify_repository_name(repo_name: str) -> tuple[str, ...] | None:
     segments are rejected because URL normalization would otherwise move
     the request outside `SUSE/Updates` or the configured base path.
     """
-    if not repo_name.startswith(_REPOSITORY_PREFIX):
+    return _qualify(repo_name, _REPOSITORY_PREFIX)
+
+
+def qualify_pool_name(repo_name: str) -> tuple[str, ...] | None:
+    """Return the validated segments of a pool repository name, or `None`.
+
+    The rules of `qualify_repository_name()` with the prefix
+    `SUSE:Products:` instead of `SUSE:Updates:` (Product GA Evidence >
+    Pool Repositories); `None` means the name is not a pool repository.
+    """
+    return _qualify(repo_name, _POOL_PREFIX)
+
+
+def _qualify(repo_name: str, prefix: str) -> tuple[str, ...] | None:
+    if not repo_name.startswith(prefix):
         return None
     segments = tuple(repo_name.split(":"))
     if not all(
@@ -120,13 +144,25 @@ def repository_root_url(base_url: str, segments: tuple[str, ...]) -> str:
     return f"{base_url}/{'/'.join(segments)}/update"
 
 
-def order_tier(repo_names: Iterable[str]) -> list[str]:
+def pool_root_url(base_url: str, segments: tuple[str, ...]) -> str:
+    """The pool repository root: validated base, `/`-joined segments,
+    `/product`; `segments` come from `qualify_pool_name()`."""
+    return f"{base_url}/{'/'.join(segments)}/product"
+
+
+def order_tier(
+    repo_names: Iterable[str],
+    *,
+    qualify: Callable[[str], tuple[str, ...] | None] = qualify_repository_name,
+) -> list[str]:
     """Qualified, distinct repository names of one tier in traversal order.
 
     Names without a recognized terminal architecture come first in lexical
     order, then terminal `x86_64` names in lexical order, then the other
     recognized architectures in lexical architecture order with the name
-    as final tiebreaker. Unqualified names are dropped.
+    as final tiebreaker. Names that `qualify` rejects (by default
+    `qualify_repository_name()`; `qualify_pool_name()` for pools) are
+    dropped.
     """
 
     def key(name: str) -> tuple[int, str, str]:
@@ -137,7 +173,7 @@ def order_tier(repo_names: Iterable[str]) -> list[str]:
             return (1, "", name)
         return (2, architecture, name)
 
-    qualified = {name for name in repo_names if qualify_repository_name(name)}
+    qualified = {name for name in repo_names if qualify(name)}
     return sorted(qualified, key=key)
 
 
@@ -202,8 +238,9 @@ zero."""
 
 
 @dataclass(frozen=True, slots=True)
-class UpdateinfoIdentity:
-    """The updateinfo identity tuple of one `repomd.xml` snapshot.
+class ArtifactIdentity:
+    """The identity tuple of one repodata artifact in a `repomd.xml`
+    snapshot: the updateinfo entry, or the `primary` entry of a pool.
 
     Checksum values are lowercase; two snapshots are consistent when their
     identities are equal (Snapshot Consistency, step 4).
@@ -219,22 +256,51 @@ class UpdateinfoIdentity:
     timestamp: int
 
 
+@dataclass(frozen=True, slots=True)
+class NonGzipPrimary:
+    """A pool `primary` entry whose safe location does not end with `.gz`.
+
+    The pool is complete and ships nothing; its artifact is never
+    requested and the entry's other fields are not validated (Product GA
+    Evidence > Pool Examination, Metadata).
+    """
+
+
+# One consumed field occurrence: its attributes, its text, and whether the
+# text stayed valid while parsing (no child element in a text field, no
+# text beyond `_MAX_FIELD_TEXT`).
+_Value = tuple[dict[str, str], str, bool]
+_Entry = dict[str, list[_Value]]
+
+
 class _RepomdHandler:
-    def __init__(self) -> None:
-        self.entries: list[dict[str, list[tuple[dict[str, str], str]]]] = []
+    """Collects the consumed fields of every `data` child of the root whose
+    exact `type` is `data_type`.
+
+    With `eager`, a child element in a text field or overlong field text
+    fails the document while parsing; otherwise the field occurrence is
+    only marked invalid, so that an entry whose fields are never read
+    cannot fail the document because of them.
+    """
+
+    def __init__(self, data_type: str, *, eager: bool) -> None:
+        self._data_type = data_type
+        self._eager = eager
+        self.entries: list[_Entry] = []
         self._stack: list[str] = []
-        self._entry: dict[str, list[tuple[dict[str, str], str]]] | None = None
+        self._entry: _Entry | None = None
         self._field: str | None = None
         self._field_attributes: dict[str, str] = {}
         self._text: list[str] = []
         self._text_length = 0
         self._field_has_child = False
+        self._text_overflow = False
 
     def start_element(self, name: str, attributes: dict[str, str]) -> None:
         depth = len(self._stack)
         if depth == 0 and name != _ROOT:
             raise RepositoryDataError("xml_structure")
-        if depth == 1 and name == _DATA and attributes.get("type") == "updateinfo":
+        if depth == 1 and name == _DATA and attributes.get("type") == self._data_type:
             self._entry = {}
             self.entries.append(self._entry)
         elif depth == 2 and self._entry is not None and name in _FIELD_NAMES:
@@ -243,6 +309,7 @@ class _RepomdHandler:
             self._text = []
             self._text_length = 0
             self._field_has_child = False
+            self._text_overflow = False
         elif depth >= 3 and self._field is not None:
             self._field_has_child = True
         self._stack.append(name)
@@ -251,11 +318,13 @@ class _RepomdHandler:
         self._stack.pop()
         depth = len(self._stack)
         if depth == 2 and self._field is not None and self._entry is not None:
-            if self._field_has_child and self._field in _TEXT_FIELDS:
+            invalid_child = self._field_has_child and self._field in _TEXT_FIELDS
+            if invalid_child and self._eager:
                 raise RepositoryDataError("xml_structure")
             text = "".join(self._text)
+            valid = not (invalid_child or self._text_overflow)
             self._entry.setdefault(self._field, []).append(
-                (self._field_attributes, text)
+                (self._field_attributes, text, valid)
             )
             self._field = None
         elif depth == 1:
@@ -265,30 +334,37 @@ class _RepomdHandler:
         if self._field is not None and len(self._stack) == 3:
             self._text_length += len(data)
             if self._text_length > _MAX_FIELD_TEXT:
-                raise RepositoryDataError("xml_structure")
+                if self._eager:
+                    raise RepositoryDataError("xml_structure")
+                self._text_overflow = True
+                self._text = []
+                return
             self._text.append(data)
 
 
-def _single(
-    entry: dict[str, list[tuple[dict[str, str], str]]], field: str
-) -> tuple[dict[str, str], str]:
+def _single(entry: _Entry, field: str) -> _Value:
     values = entry.get(field, [])
     if len(values) != 1:
         raise RepositoryDataError("xml_structure")
     return values[0]
 
 
-def _unsigned(entry: dict[str, list[tuple[dict[str, str], str]]], field: str) -> int:
-    _, text = _single(entry, field)
+def _valid_text(entry: _Entry, field: str) -> tuple[dict[str, str], str]:
+    attributes, text, valid = _single(entry, field)
+    if not valid:
+        raise RepositoryDataError("xml_structure")
+    return attributes, text
+
+
+def _unsigned(entry: _Entry, field: str) -> int:
+    _, text = _valid_text(entry, field)
     if not CANONICAL_UNSIGNED.fullmatch(text):
         raise RepositoryDataError("xml_structure")
     return int(text)
 
 
-def _checksum(
-    entry: dict[str, list[tuple[dict[str, str], str]]], field: str
-) -> tuple[str, str]:
-    attributes, text = _single(entry, field)
+def _checksum(entry: _Entry, field: str) -> tuple[str, str]:
+    attributes, text = _valid_text(entry, field)
     algorithm = CHECKSUM_ALGORITHMS.get(attributes.get("type", ""))
     if algorithm is None:
         raise RepositoryDataError("checksum")
@@ -297,7 +373,60 @@ def _checksum(
     return attributes["type"], text.lower()
 
 
-def parse_repomd(content: bytes) -> UpdateinfoIdentity | None:
+def _entries(content: bytes, data_type: str, *, eager: bool) -> list[_Entry]:
+    """The entries of `data_type` of a complete, safe `repomd.xml`."""
+    handler = _RepomdHandler(data_type, eager=eager)
+    parser = SafeXMLParser(
+        handler,
+        limits=XMLLimits(max_depth=REPOMD_MAX_DEPTH, max_elements=REPOMD_MAX_ELEMENTS),
+    )
+    try:
+        parser.feed(content)
+        parser.close()
+    except XMLSafetyError as exc:
+        category: RepositoryFailureCategory = (
+            "resource_limit" if exc.reason == "resource_limit" else "xml_structure"
+        )
+        raise RepositoryDataError(category) from None
+    return handler.entries
+
+
+def _location(entry: _Entry) -> str:
+    attributes, _, _ = _single(entry, "location")
+    return validate_artifact_location(attributes.get("href", ""))
+
+
+def _identity(
+    entry: _Entry,
+    location: str,
+    *,
+    max_compressed: int,
+    max_open: int,
+    max_ratio: int,
+) -> ArtifactIdentity:
+    checksum_type, checksum = _checksum(entry, "checksum")
+    open_checksum_type, open_checksum = _checksum(entry, "open-checksum")
+    size = _unsigned(entry, "size")
+    open_size = _unsigned(entry, "open-size")
+    timestamp = _unsigned(entry, "timestamp")
+
+    if size == 0:
+        raise RepositoryDataError("size")
+    if size > max_compressed or open_size > max_open or open_size > size * max_ratio:
+        raise RepositoryDataError("resource_limit")
+    return ArtifactIdentity(
+        location=location,
+        checksum_type=checksum_type,
+        checksum=checksum,
+        open_checksum_type=open_checksum_type,
+        open_checksum=open_checksum,
+        size=size,
+        open_size=open_size,
+        timestamp=timestamp,
+    )
+
+
+def parse_repomd(content: bytes) -> ArtifactIdentity | None:
     """Validate a complete `repomd.xml` and return its updateinfo identity.
 
     Returns `None` when the document has no `data` child of type
@@ -312,48 +441,49 @@ def parse_repomd(content: bytes) -> UpdateinfoIdentity | None:
     `resource_limit` otherwise). Unknown non-consumed elements and
     attributes are ignored.
     """
-    handler = _RepomdHandler()
-    parser = SafeXMLParser(
-        handler,
-        limits=XMLLimits(max_depth=REPOMD_MAX_DEPTH, max_elements=REPOMD_MAX_ELEMENTS),
-    )
-    try:
-        parser.feed(content)
-        parser.close()
-    except XMLSafetyError as exc:
-        category: RepositoryFailureCategory = (
-            "resource_limit" if exc.reason == "resource_limit" else "xml_structure"
-        )
-        raise RepositoryDataError(category) from None
-    if not handler.entries:
+    entries = _entries(content, "updateinfo", eager=True)
+    if not entries:
         return None
-    if len(handler.entries) > 1:
+    if len(entries) > 1:
         raise RepositoryDataError("xml_structure")
-    entry = handler.entries[0]
+    entry = entries[0]
+    return _identity(
+        entry,
+        _location(entry),
+        max_compressed=UPDATEINFO_MAX_COMPRESSED_BYTES,
+        max_open=UPDATEINFO_MAX_OPEN_BYTES,
+        max_ratio=UPDATEINFO_MAX_RATIO,
+    )
 
-    location_attributes, _ = _single(entry, "location")
-    location = validate_artifact_location(location_attributes.get("href", ""))
-    checksum_type, checksum = _checksum(entry, "checksum")
-    open_checksum_type, open_checksum = _checksum(entry, "open-checksum")
-    size = _unsigned(entry, "size")
-    open_size = _unsigned(entry, "open-size")
-    timestamp = _unsigned(entry, "timestamp")
 
-    if size == 0:
-        raise RepositoryDataError("size")
-    if (
-        size > UPDATEINFO_MAX_COMPRESSED_BYTES
-        or open_size > UPDATEINFO_MAX_OPEN_BYTES
-        or open_size > size * UPDATEINFO_MAX_RATIO
-    ):
-        raise RepositoryDataError("resource_limit")
-    return UpdateinfoIdentity(
-        location=location,
-        checksum_type=checksum_type,
-        checksum=checksum,
-        open_checksum_type=open_checksum_type,
-        open_checksum=open_checksum,
-        size=size,
-        open_size=open_size,
-        timestamp=timestamp,
+_GZIP_SUFFIX: Final = ".gz"
+
+
+def parse_pool_repomd(content: bytes) -> ArtifactIdentity | NonGzipPrimary:
+    """Validate a pool's complete `repomd.xml` and return its primary
+    identity (Product GA Evidence > Pool Examination, Metadata).
+
+    The document must have exactly one `data` child of type `primary` in
+    the repomd namespace; zero or several fail (`xml_structure`). The entry
+    must have exactly one `location` (`xml_structure`) whose `href` is a
+    safe artifact location (`unsafe_path`). An `href` that does not end
+    with `.gz` returns `NonGzipPrimary` without validating the entry's
+    other fields. Otherwise the fields are validated as for updateinfo
+    (`parse_repomd()`), with the pool primary size limits. Document-level
+    failures are those of `parse_repomd()`.
+    """
+    entries = _entries(content, "primary", eager=False)
+    if len(entries) != 1:
+        raise RepositoryDataError("xml_structure")
+    entry = entries[0]
+    location = _location(entry)
+    if not location.endswith(_GZIP_SUFFIX):
+        return NonGzipPrimary()
+    _valid_text(entry, "location")
+    return _identity(
+        entry,
+        location,
+        max_compressed=POOL_PRIMARY_MAX_COMPRESSED_BYTES,
+        max_open=POOL_PRIMARY_MAX_OPEN_BYTES,
+        max_ratio=POOL_PRIMARY_MAX_RATIO,
     )

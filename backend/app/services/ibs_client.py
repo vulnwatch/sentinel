@@ -5,8 +5,9 @@ IBSClient) for the targeted source-info and expanded source-diff operations
 used by track release detection, submission tracking, and Product release
 detection; for the request ID search, request point detail, request action
 diff, package source history, and deleted package lookup operations used by
-submission tracking; and for the release request collection search and
-project metadata used by Product release detection, with the SSH-signature
+submission tracking; and for the release request collection search,
+project metadata, and build result source packages used by Product
+release detection, with the SSH-signature
 authentication of Request Authentication and the in-memory cookies of
 Session Reuse (`app.services.ibs_signature_auth`). The source-info and
 source-diff parsing outcomes follow
@@ -40,9 +41,10 @@ content.
 
 The request operations return `RequestEvidenceResult` values instead of
 raising for unusable evidence: the operation-specific HTTP statuses (every
-search 4xx except 401 and 403, for both searches; a detail, history, or
-project metadata 404; a request action diff or deleted package lookup 400
-or 404) become incomplete results without reading the body, and a parser
+search 4xx except 401 and 403, for both searches; a detail, history,
+project metadata, or build result 404; a request action diff or deleted
+package lookup 400 or 404) become incomplete results without reading the
+body, and a parser
 failure, interrupted body, or invalid document becomes an incomplete result
 with one bounded reason.
 Every other final non-2xx response raises the original
@@ -72,8 +74,11 @@ from app.core.ibs_ssh_key import (
 )
 from app.services.http_client import create_http_client
 from app.services.ibs_request_evidence import (
+    BUILD_REPOSITORY,
     SUSE_NAMESPACE,
     AcceptInfo,
+    BuildResultHandler,
+    BuildSourceRpms,
     DeletedPackage,
     DeletedPackageHandler,
     EvidenceHandler,
@@ -108,9 +113,11 @@ from app.services.ibs_signature_auth import (
 from app.services.xml_safety import SafeXMLParser, XMLSafetyError
 
 __all__ = [
+    "BUILD_RESULT_MAX_PACKAGES",
     "HTTP_CLIENT_NAME",
     "AcceptInfo",
     "AuthenticationFailureReason",
+    "BuildSourceRpms",
     "DeletedPackage",
     "DiffIssue",
     "DiffIssueState",
@@ -140,6 +147,12 @@ __all__ = [
 ]
 
 HTTP_CLIENT_NAME: Final = "ibs_client"
+
+# IBS rejects an overlong request URL with HTTP 414 (ibs-integration.md,
+# Build Result Source Packages and Product-Release Contract Verification
+# Status: 100 and 300 packages answered, 600 did not).
+BUILD_RESULT_MAX_PACKAGES: Final = 100
+"""The most distinct packages that one build-result request names."""
 
 SourceInfoFailure = Literal[
     "missing",
@@ -575,6 +588,71 @@ class IBSClient:
             incomplete_status=_not_found_status,
         )
 
+    async def get_build_source_rpms(
+        self, project: str, packages: Collection[str]
+    ) -> RequestEvidenceResult[BuildSourceRpms]:
+        """Read the source RPMs of the builds of `packages` in `project`:
+        `GET /build/{project}/_result?view=binarylist&repository=standard&
+        multibuild=1&package={package}...`, one `package` parameter per
+        package in the given order (ibs-integration.md, Build Result Source
+        Packages).
+
+        A complete result maps every requested package to the set of
+        source RPM file names (`.src.rpm` or `.nosrc.rpm`) that its binary
+        lists and those of its `{package}:{flavor}` multibuild flavors name
+        in any architecture, possibly empty. Nothing else is consumed.
+
+        Raises `ValueError` before any HTTP request for a `project` that is
+        not an IBS name or is outside `SUSE:`, a bare string instead of a
+        collection, an empty collection, more than
+        `BUILD_RESULT_MAX_PACKAGES` packages, a package that is not an IBS
+        name, and duplicate packages; then
+        `IBSCredentialsNotConfiguredError`; `IBSAuthenticationError`; and
+        the `httpx` exception of a transport failure and of every final
+        non-2xx response except 404, which is an incomplete result
+        (`not_found`) whose body is not read: IBS answers it for an unknown
+        project or repository and for the whole request when one package
+        is unknown. Another root or a `result` of another project or
+        repository (`invalid_document`), a binary list of a package that
+        was not requested or a malformed source RPM file name
+        (`invalid_entry`), and a malformed or interrupted document
+        (`malformed_xml`, `interrupted_response`) are incomplete results.
+        """
+        _validate_name(project, "project")
+        if not project.startswith(SUSE_NAMESPACE):
+            msg = "build result project must be in the SUSE: namespace"
+            raise ValueError(msg)
+        if isinstance(packages, str):
+            msg = "packages must be a collection of package names, not a string"
+            raise ValueError(msg)
+        requested = tuple(packages)
+        if not requested:
+            msg = "packages must not be empty"
+            raise ValueError(msg)
+        if len(requested) > BUILD_RESULT_MAX_PACKAGES:
+            msg = f"at most {BUILD_RESULT_MAX_PACKAGES} packages per build result"
+            raise ValueError(msg)
+        for package in requested:
+            _validate_name(package, "package")
+        if len(set(requested)) != len(requested):
+            msg = "packages must be distinct"
+            raise ValueError(msg)
+        self._require_credentials()
+
+        params = [
+            ("view", "binarylist"),
+            ("repository", BUILD_REPOSITORY),
+            ("multibuild", "1"),
+            *(("package", package) for package in requested),
+        ]
+        return await self._read_evidence(
+            "GET",
+            f"build/{_segment(project)}/_result",
+            params,
+            BuildResultHandler(project, requested),
+            incomplete_status=_not_found_status,
+        )
+
     async def get_request(
         self, request_number: int
     ) -> RequestEvidenceResult[IBSRequestDetail]:
@@ -888,7 +966,8 @@ def _search_incomplete_status(status: int) -> IncompleteReason | None:
 
 
 def _not_found_status(status: int) -> IncompleteReason | None:
-    """Point detail and source history: only a 404 is incomplete evidence."""
+    """Point detail, source history, project metadata, and build result:
+    only a 404 is incomplete evidence."""
     return "not_found" if status == httpx.codes.NOT_FOUND else None
 
 

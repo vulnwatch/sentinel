@@ -616,6 +616,12 @@ class TestRequestAuthentication:
                 f'<project name="{LIVE_PROJECT}"/>'.encode(),
                 lambda c: c.get_project_meta(LIVE_PROJECT),
             ),
+            "get_build_source_rpms": (
+                "GET",
+                f"/build/{LIVE_PROJECT}/_result",
+                b"<resultlist/>",
+                lambda c: c.get_build_source_rpms(LIVE_PROJECT, ["curl.80001"]),
+            ),
         }
         public = {
             name

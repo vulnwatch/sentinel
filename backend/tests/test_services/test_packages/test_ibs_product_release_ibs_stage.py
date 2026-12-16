@@ -1,11 +1,12 @@
 """Tests for the IBS stage of the IBS Product release reconciliation boundary
 (backend/app/services/packages/ibs_product_release.py:
 `reconcile_ibs_product_releases()` and `_release_occurrence()` with
-`track_release` and `codestream_ga` evidence): the evidence order, the
-recorded evidence, per-track-source transactions, the invocation's
-`IBSClient`, IBS failures and their logs, races, cross-run state, the
-request delay across both stages, and one contract test over the sanitized
-live IBS fixtures.
+`track_release`, `product_ga`, and `codestream_ga` evidence): the evidence
+order, the recorded evidence, per-track-source transactions, the
+invocation's `IBSClient`, IBS failures and their logs, races, cross-run
+state, the request delay across both stages, the Product GA evidence of
+pool repositories (recording, pool failure logs, spacing, and the pool
+boundary), and one contract test over the sanitized live IBS fixtures.
 
 Owning specifications:
 
@@ -19,12 +20,17 @@ Owning specifications:
   Local mutation and concurrency (two stages; track sources in ascending
   code-point order of codestream and package; the transactions of a track
   source before the next track source's IBS I/O; locked reload,
-  concurrent no-op, stale no-op); Irreversibility, Audit, and
+  concurrent no-op, stale no-op); Product GA Evidence (Pool Repositories,
+  Pool Builds: one repository-level log per failed pool and invocation,
+  never a track-source-level one); Irreversibility, Audit, and
   Observability (one `product_released` event with the release request
-  number or GA project; the track source and occurrence events; bounded
-  logs); Fetcher: Algorithm step 4 (one `IBSClient` per invocation, closed
-  on every outcome), Request Delay, Error Handling (missing credentials);
-  Testing Requirements; External Contract Verification Status).
+  number or GA project; the repository, track source, and occurrence
+  events; bounded logs); Fetcher: Algorithm step 4 (one `IBSClient` per
+  invocation, closed on every outcome; pool examinations over the
+  anonymous download client), Request Delay, Error Handling (missing
+  credentials; a failed pool names itself as the occurrence's
+  `repository`); Testing Requirements; External Contract Verification
+  Status).
 - docs/features/packages/package-service.md (`record_product_release()`).
 - docs/features/tickets/ticket-audit-log.md (`product_released` detail
   contract: `release_request_number` or `ga_project`, `new_value` NULL for
@@ -48,7 +54,10 @@ without evidence), and `record_ibs_clients()` replaces the boundary's
 `IBSClient` by a recording subclass where a test counts instances.
 Concurrent changes after the IBS I/O of a track source and before its
 units are committed by an independent session from a wrapper of
-`IBSTrackEvidence.evaluate`. The live-chain test routes the sanitized
+`IBSTrackEvidence.evaluate`. Pool repositories are served by the fake
+pool server of `tests/support/ibs_pool.py` behind the same anonymous
+download client (`Repositories`); an unregistered pool answers HTTP 404, a
+pool that ships nothing. The live-chain test routes the sanitized
 captures of `tests/support/ibs_product_release_api.py` (public CVE,
 project, and repository names as served; fictional request numbers and
 checksums). All other data is fictional.
@@ -59,6 +68,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Final
@@ -87,7 +97,14 @@ from app.services.packages.ibs_product_track_evidence import IBSTrackEvidence
 from tests.support import ibs_product_release_api as live
 from tests.support.database import assert_lock_wait
 from tests.support.ibs_api import Responder, status_response, xml_response
-from tests.support.ibs_download import TEST_BASE_URL, DownloadServer
+from tests.support.ibs_download import TEST_BASE_URL, Artifact, DownloadServer
+from tests.support.ibs_download import xml_response as download_xml
+from tests.support.ibs_pool import (
+    PoolServer,
+    binary_entry,
+    pool_artifact,
+    primary_document,
+)
 from tests.support.ibs_product_release import (
     FETCHER,
     HISTORICAL_REPOSITORY,
@@ -98,6 +115,7 @@ from tests.support.ibs_product_release import (
     OTHER_REPOSITORY,
     PACKAGE,
     REPOSITORY,
+    REPOSITORY_FAILED,
     RUN_COMPLETED,
     SIBLING_PACKAGE,
     WAIT,
@@ -585,9 +603,8 @@ class TestRecordedEvidence:
             "SUSE:Updates:SLE-Example:15-SP6:x86_64:debug",
             "SUSE:Updates:SLE-Example:15-SP6:src",
             "SUSE:Updates:Ubuntu:24.04:x86_64",
-            "SUSE:Products:SLE-Example:15-SP6:x86_64",
         ],
-        ids=["debug", "src", "ubuntu", "products"],
+        ids=["debug", "src", "ubuntu"],
     )
     async def test_release_to_an_unqualified_repository_never_reaches_the_product(
         self, world: ReleaseWorld, ibs: ProductIBS, unqualified: str
@@ -1503,3 +1520,338 @@ class TestLiveChain:
         assert served.count(current) == 1
         assert len(served) == len(set(served))
         assert set(served) == {current, *walk_cve, *walk_ga, _issue_set("diff_ga")}
+
+
+# ---------------------------------------------------------------------------
+# 10. Product GA Evidence (Pool Repositories; Pool Builds)
+# ---------------------------------------------------------------------------
+
+POOL: Final = "SUSE:Products:SLE-Example:15-SP6:x86_64"
+FAILING_POOL: Final = "SUSE:Products:SLE-Example:15-SP6:aarch64"
+
+
+@dataclass
+class Repositories(DownloadServer):
+    """The anonymous download front door: update repositories as
+    `DownloadServer` serves them, pool repositories (`/SUSE/Products/`)
+    from `pools`. When `events` is set, appends `"update"` or `"pool"` per
+    request."""
+
+    pools: PoolServer = field(default_factory=PoolServer)
+    events: list[str] | None = None
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        pool = request.url.path.startswith("/ibs/SUSE/Products/")
+        if self.events is not None:
+            self.events.append("pool" if pool else "update")
+        if pool:
+            return self.pools(request)
+        return super().__call__(request)
+
+
+def srpm(n: int) -> str:
+    """The fictional source RPM file name of the build of release `n`."""
+    return f"{PACKAGE}-1.{n}-150600.3.{n}.1.src.rpm"
+
+
+def shipping(*source_rpms: str) -> Artifact:
+    """A gzip pool primary artifact whose binaries come from `source_rpms`."""
+    return pool_artifact(
+        primary_document(
+            *(
+                binary_entry(f"{PACKAGE}-bin{i}", name)
+                for i, name in enumerate(source_rpms)
+            )
+        )
+    )
+
+
+def repository_failed(
+    pool: str, count: int, reason_category: str, http_status: int | None
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "event": REPOSITORY_FAILED,
+        "log_level": "warning",
+        "repository": pool,
+        "affected_occurrence_count": count,
+        "reason_category": reason_category,
+    }
+    if http_status is not None:
+        entry["http_status"] = http_status
+    return entry
+
+
+async def _candidates(
+    world: ReleaseWorld, *occurrences: Occurrence
+) -> list[ProductReleaseCandidate]:
+    """The selected candidates of `occurrences`, as the fetcher loads them."""
+    probe = await world.probe()
+    wanted = {occurrence.id for occurrence in occurrences}
+    candidates = [
+        c
+        for c in await load_product_release_candidates(probe)
+        if c.occurrence_id in wanted
+    ]
+    await probe.rollback()
+    assert len(candidates) == len(wanted)
+    return candidates
+
+
+class TestProductGAEvidence:
+    async def test_product_ga_records_the_release_request_without_time(
+        self, world: ReleaseWorld, ibs: ProductIBS, units: UnitSessions
+    ) -> None:
+        """The Product's pool ships the build of release 1, which no
+        release delivered to its repositories: `product_ga`, `released_at`
+        NULL, and exactly one `product_released` event with the release
+        request number."""
+        (occurrence,) = await _seeded(world, current=(OTHER_REPOSITORY, POOL))
+        cve = _cve(occurrence)
+        first = rr(1, UNREACHED_REPOSITORY)
+        ibs.track(PACKAGE, [(first, (cve,))], current=(cve,))
+        ibs.build_results(IBS_REFERENCE, {first.release_package: [srpm(1)]})
+        server = Repositories()
+        server.pools.add(POOL, shipping(srpm(1)))
+        hook = Outcomes()
+
+        with capture_logs() as logs:
+            result = await _reconcile(
+                server, await _candidates(world, occurrence), hook
+            )
+
+        assert result == summary(selected=1, updated=1)
+        assert hook.kinds == [(occurrence.id, "updated")]
+        assert await release_evidence(world, occurrence) == "product_ga"
+        assert await released_at(world, occurrence) is None
+        assert await events_of(world, occurrence.ticket_id) == [
+            occurrence.product_ga_released_event(first.number)
+        ]
+        assert len(units.sessions) == 1
+        assert _own(logs) == [run_completed(selected=1, updated=1)]
+        # The advisory stage requested only the update repository.
+        assert [str(r.url) for r in server.requests] == [
+            server.repomd_url(OTHER_REPOSITORY)
+        ]
+
+    async def test_mixed_track_source(
+        self, world: ReleaseWorld, ibs: ProductIBS
+    ) -> None:
+        """One track source, three Products: one whose pool ships the
+        build of release 1, which reached none of its repositories
+        (`product_ga`); two without a pool that received release 2, one of
+        whose Ticket CVE the locked GA project contains (`codestream_ga`)
+        and one whose it does not (`track_release`). One build-result
+        request and one pool examination serve the track source."""
+        (pool_ga,) = await _seeded(world, current=(OTHER_REPOSITORY, POOL))
+        (track,) = await _seeded(world)
+        (ga,) = await _seeded(world)
+        cves = tuple(_cve(o) for o in (pool_ga, track, ga))
+        first = rr(1, UNREACHED_REPOSITORY)
+        second = rr(2, REPOSITORY)
+        ibs.track(PACKAGE, [(first, cves), (second, cves)], current=cves)
+        ibs.ga(PACKAGE, _cve(ga))
+        ibs.build_results(
+            IBS_REFERENCE,
+            {first.release_package: [srpm(1)], second.release_package: [srpm(2)]},
+        )
+        server = Repositories()
+        server.pools.add(POOL, shipping(srpm(1)))
+
+        result = await _reconcile(server, await _candidates(world, pool_ga, track, ga))
+
+        assert result == summary(selected=3, updated=3)
+        assert await release_evidence(world, pool_ga) == "product_ga"
+        assert await released_events(world, pool_ga.ticket_id) == [
+            pool_ga.product_ga_released_event(first.number)
+        ]
+        assert await release_evidence(world, track) == "track_release"
+        assert await released_at(world, track) == accepted_at(2)
+        assert await released_events(world, track.ticket_id) == [
+            track.track_released_event(accepted_z(2), second.number)
+        ]
+        assert await release_evidence(world, ga) == "codestream_ga"
+        assert await released_events(world, ga.ticket_id) == [
+            ga.ga_released_event(GA_PROJECT)
+        ]
+        assert ibs.builds() == [[first.release_package, second.release_package]]
+        assert len(server.pools.requests_to(server.pools.repomd_url(POOL))) == 2
+
+    @pytest.mark.parametrize(
+        ("responder", "reason", "http_status"),
+        [
+            pytest.param(download_status(403), "http_status", 403, id="http-403"),
+            pytest.param(
+                lambda _: download_xml(b"<<fictional"),
+                "xml_structure",
+                None,
+                id="malformed-repomd",
+            ),
+        ],
+    )
+    async def test_failed_pool_is_logged_once_at_repository_level(
+        self,
+        world: ReleaseWorld,
+        ibs: ProductIBS,
+        responder: Callable[[httpx.Request], httpx.Response],
+        reason: str,
+        http_status: int | None,
+    ) -> None:
+        """Three Products share a failing pool: two occurrences of the
+        track source `example` and one of the later track source
+        `example-libs` need it. The pool is examined once; one
+        `ibs_product_release_repository_failed` after the first track
+        source counts its two occurrences; every failed occurrence names
+        the pool, also in the later track source; no track-source-level
+        event. The occurrence of a Product without that pool records its
+        release."""
+        first, second = await _seeded(
+            world, 2, current=(OTHER_REPOSITORY, FAILING_POOL)
+        )
+        (without,) = await _seeded(world)
+        (later,) = await _seeded(
+            world,
+            package_name=SIBLING_PACKAGE,
+            current=(OTHER_REPOSITORY, FAILING_POOL),
+        )
+        cves = tuple(_cve(o) for o in (first, second, without))
+        delivered = rr(1, REPOSITORY)
+        ibs.track(PACKAGE, [(delivered, cves)], current=cves)
+        sibling_release = rr(2, UNREACHED_REPOSITORY, package=SIBLING_PACKAGE)
+        ibs.track(
+            SIBLING_PACKAGE, [(sibling_release, (_cve(later),))], current=(_cve(later),)
+        )
+        server = Repositories()
+        server.pools.script(server.pools.repomd_url(FAILING_POOL), responder)
+        hook = Outcomes()
+
+        with capture_logs() as logs:
+            result = await _reconcile(
+                server,
+                await _candidates(world, first, second, without, later),
+                hook,
+            )
+
+        assert result == summary(selected=4, updated=1, failed=3)
+        failing = sorted((first, second), key=lambda o: o.id)
+        assert _own(logs) == [
+            repository_failed(FAILING_POOL, 2, reason, http_status),
+            *(occurrence_failed(o, FAILING_POOL, reason) for o in failing),
+            occurrence_failed(later, FAILING_POOL, reason),
+            run_completed(selected=4, updated=1, failed=3),
+        ]
+        assert logged(logs, TRACK_SOURCE_FAILED) == []
+        assert len(server.pools.requests) == 1
+        assert ibs.build_paths() == []
+        assert await released_events(world, without.ticket_id) == [
+            without.track_released_event(accepted_z(1), delivered.number)
+        ]
+        for occurrence in (first, second, later):
+            assert await release_evidence(world, occurrence) is None
+            assert await events_of(world, occurrence.ticket_id) == []
+
+    async def test_pool_and_build_result_requests_are_spaced(
+        self,
+        world: ReleaseWorld,
+        ibs: ProductIBS,
+        units: UnitSessions,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A Product with only a pool: the advisory stage requests nothing,
+        so the first IBS request waits for nothing; every later IBS, pool
+        (two `repomd.xml`, the primary artifact and its redirect), and
+        build-result request waits the run's delay, and nothing waits or is
+        requested while the unit is open."""
+        (occurrence,) = await _seeded(world, current=(POOL,))
+        cve = _cve(occurrence)
+        first = rr(1, UNREACHED_REPOSITORY)
+        ibs.track(PACKAGE, [(first, (cve,))], current=(cve,))
+        ibs.build_results(IBS_REFERENCE, {first.release_package: [srpm(1)]})
+        server = Repositories()
+        server.pools.add(POOL, shipping(srpm(1)))
+        events: list[str] = []
+        delays: list[float] = []
+        units.events = events
+        ibs.events = events
+        server.events = events
+
+        async def sleep(delay: float) -> None:
+            delays.append(delay)
+            events.append("sleep")
+
+        monkeypatch.setattr(
+            ibs_product_download,
+            "asyncio",
+            SimpleNamespace(Lock=asyncio.Lock, sleep=sleep),
+        )
+
+        result = await _reconcile(
+            server, [occurrence.candidate(current=(POOL,))], request_delay=0.25
+        )
+
+        assert result == summary(selected=1, updated=1)
+        assert events == [
+            "ibs:source",
+            *["sleep", "ibs:diff"],
+            *["sleep", "ibs:history"],
+            *["sleep", "ibs:collection"],
+            *["sleep", "pool"] * 4,
+            *["sleep", "ibs:build"],
+            *["sleep", "ibs:diff"],
+            *["unit", "commit", "close"],
+        ]
+        assert delays == [0.25] * events.count("sleep")
+        assert _ibs_requests_inside_units(events) == []
+        assert await release_evidence(world, occurrence) == "product_ga"
+
+    async def test_product_without_pool_examines_no_pool(
+        self, world: ReleaseWorld, ibs: ProductIBS
+    ) -> None:
+        (occurrence,) = await _seeded(world)
+        cve = _cve(occurrence)
+        first = rr(1, REPOSITORY)
+        ibs.track(PACKAGE, [(first, (cve,))], current=(cve,))
+        ibs.build_results(IBS_REFERENCE, {first.release_package: [srpm(1)]})
+        server = Repositories()
+        server.pools.add(POOL, shipping(srpm(1)))
+
+        result = await _reconcile(server, await _candidates(world, occurrence))
+
+        assert result == summary(selected=1, updated=1)
+        assert await release_evidence(world, occurrence) == "track_release"
+        assert server.pools.requests == []
+        assert ibs.build_paths() == []
+
+    async def test_advisory_stage_never_requests_a_pool(
+        self,
+        world: ReleaseWorld,
+        ibs: ProductIBS,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The Product has an update repository and a pool: the advisory
+        stage requests only the update repository; the pool is examined in
+        the IBS stage, and the release that also delivered its build to the
+        Product's repository records `track_release`."""
+        (occurrence,) = await _seeded(world, current=(REPOSITORY, POOL))
+        cve = _cve(occurrence)
+        first = rr(1, REPOSITORY)
+        ibs.track(PACKAGE, [(first, (cve,))], current=(cve,))
+        ibs.build_results(IBS_REFERENCE, {first.release_package: [srpm(1)]})
+        server = Repositories()
+        server.pools.add(POOL, shipping(srpm(1)))
+        events: list[str] = []
+        server.events = events
+
+        async def closed() -> None:
+            events.append("advisory-io-done")
+
+        between_phases(monkeypatch, closed)
+
+        result = await _reconcile(server, await _candidates(world, occurrence))
+
+        assert result == summary(selected=1, updated=1)
+        boundary = events.index("advisory-io-done")
+        assert events[:boundary] == ["update"]
+        assert events[boundary + 1 :] == ["pool"] * 4
+        assert await released_events(world, occurrence.ticket_id) == [
+            occurrence.track_released_event(accepted_z(1), first.number)
+        ]

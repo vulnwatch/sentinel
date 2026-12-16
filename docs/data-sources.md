@@ -647,11 +647,13 @@ that a Product's GA pool ships, or the codestream's GA project.
     with and without their incident project;
   - on 2026-11-25, the release diffs and exact lookups of release actions
     whose target package or `opackage` IBS deleted, and the deleted package
-    lookup of those packages; and
+    lookup of those packages;
   - on 2026-12-14 and 2026-12-15, the project metadata, source-info link
     context, release request collection search, and historical issue sets
     used by Product release detection, with sanitized contract fixtures
-    retained on 2026-12-15.
+    retained on 2026-12-15; and
+  - on 2026-12-16, the build result source packages used by Product release
+    detection, with sanitized contract fixtures retained.
 
   Verified shapes, fields verified only through OBS source inspection, and
   the remaining unverified details of the track-release, authentication,

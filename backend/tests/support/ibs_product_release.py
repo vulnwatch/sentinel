@@ -215,6 +215,16 @@ class Occurrence:
             request_number,
         )
 
+    def product_ga_released_event(self, request_number: int) -> EventRow:
+        """The `product_released` event of `product_ga` evidence: no
+        `new_value`, the release request whose build the pool ships."""
+        return self._released(
+            None,
+            ProductReleaseEvidence.PRODUCT_GA,
+            "release_request_number",
+            request_number,
+        )
+
     def ga_released_event(self, ga_project: str) -> EventRow:
         """The `product_released` event of `codestream_ga` evidence."""
         return self._released(
@@ -365,8 +375,8 @@ class Seed:
     ) -> Occurrence:
         """One Product occurrence below the (shared) package and track. A
         `released_at` records advisory release evidence unless
-        `release_evidence` names another kind; `codestream_ga` evidence has
-        no `released_at`."""
+        `release_evidence` names another kind; `product_ga` and
+        `codestream_ga` evidence have no `released_at`."""
         if reference is None:
             reference = IBS_REFERENCE if workflow is WorkflowType.IBS else GIT_REFERENCE
         excluded_at = datetime(2026, 9, 1, tzinfo=UTC)

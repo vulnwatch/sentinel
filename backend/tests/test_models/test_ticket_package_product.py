@@ -475,7 +475,7 @@ class TestEligibilityOverrideProvenance:
 class TestReleaseEvidenceCoherence:
     """`chk_ticket_package_product_release_evidence_coherence`: no evidence
     and no time, `advisory` or `track_release` with a time, or
-    `codestream_ga` without one; any other value is rejected
+    `product_ga` or `codestream_ga` without one; any other value is rejected
     (docs/data-model.md, TicketPackageProduct, CHECK constraints,
     ProductReleaseEvidence Enum)."""
 
@@ -485,6 +485,7 @@ class TestReleaseEvidenceCoherence:
             pytest.param(None, None, id="unreleased"),
             pytest.param("advisory", _RELEASED_AT, id="advisory-with-time"),
             pytest.param("track_release", _RELEASED_AT, id="track-release-with-time"),
+            pytest.param("product_ga", None, id="product-ga-without-time"),
             pytest.param("codestream_ga", None, id="ga-without-time"),
         ],
     )
@@ -516,6 +517,7 @@ class TestReleaseEvidenceCoherence:
             pytest.param(None, _RELEASED_AT, id="time-without-evidence"),
             pytest.param("advisory", None, id="advisory-without-time"),
             pytest.param("track_release", None, id="track-release-without-time"),
+            pytest.param("product_ga", _RELEASED_AT, id="product-ga-with-time"),
             pytest.param("codestream_ga", _RELEASED_AT, id="ga-with-time"),
             pytest.param("manual", _RELEASED_AT, id="unknown-value-with-time"),
             pytest.param("manual", None, id="unknown-value-without-time"),
