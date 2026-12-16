@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.35.0](https://github.com/vulnwatch/sentinel/compare/v0.34.0...v0.35.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* record Product releases from the builds that Product pools ship ([#1504](https://github.com/vulnwatch/sentinel/issues/1504))
+
+### Features
+
+* record Product releases from the builds that Product pools ship ([#1504](https://github.com/vulnwatch/sentinel/issues/1504)) ([c2a5f3b](https://github.com/vulnwatch/sentinel/commit/c2a5f3b3ef7f3e51a505a56a5429cb8420a01aee)), closes [#1502](https://github.com/vulnwatch/sentinel/issues/1502)
+
 ## [0.34.0](https://github.com/vulnwatch/sentinel/compare/v0.33.0...v0.34.0) (2026-12-15)
 
 
