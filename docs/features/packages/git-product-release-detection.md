@@ -13,7 +13,8 @@ track. When confirmed, the corresponding `TicketPackageProduct` will have
 its release evidence recorded.
 
 For IBS products, this confirmation is done via `updateinfo.xml` parsing,
-IBS track releases, and codestream GA projects.
+IBS track releases, the release builds that Product pools ship, and codestream
+GA projects.
 The IBS repository, redirect, advisory, and source-package contracts are
 source-specific and are not presumed to apply to Git/SLFO Products. This
 specification requires its own upstream evidence before selecting a mechanism.

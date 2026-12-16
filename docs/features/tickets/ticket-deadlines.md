@@ -724,8 +724,8 @@ Tests MUST cover:
    `NOT_AFFECTED` and `WONT_FIX`; each completion evidence, including every RR
    state (`new`, `review`, `accepted` versus `declined`, `revoked`,
    `superseded`, `deleted`), an uncorrelated RR, SR-only evidence, and `qa`
-   completion for each `release_evidence` value, including `codestream_ga`
-   with `released_at = NULL`, in both the SQL and pure paths;
+   completion for each `release_evidence` value, including `product_ga` and
+   `codestream_ga` with `released_at = NULL`, in both the SQL and pure paths;
    monotonic completion including `triage` on an `ANALYSIS` track; the
    `due_at < evaluation_instant` boundary (equal instant is `pending`).
 6. Every `current_phase` outcome, including `null` reached before a pending

@@ -597,9 +597,9 @@ flowchart LR
         REPOS["Current repositories,<br/>then historical fallback"]
         UINFO["Validate repomd + updateinfo<br/>integrity and resource bounds"]
         MATCH["Stable security advisory<br/>+ exact CVE/source package"]
-        TRACK_EV["No advisory: IBS track releases<br/>that reached the Product,<br/>then codestream GA project"]
+        TRACK_EV["No advisory: IBS track releases<br/>that reached the Product or<br/>that its pool ships,<br/>then codestream GA project"]
         PKG_SVC["package_service<br/>atomic mutation + audit"]
-        PR_REL["Product release_evidence set<br/>(advisory, track_release, codestream_ga)"]
+        PR_REL["Product release_evidence set<br/>(advisory, track_release,<br/>product_ga, codestream_ga)"]
 
         PROD_PERIODIC --> REPOS --> UINFO --> MATCH --> PKG_SVC --> PR_REL
         MATCH -->|no match| TRACK_EV --> PKG_SVC
@@ -932,7 +932,7 @@ other feature:
 | [ibs-rabbitmq-integration](features/integrations/ibs-rabbitmq-integration.md) | Integration | Real-time IBS track-release and request/submission acceleration via RabbitMQ |
 | [ibs-submission-tracking](features/packages/ibs-submission-tracking.md) | Integration | Current IBS request actions, exact track correlation, and delivery reconciliation |
 | [ibs-track-release-detection](features/packages/ibs-track-release-detection.md) | Integration | Existing-track reconciliation via expanded IBS source state and per-track checkpoints |
-| [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases and codestream GA projects |
+| [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases, Product pool builds, and codestream GA projects |
 | [package-maintainership](features/packages/package-maintainership.md) | Integration | SMELT package maintainer acquisition and durable package associations |
 | [maintained-package-names](features/packages/maintained-package-names.md) | Integration | Daily snapshot of the source package names that SMELT maintains and their case-insensitive search |
 | [identity-provisioning](features/identity/identity-provisioning.md) | Identity | External identity provisioning (not yet active) |

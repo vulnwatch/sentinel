@@ -5,10 +5,11 @@
 Detect when a security fix for an existing Ticket package occurrence has
 reached an IBS Product. The detector records which evidence established the
 release in `TicketPackageProduct.release_evidence` and, when the evidence has a
-time, that UTC time in `TicketPackageProduct.released_at`. It accepts three
+time, that UTC time in `TicketPackageProduct.released_at`. It accepts four
 kinds of evidence ([Release Evidence](#release-evidence)): a validated stable
 security advisory, a release of the package's IBS track that reached the
-Product, and the track's GA project.
+Product, a build of the track that the Product's own GA ships, and the track's
+GA project.
 
 This is Product-level factual reconciliation. It does not discover CVEs,
 Tickets, packages, tracks, or Products, and it does not infer affectedness or
@@ -44,7 +45,8 @@ The detector records exactly one kind of evidence for an occurrence:
 |---|---|---|---|
 | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | [Source Authority](#source-authority) to [Exact Source-Package Match](#exact-source-package-match) |
 | A release of the track whose source contains the Ticket CVE reached a repository of the Product, and the Product's last build from the track still carries the CVE | `track_release` | Acceptance time of the first release of the Product's latest unbroken run of such builds | [Track Release Evidence](#track-release-evidence) |
-| The track's GA project contains the Ticket CVE, and the Product received no build of the package from the track without it | `codestream_ga` | `NULL` | [Codestream GA Evidence](#codestream-ga-evidence) |
+| A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, and every later build that the Product received from the track still carries it | `product_ga` | `NULL` | [Product GA Evidence](#product-ga-evidence) |
+| The track's GA project contains the Ticket CVE, the Product received no build of the package from the track without it, and no pool repository of the Product ships a release build of the track | `codestream_ga` | `NULL` | [Codestream GA Evidence](#codestream-ga-evidence) |
 
 The advisory evidence is evaluated first. An occurrence reaches the IBS
 evidence only after its advisory evidence completed without a match: every
@@ -53,14 +55,14 @@ whose advisory evaluation is incomplete fails for the invocation and receives
 no IBS evaluation, because a later IBS result could record a later time than an
 advisory that the incomplete repository holds. An advisory match takes
 precedence and keeps its issued time even when a track release delivered the
-fix earlier. The track release and GA evidence share one decision
-([Track Release Decision](#track-release-decision)), which records
-`codestream_ga` rather than `track_release` when the Product has carried the
-fix since its GA build.
+fix earlier. The track release, Product GA, and codestream GA evidence share
+one decision ([Track Release Decision](#track-release-decision)), which records
+`product_ga` or `codestream_ga` rather than `track_release` when the Product
+has carried the fix since its GA build.
 
 `release_evidence IS NULL` means only that no evidence has been established.
 It never proves that the Product lacks the fix: the Product may have received
-it in a way that none of the three kinds observes
+it in a way that none of the four kinds observes
 ([Accepted Limitations](#accepted-limitations)).
 
 ## Source Authority
@@ -69,10 +71,12 @@ The advisory evidence uses the `ProductRepository` associations retained by
 the Product catalog and the RPM `repomd.xml` and `updateinfo.xml.gz` resources
 they identify. The track and GA evidence use the authenticated IBS API
 operations of [Track Release Evidence](#track-release-evidence) and the same
-`ProductRepository` associations. The detector does not query the SMELT
-maintained-package endpoint during release detection. That endpoint describes
-current package topology and could exclude a historical repository that still
-contains the authoritative advisory.
+`ProductRepository` associations; the Product GA evidence also uses the RPM
+`repomd.xml` and `primary.xml.gz` resources of the Product's pool repositories
+([Product GA Evidence](#product-ga-evidence)). The detector does not query
+the SMELT maintained-package endpoint during release detection. That endpoint
+describes current package topology and could exclude a historical repository
+that still contains the authoritative advisory.
 
 An advisory release candidate is authoritative only when all of these
 conditions hold:
@@ -137,7 +141,10 @@ This exclusion is target-specific. A mixed family such as
 `MultiLinuxManagerTools` is not excluded wholesale when its target is an RPM
 SLE family. `SUSE:Products:*`, terminal debug/source companions, and known
 Debian/Ubuntu targets are not candidates. An excluded or invalid repository
-name is not requested.
+name is not requested. A `SUSE:Products:*` name is instead a candidate pool
+repository of the Product GA evidence, which qualifies it under the same
+segment, companion, and Debian/Ubuntu rules
+([Pool Repositories](#pool-repositories)).
 
 For a qualified name, replace each colon separator with `/`, append the result
 and `/update` to the validated base, and append
@@ -220,15 +227,15 @@ bounded repository representation. A response that nevertheless declares a
 content coding, as `networking.md` (HTTP Response Compression) defines one,
 fails the repository as a content-type failure before its body is read. A
 `repomd.xml` response must have base media
-type `application/xml` or `text/xml`. An updateinfo artifact must have base media
-type `application/gzip` or `application/x-gzip` and gzip magic bytes. Media-type
-parameters are permitted and ignored after syntactic validation, which takes
-time linear in the header length. A compatible media type never substitutes for
+type `application/xml` or `text/xml`. An updateinfo or pool primary artifact
+must have base media type `application/gzip` or `application/x-gzip` and gzip
+magic bytes. Media-type parameters are permitted and ignored after syntactic
+validation, which takes time linear in the header length. A compatible media type never substitutes for
 structural, checksum, or size validation.
 
 The shared no-redirect default remains in force. The detector may manually
-accept at most one redirect for the updateinfo artifact only when all of
-these conditions hold:
+accept at most one redirect for the updateinfo artifact, or for the primary
+artifact of a pool repository, only when all of these conditions hold:
 
 - the original request was constructed from the validated configured HTTPS
   base;
@@ -298,6 +305,11 @@ or fetcher settings:
 | Updateinfo total elements | 1,000,000 |
 | Updateinfo `update` elements | 50,000 |
 | Updateinfo `package` elements | 500,000 |
+| Compressed pool primary | 32 MiB |
+| Open pool primary | 256 MiB |
+| Pool primary XML depth | 16 |
+| Pool primary total elements | 2,000,000 |
+| Pool primary `package` elements | 100,000 |
 
 For either response, one non-negative decimal `Content-Length` is accepted when
 present. Duplicate, signed, non-decimal, or conflicting values fail the
@@ -325,6 +337,15 @@ entity, schema, XInclude, XSLT, file, or network resolver is installed. Depth
 and element counts are enforced while parsing, and the parser must finalize the
 complete document. An overflow, malformed document, unsupported construct, or
 partial parse is a repository data failure, never a successful non-match.
+
+The primary artifact of a pool repository
+([Product GA Evidence](#product-ga-evidence)) follows every rule of this
+section for the updateinfo artifact, with the pool primary limits above in
+place of the updateinfo limits and the same 100:1 compression ratio; its
+compressed and open byte counts must equal the declarations of its `primary`
+repomd entry. The pool primary limits exceed the largest gzip primary measured
+on 2026-12-16 (External Contract Verification Status) about tenfold in size and
+fivefold in elements.
 
 ## Snapshot Consistency
 
@@ -480,13 +501,17 @@ to `IBS_API_URL`:
 | Request Point Detail | A request of the history that the collection does not contain | Request number |
 | Project Metadata | The GA project of a codestream, and whether a project is locked | Project |
 | Project Source Info of the GA project | Whether `L` is a self-contained package of the GA project | GA project |
+| Build Result Source Packages of the release packages of `L` in `C` | The source RPMs of every release revision, for [Product GA Evidence](#product-ga-evidence) | Track source |
 
 The implementation may partition the source-info request of a codestream into
 several requests, because IBS rejects an overlong request URL with HTTP 414
 (`../integrations/ibs-integration.md`, Product-Release Contract Verification
 Status). Each `L` is still requested once per invocation, and partitioning does
 not change per-package validation or outcomes; a failed request fails only the
-track sources whose packages it names.
+track sources whose packages it names. For the same reason, one build-result
+request names at most 100 release packages, and a track source with more
+release packages uses several requests; a failed request fails the pool builds
+of the complete track source.
 
 ### Track Source
 
@@ -507,8 +532,10 @@ track sources whose packages it names.
    the current expanded `srcmd5` of `L` completes without evidence: the track
    does not contain the fix now.
 5. For every other occurrence, read the complete source history of `L` in `C`
-   and the release request collection of the track source, and apply the
-   Track Release Decision.
+   and the release request collection of the track source, determine the
+   pool builds of each occurrence whose Product has a pool repository
+   ([Product GA Evidence](#product-ga-evidence)), and apply the Track Release
+   Decision.
 
 ### Release Revisions
 
@@ -547,33 +574,58 @@ release revision is the current-state time of its accepted request
 (`state/@when`), the time at which IBS executed the release; an accepted
 request never changes state again.
 
+The **release package** of a release revision is the target package `{L}.{n}`
+of its matching action, the package whose build the release published. Its
+**source RPMs** are the source RPM file names that the build results of the
+release package and of its multibuild flavors list in the `standard`
+repository of `C` (`../integrations/ibs-integration.md`, Build Result Source
+Packages): one file per build, named with the build's version and release, for
+example `fictional-package-1.2.3-150400.3.7.1.src.rpm`. Revisions that carry
+one request number share its release package. A source RPM file name that the
+build results list for two release packages makes the source RPMs of the track
+source incomplete. Only [Product GA Evidence](#product-ga-evidence) reads the
+source RPMs.
+
 ### Track Release Decision
 
 For one occurrence, let `J` be the release revisions whose reach contains one
-of its Product repositories, in ascending revision order: the builds of `L`
-from `C` that the Product received.
+of its Product repositories: the builds of `L` from `C` that the Product
+received through its repositories. Let `G` be its pool builds
+([Product GA Evidence](#product-ga-evidence)): the release revisions whose
+build a pool repository of the Product ships. Let `B` be the union of `J` and
+`G` in ascending revision order: the builds of `L` from `C` that the Product
+has held.
 
-1. If `J` is empty, the occurrence records `codestream_ga` when Codestream GA
+1. If `B` is empty, the occurrence records `codestream_ga` when Codestream GA
    Evidence holds and otherwise completes without evidence.
-2. Otherwise let `m` be the last revision of `J`, the build that the Product
-   received last. If `X` is not present in `m`, the occurrence completes
+2. Otherwise let `m` be the last revision of `B`, the latest build that the
+   Product has held. If `X` is not present in `m`, the occurrence completes
    without evidence.
-3. Otherwise let `k` be the earliest revision of `J` such that `X` is present
-   in `k` and in every later revision of `J`: the start of the Product's latest
+3. Otherwise let `k` be the earliest revision of `B` such that `X` is present
+   in `k` and in every later revision of `B`: the start of the Product's latest
    unbroken run of builds that carry the fix.
-   - When `k` is the first revision of `J` and Codestream GA Evidence holds,
-     the occurrence records `codestream_ga`: the Product has carried the fix
-     since its GA build.
+   - When `k` is a revision of `G` and not of `J`, the occurrence records
+     `product_ga`, with the request number of `k` as audit context: the
+     Product has carried the fix since its GA, which shipped the build of `k`,
+     and no release delivered that build to its repositories.
+   - When `G` is empty, `k` is the first revision of `B`, and Codestream GA
+     Evidence holds, the occurrence records `codestream_ga`: the Product has
+     carried the fix since its GA build.
    - Otherwise it records `track_release`, with `released_at` equal to the
      acceptance time of `k` and the request number of `k` as audit context.
 
-Presence is evaluated only in revisions of `J`. A release that skipped the
+Presence is evaluated only in revisions of `B`. A release that skipped the
 Product does not change the build that the Product holds, so a Product whose
 last build carries the fix is released even when a later release that it did
 not receive removed the reference, provided that a still later release
-restored it (Track Source, step 4). When a GA evaluation that step 3 needs is
-incomplete, the occurrence fails: recording `track_release` could record a
-time that the GA evidence precedes.
+restored it (Track Source, step 4). A pool build identifies the Product's GA
+build, so Codestream GA Evidence, which assumes that the Product's first build
+is the GA build of `C`, applies only when `G` is empty, and a pool build that
+a release also delivered to the Product's repositories records the time of
+that release. When the pool builds of the occurrence are incomplete, the
+occurrence fails, because every step depends on `B`. When a GA evaluation that
+step 3 needs is incomplete, the occurrence fails: recording `track_release`
+could record a time that the GA evidence precedes.
 
 ### Codestream GA Evidence
 
@@ -601,12 +653,106 @@ source-info, or diff request, a missing, duplicate, or otherwise invalid
 source-info entry, and a document-level failure make the GA evaluation
 incomplete.
 
+### Product GA Evidence
+
+The pool repositories of a Product hold the packages of its first customer
+shipment, its GA. A Product can ship in its GA the build of a release of an
+older codestream that no release request delivered to its own repositories,
+for example a module of a later service pack that ships a package of the
+codestream of an earlier one. A pool that ships the build of a release
+revision of `C` therefore identifies that revision as a build that the Product
+has held.
+
+#### Pool Repositories
+
+The **pool repositories** of an occurrence are the current and retained
+historical `ProductRepository` associations of its Product whose exact
+`repo_name` starts with `SUSE:Products:` and otherwise qualifies under
+[Repository qualification and URL
+construction](#repository-qualification-and-url-construction): every segment
+is valid, the terminal segment is not `debug` or `src`, and no segment
+identifies a Debian or Ubuntu target. For a qualified pool name, replace each
+colon separator with `/`, append the result and `/product` to the validated
+base, and append `/repodata/repomd.xml` for the metadata request; for example
+`SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64` has the root
+`{base}/SUSE/Products/SLE-Module-Basesystem/15-SP7/x86_64/product`.
+Construction is from validated segments, as for update repositories. A
+Product without a qualified pool name has no pool repository.
+
+#### Pool Examination
+
+One pool examination applies the contracts of the advisory evidence, with
+these differences:
+
+- **Metadata.** The [Repomd Contract](#repomd-contract) applies to the `data`
+  entry whose exact `type` is `primary` instead of `updateinfo`. HTTP 404 for
+  `repomd.xml` is a complete pool that ships nothing. A valid `repomd.xml`
+  without a `primary` entry, or with more than one, fails the pool.
+- **Artifact.** The primary artifact follows [Artifact
+  location](#artifact-location), the [HTTP and Redirect
+  Contract](#http-and-redirect-contract), including its one permitted
+  redirect, [Checksums](#checksums), and the gzip media-type, magic, and
+  single-member rules of the updateinfo artifact. A primary artifact in
+  another compression, such as a zstd-compressed `primary.xml.zst`, fails the
+  pool as a content-type failure.
+- **Limits.** The primary rows of [Resource and XML
+  Safety](#resource-and-xml-safety) apply instead of the updateinfo rows.
+- **Snapshot.** [Snapshot Consistency](#snapshot-consistency) compares the
+  identity tuple of the `primary` entry.
+- **Document.** The decompressed document must have root local name
+  `metadata` in the exact namespace `http://linux.duke.edu/metadata/common`
+  (`common` below) and a required `packages` attribute, a canonical unsigned
+  decimal equal to the number of its `package` children in `common`. Each
+  such `package` has exactly one `arch` child in `common`. When the `arch`
+  text is `src` or `nosrc`, the entry is a source package and is not
+  consumed. Otherwise the entry has exactly one `format` child in `common`,
+  which has exactly one `sourcerpm` child in the namespace
+  `http://linux.duke.edu/metadata/rpm`, whose text is a **source RPM file
+  name**: 1 to 255 ASCII characters matching
+  `[A-Za-z0-9][A-Za-z0-9._+~^-]*\.(src|nosrc)\.rpm`. Unknown non-consumed
+  elements and attributes do not change the result.
+
+A violation of any rule fails the complete pool; no entry is skipped, because
+a skipped entry could hide the build that the Product shipped. A complete
+examination yields the set of source RPM file names that the pool ships, the
+**pool contents**. Pool contents are reused within one invocation by exact
+repository identity, for every occurrence and track source, as repository
+results are (Reconciliation Boundary).
+
+#### Pool Builds
+
+The **pool builds** of an occurrence, `G` in the [Track Release
+Decision](#track-release-decision), are determined only when the occurrence
+reaches step 5 of [Track Source](#track-source) and its Product has a pool
+repository; otherwise `G` is empty. Let `R` be the source RPMs of every
+release revision of `C` ([Release Revisions](#release-revisions)). When `C`
+has no release revision of `L`, `G` is empty without a build-result request
+or a pool examination.
+
+1. Examine the pool repositories of the occurrence in the order of
+   [Repository Traversal](#repository-traversal): current associations, then
+   retained historical ones, each tier in its deterministic order.
+2. Stop at the first pool whose contents contain a source RPM file name of
+   `R`, by exact, case-sensitive equality. `G` is the release revisions whose
+   source RPMs that pool ships.
+3. When every pool completes without such a name, including when every
+   `repomd.xml` answers HTTP 404, `G` is empty.
+
+A failed pool examination before the stopping point, or incomplete source
+RPMs of the track source, makes the pool builds of the occurrence incomplete:
+as in Repository Traversal, a later pool is never treated as definitive. A
+source RPM file name is compared whole; its name, version, and release are
+never parsed or compared separately, and the changelog of a pool package is
+never read. The presence of `X` in a pool build is the presence in its release
+revision (Applicability).
+
 ### IBS Evidence Outcomes
 
 | IBS result | Effect |
 |---|---|
 | Every result that the decision of an occurrence requires is complete | The occurrence records its evidence or completes without evidence as above |
 | A required result is incomplete: a transport failure, timeout, HTTP error, `IBSResponseDataError`, incomplete `RequestEvidenceResult`, `IBSCredentialsNotConfiguredError`, or `IBSAuthenticationError` | The occurrence fails for this invocation; no other evidence replaces the missing result |
+| A required pool examination fails ([Pool Examination](#pool-examination)) with any repository failure of [Repository Traversal](#repository-traversal) | The occurrence fails for this invocation with the repository's reason category; no other evidence replaces the missing result |
 | The track source is outside the `SUSE:` namespace or not a valid identity (Track Source, step 1) | The occurrence fails for this invocation without an IBS request |
 
 A result fails only the occurrences whose decision requires it. A failure of
@@ -623,12 +769,17 @@ request, its share of the source-info requests of its codestream, one
 issue-set request for the current state, and one for each distinct last build
 `m`. A revision whose request the collection lacks adds one point detail. A GA
 evaluation adds at most one metadata request per project and one source-info
-and one issue-set request per GA project and package. Only an occurrence that
-reaches step 3 of the Track Release Decision examines the earlier revisions of
-its `J`. An occurrence that records evidence then leaves the scope, while one
-that fails in step 3 repeats that examination on every run until it records
-evidence. A track source whose occurrences complete without evidence repeats
-only its constant cost on later runs.
+and one issue-set request per GA project and package. A track source with a
+remaining occurrence whose Product has a pool repository adds one build-result
+request per 100 release packages, and each pool repository that a pool-build
+evaluation reaches adds one examination per invocation: two `repomd.xml`
+requests and one primary download, at most about 2.4 MB compressed in the
+measured pools. Only an occurrence that reaches step 3 of the Track Release
+Decision examines the earlier revisions of its `B`. An occurrence that records
+evidence then leaves the scope, while one that fails in step 3 repeats that
+examination on every run until it records evidence. A track source whose
+occurrences complete without evidence repeats only its constant cost on later
+runs.
 
 No IBS response, parsed document, or result is retained across invocations.
 
@@ -638,7 +789,11 @@ No IBS response, parsed document, or result is retained across invocations.
   through repositories that the Product catalog does not associate with it, such
   as the module repositories of its General Support period, and no later build
   of `L` from `C` in its own repositories, has no evidence. Its occurrence stays
-  without evidence and keeps the Ticket below `Resolved`.
+  without evidence and keeps the Ticket below `Resolved`. This includes a
+  Product whose GA ships `L` from the pools of other Products: many LTSS
+  Products have no pool association, and the pools of Product variants hold
+  only their own release packages, while the packages ship in the pools of the
+  base Product's modules.
 - **Inherited packages.** When `C` inherits `L` through its project link from
   a project other than its GA project, such as the codestream of the preceding
   service pack, the track source has no evidence, although releases of that
@@ -653,7 +808,10 @@ No IBS response, parsed document, or result is retained across invocations.
   request that also releases another codestream or package publishes one
   update to the union of their target repositories; a Product that the
   catalog places below `C` and below another of those codestreams for `L` is
-  counted as receiving the build of `C`.
+  counted as receiving the build of `C`. A pool build is identified by its
+  source RPM file name alone, which the release number of the build makes
+  distinct in practice; a build of another project with the same file name
+  would be counted as the build of `C`.
 - **Reference evidence.** Presence is the CVE reference of the package's
   changes file, the evidence of track release detection.
 - **Advisory precedence per observation.** An advisory evaluated as a
@@ -662,16 +820,31 @@ No IBS response, parsed document, or result is retained across invocations.
   evidence in the same run; an advisory published later never replaces the
   recorded evidence.
 - **GA window.** Codestream GA Evidence does not examine the revisions of `C`
-  that did not reach the Product. A Product whose first build of `L` was made
-  from a revision of `C` that had dropped the reference, and that received no
-  later build, is treated as carrying the fix of the GA project.
+  that did not reach the Product. A Product without a pool build whose first
+  build of `L` was made from a revision of `C` that had dropped the reference,
+  and that received no later build, is treated as carrying the fix of the GA
+  project.
+- **GA builds outside the releases of `C`.** Product GA Evidence recognizes
+  only the build of a release revision of `C`. A pool that ships the GA build
+  of `C`, or a build of another project, yields no pool build, and the decision
+  treats the Product as one without a pool: Codestream GA Evidence assumes
+  that its first build is the GA build of `C`.
+- **Pool contents.** The detector reads the current metadata of a pool. A pool
+  republished with other builds after the Product's first customer shipment is
+  treated as the Product's GA. The first pool in traversal order that ships a
+  build of `R` decides `G`; pools of other architectures are not compared with
+  it.
 - **Unavailable history.** When IBS no longer serves a revision that a decision
   requires, for example because it deleted the release package of a build, or
   the request detail that a revision names, the occurrences that need it fail
-  on every run until the evidence returns.
+  on every run until the evidence returns. The same holds for the build results
+  of a release package that the pool builds need: an unknown release package
+  fails the build-result request that names it, and a release package that
+  lists no source RPM fails the source RPMs of the track source.
 - **Time.** A `track_release` time is the acceptance time of the release that
   delivered the fix to the Product's own repositories. The Product may have had
-  the fix earlier through other repositories. `codestream_ga` has no time.
+  the fix earlier through other repositories. `product_ga` and `codestream_ga`
+  have no time.
 
 ## Reconciliation Boundary
 
@@ -688,9 +861,9 @@ occurrence:
 | `failed` | Repository reconciliation, a required IBS result, or a pre-finalization local operation did not complete. Commit exception/ambiguity is a whole-invocation failure, not this outcome |
 
 The result ordering is not significant and is not persisted or exposed by an
-API. Repository results and parsed updateinfo documents are deduplicated by
-exact repository identity within one invocation and reused for all dependent
-occurrences, and IBS results by the reuse keys of
+API. Repository results, parsed updateinfo documents, and pool contents are
+deduplicated by exact repository identity within one invocation and reused for
+all dependent occurrences, and IBS results by the reuse keys of
 [IBS Operations](#ibs-operations). The required R1/R2 consistency fetches and
 one permitted restart do not violate this rule. No response body, parsed
 document, validator, cursor, or no-match result is retained across invocations
@@ -719,10 +892,10 @@ evaluation stages:
    transaction.
 2. **IBS stage.** The occurrences whose advisory evidence completed without a
    match are evaluated one track source at a time, in ascending code-point
-   order of codestream and then package name. The IBS I/O of one track source
-   completes before the transactions of its occurrences that established
-   evidence, and those transactions complete before the IBS I/O of the next
-   track source begins.
+   order of codestream and then package name. The IBS I/O and pool
+   examinations of one track source complete before the transactions of its
+   occurrences that established evidence, and those transactions complete
+   before the IBS I/O of the next track source begins.
 
 The outcomes of one track source therefore persist even when a later track
 source fails or the run ends at its time limit (Fetcher: Algorithm). Each
@@ -737,7 +910,9 @@ transaction:
 4. otherwise call `package_service.record_product_release()` with the complete
    semantic locator and the evidence: for `advisory`, the selected UTC issued
    time and advisory ID; for `track_release`, the acceptance time and request
-   number of the selected release; and for `codestream_ga`, the GA project; and
+   number of the selected release; for `product_ga`, the request number of
+   the release whose build the pool ships; and for `codestream_ga`, the GA
+   project; and
 5. flush the complete occurrence, commit once, and close the session.
 
 `package_service` is the only owner of the mutation, Ticket reconciliation, and
@@ -819,7 +994,7 @@ validation.
 | Fetcher name | `detect_ibs_product_releases` |
 | Class name | `DetectIbsProductReleases` |
 | Base class | `BaseFetcher` |
-| Description | Reconcile unreleased active-Ticket IBS Product occurrences against validated updateinfo advisories, track releases, and codestream GA projects |
+| Description | Reconcile unreleased active-Ticket IBS Product occurrences against validated updateinfo advisories, track releases, Product pool builds, and codestream GA projects |
 | Schedule | Daily at 04:00 UTC (`0 4 * * *`) |
 | Source | Anonymous IBS Product download infrastructure (`IBS_DOWNLOAD_BASE_URL`) and the IBS API (`IBS_API_URL`) |
 | Scope | Product occurrences without release evidence below IBS tracks of active Tickets with a CVE; exclusion, eligibility, affectedness, delivery, EOL, and actionability do not narrow scope |
@@ -844,9 +1019,11 @@ validation.
    occurrences whose advisory evidence completed without a match, one track
    source at a time ([Local mutation and
    concurrency](#local-mutation-and-concurrency)), under
-   [Track Release Evidence](#track-release-evidence). Commit or roll back each
-   occurrence that established evidence independently. Close the client before
-   the invocation ends, on every outcome.
+   [Track Release Evidence](#track-release-evidence). Pool examinations use
+   the anonymous repository download boundary of the advisory stage, never the
+   `IBSClient`. Commit or roll back each occurrence that established evidence
+   independently. Close the client before the invocation ends, on every
+   outcome.
 5. Continue after known pre-finalization per-occurrence failures; never mutate
    from a partial repository parse or an incomplete IBS result. A commit
    exception/ambiguity or non-operational post-commit publication exception
@@ -882,9 +1059,10 @@ The detector spaces every repository HTTP request under the generic
 request-delay contract ([fetcher-infrastructure.md, Request
 Delay](../platform/fetcher-infrastructure.md#request-delay)): each
 `repomd.xml` request, the updateinfo artifact request, its permitted redirect,
-and the requests of a consistency restart. It spaces every IBS API request of
-the IBS stage under the same contract; one IBS operation, including its
-unsigned and signed attempts
+and the requests of a consistency restart, and the same requests of a pool
+examination ([Pool Examination](#pool-examination)). It spaces every IBS API
+request of the IBS stage under the same contract; one IBS operation, including
+its unsigned and signed attempts
 ([ibs-integration.md, Request
 Authentication](../integrations/ibs-integration.md#request-authentication)), is
 one request. Catch-up also applies the delay, with the class
@@ -933,11 +1111,14 @@ catch-up progress state is introduced.
 
 Shared transport retries apply before the detector classifies a request. Known
 repository, IBS, and local failures produce the terminal occurrence behavior
-defined above. A failure in one shared repository is logged once at repository
-level, and a failure of the IBS evaluation of one track source once at track
-source level; each counts each dependent selected occurrence at most once,
-regardless of HTTP retry count, validation stage, or how many of its
-repositories or IBS requests were attempted.
+defined above. A failure in one shared repository, including a pool
+repository, is logged once at repository level with
+`ibs_product_release_repository_failed`, and a failure of the IBS evaluation
+of one track source once at track source level; each counts each dependent
+selected occurrence at most once, regardless of HTTP retry count, validation
+stage, or how many of its repositories or IBS requests were attempted. An
+occurrence that fails because of a pool examination logs
+`ibs_product_release_occurrence_failed` with that pool as its `repository`.
 
 `IBSCredentialsNotConfiguredError` and `IBSAuthenticationError` are failures of
 the IBS result that raised them: they fail the occurrences whose decision
@@ -1026,6 +1207,31 @@ Implementation tests must cover:
   the Product's releases, a skipped release, the start of the unbroken run, GA
   evidence when the run starts at the first build, an incomplete GA evaluation
   in step 3, and the acceptance time and request number recorded;
+- the decision with pool builds: `product_ga` when `J` is empty and the pool
+  build carries the CVE, and when `J` is not empty and the unbroken run starts
+  at a pool build that no release delivered; `track_release` when the run
+  starts at a revision of `J`, including a pool build that a release also
+  delivered; no evidence when the pool build is the last build and lacks the
+  CVE; a pool build earlier and later than revisions of `J`; Codestream GA
+  Evidence never evaluated when `G` is not empty; incomplete pool builds
+  failing the occurrence; and the request number of `k` recorded for
+  `product_ga`;
+- pool repositories: `SUSE:Products:` qualification with invalid segments,
+  debug/source companions, and Debian/Ubuntu targets, the `/product` URL,
+  current and historical associations, a Product without a pool, and a pool
+  shared by several Products examined once per invocation;
+- the pool examination: repomd 404 as a pool that ships nothing, a repomd
+  without or with several `primary` entries, a zstd or otherwise non-gzip
+  primary, the redirect, checksum, size, gzip, snapshot, and resource rules
+  with the pool primary limits, the `metadata` namespace and `packages` count,
+  source and binary entries, a missing, duplicate, empty, or malformed
+  `sourcerpm`, and a failed pool before the stopping point failing the
+  occurrence while a failed pool after it does not;
+- pool builds: exact whole-name matching of source RPM file names, the first
+  matching pool in traversal order deciding `G`, several revisions of one
+  request, multibuild flavors, a source RPM listed for two release packages, a
+  release package without a source RPM, and no build-result request or pool
+  examination for a track source without a pool-bearing Product;
 - GA evidence: zero, one, and several project links, a link outside the
   `SUSE:` namespace, a locked and an unlocked GA project, a self-contained
   package, a package inherited or linked through the GA project, link context
@@ -1044,11 +1250,11 @@ Implementation tests must cover:
   with no terminal/effect metric for that occurrence; and post-commit
   convergence publication with broker-operational absorption and
   non-operational propagation without reclassification;
-- per-invocation repository and IBS result reuse without cross-run cache,
-  cursor, Redis, or filesystem state;
+- per-invocation repository, pool, and IBS result reuse without cross-run
+  cache, cursor, Redis, or filesystem state;
 - the request delay: no wait before the first repository request, the run's
-  `request_delay` before every later repository or IBS request of a periodic
-  run, including a redirect and a consistency restart, the class
+  `request_delay` before every later repository, pool, or IBS request of a
+  periodic run, including a redirect and a consistency restart, the class
   `default_request_delay` in catch-up, no wait for a zero delay, and no wait
   while a Ticket lock is held;
 - periodic and catch-up partial/all-failed outcomes, exact metrics and inherited
@@ -1064,10 +1270,11 @@ Contract tests use sanitized representative fixtures captured from a live
 verification of current, historical, suffixless, architecture-specific, LTSS,
 ESPOS, source/debug, non-RPM, absent, and no-updateinfo repositories, and of
 the IBS project metadata, source info, source history, historical issue sets,
-and release request collections of the track evidence (see External Contract
-Verification Status for re-verification). Hostile malformed upstream payloads,
-and any specified failure shape that no live fixture represents, are exercised
-through synthetic fixtures.
+release request collections, and build-result source packages of the track
+evidence, and of the `repomd.xml` and primary artifacts of pool repositories
+(see External Contract Verification Status for re-verification). Hostile
+malformed upstream payloads, and any specified failure shape that no live
+fixture represents, are exercised through synthetic fixtures.
 
 ## External Contract Verification Status
 
@@ -1127,6 +1334,51 @@ recorded in the repository.
   serve as this check. For one 2020 kernel CVE, all 34 Products of the 11
   tracks whose source contains it were released, through the GA project or the
   first release that reached their LTSS repositories.
+
+Sanitized read-only verification on 2026-12-16, against SMELT, the download
+front door, and the IBS API, established the Product GA evidence:
+
+- **Missing evidence.** A module of a later service pack shipped, in its pool,
+  the build of a release of an older codestream that carries a CVE, and no
+  release of that codestream reached the module's update repositories; the GA
+  project of the module's service pack contains the package only through
+  project links, and its build results list no binary of it.
+- **Pool repositories.** 464 of 560 catalog Products had 1,333 `SUSE:Products:`
+  associations, 1,242 distinct names, each of five segments ending in an
+  architecture; 77 pools were shared by several Products, and no name was a
+  debug, source, or Debian/Ubuntu target. Of their `repomd.xml` requests, 1,068
+  answered HTTP 200 as `application/xml`, with a `name` parameter, or
+  `text/xml`, and 174 answered HTTP 404, 120 of them SLE 11 pools. Each
+  reachable `repomd.xml` had exactly one `primary` entry with an `open-size`;
+  961 primaries were gzip with `sha256` or `sha` checksums, and 107 were zstd
+  with `sha512` or `sha256` checksums, all of them pools of SLE 16, SL Micro 6,
+  and related Products, which SMELT places below Git/SLFO codestreams. 79
+  pools of that family also had updateinfo. The sampled pools of Product
+  variants held only their release packages, and many LTSS Products had no
+  pool association.
+- **Pool documents.** Primary artifacts answered one same-path 302 to
+  `dist.suse.de` and `application/x-gzip`; the largest gzip primary had
+  2,355,044 compressed and 23,639,382 open bytes, and the largest ratio was
+  about 11.5:1. Six parsed primaries had the `metadata` root in the `common`
+  namespace, a `packages` count equal to their `package` entries, depth 5, at
+  most 411,637 elements and 5,861 packages, and a non-empty `sourcerpm` on
+  every binary entry, with `.src.rpm` and a few `.nosrc.rpm` names. The
+  metadata timestamps of the sampled pools lay at their Products' first
+  customer shipment. Across the four architecture pools of one module, source
+  RPMs differed only where one pool held several builds of one name from
+  different codestreams.
+- **Pool builds.** Of 70 sampled source RPMs of three pools, each of a package
+  that SMELT places below exactly one IBS codestream for the Product, 41
+  matched the source RPM of exactly one release package of that codestream, 29
+  matched none (GA builds of that codestream or of an earlier project), and
+  none matched several. For the matched builds checked, the `disturl` of the
+  codestream's binaries named the incident of the matched release package.
+- **Release package builds.** Every release package of the release requests
+  sampled in five codestreams, from 2019 to 2026, listed exactly one source
+  RPM in `standard`, and no source RPM belonged to two release packages; every
+  codestream sampled had a `standard` repository. The operation's shapes are
+  recorded in `../integrations/ibs-integration.md` (Product-Release Contract
+  Verification Status).
 
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a

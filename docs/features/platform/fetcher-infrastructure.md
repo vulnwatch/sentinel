@@ -899,7 +899,7 @@ the root Ticket convergence wrapper after the complete roster is attempted.
 | `sync_osv_advisories` | CVEs with active tickets | **Inherited from `BaseCVEFetcher`** | Extract `cve_id` → call OSV API → upsert affected versions/refs/packages |
 | `sync_bugzilla_bugs` | Existing CVEs whose bug changed (global) — but has `fetch_single` | **Inherited from `BaseCVEFetcher`** | Extract `cve_id` → query the bug by CVE alias → upsert the bug reference |
 | `detect_ibs_track_releases` | IBS tracks in active tickets | **Custom override** | Extract the Ticket's eligible IBS tracks and apply the same per-track checkpoint/current-state reconciliation as periodic execution |
-| `detect_ibs_product_releases` | Product occurrences below IBS tracks in active tickets | **Custom override** | Check current `updateinfo.xml` data and IBS track release and GA evidence, including advisories and releases that predate Ticket convergence |
+| `detect_ibs_product_releases` | Product occurrences below IBS tracks in active tickets | **Custom override** | Check current `updateinfo.xml` data, Product pool `primary.xml` data, and IBS track release, Product GA, and codestream GA evidence, including advisories and releases that predate Ticket convergence |
 | `sync_ibs_requests` | IBS tracks in active tickets | **Custom override** | Apply the same complete per-track request, correlation, provenance, and delivery reconciliation as periodic execution |
 | `evaluate_lifecycle_transitions` | Product eligibility and gate-zone Ticket lifecycle reconciliation | **Custom override** | Verify lifecycle-aware current state after manual-zone eligibility convergence or an ordinary `Resolved` regression; EOL actionability itself is derived |
 

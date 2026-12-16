@@ -364,8 +364,8 @@ eligibility and delivery confirmation.
 | `is_eligible_override` | BOOLEAN | NOT NULL, DEFAULT false | True if an authorized acting user manually set the eligibility |
 | `eligibility_override_by_id` | UUID | FK(user.id) ON DELETE RESTRICT, nullable | User who set the current eligibility override; `NULL` exactly when `is_eligible_override` is false. See [Override Model](#override-model) |
 | `eligibility_override_at` | TIMESTAMPTZ | nullable | When the current eligibility override was set; `NULL` exactly when `is_eligible_override` is false |
-| `release_evidence` | VARCHAR(20) | nullable | ProductReleaseEvidence: `advisory`, `track_release`, or `codestream_ga`; NULL until Product release detection establishes that the fix reached the Product. See [Product Release Confirmation](#product-release-confirmation) |
-| `released_at` | TIMESTAMPTZ | nullable | UTC time of the release evidence: advisory issued time or release request acceptance time; NULL without evidence and for `codestream_ga` |
+| `release_evidence` | VARCHAR(20) | nullable | ProductReleaseEvidence: `advisory`, `track_release`, `product_ga`, or `codestream_ga`; NULL until Product release detection establishes that the fix reached the Product. See [Product Release Confirmation](#product-release-confirmation) |
+| `released_at` | TIMESTAMPTZ | nullable | UTC time of the release evidence: advisory issued time or release request acceptance time; NULL without evidence and for `product_ga` and `codestream_ga` |
 | `deleted_at` | TIMESTAMPTZ | nullable | Direct manual-exclusion timestamp. NULL = not directly excluded |
 | `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record creation timestamp |
 | `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record update timestamp |
@@ -508,7 +508,7 @@ an override skip, never as a projected mutation.
 
 Factual observation of the fix's progress through the SUSE maintenance
 pipeline (request-action/incident provenance at the track level, advisory,
-track-release, and GA evidence at the product level). Delivery tracking
+track-release, Product GA, and codestream GA evidence at the product level). Delivery tracking
 records what Sentinel has established from IBS evidence; it is independent of
 whether the code is vulnerable (affectedness) or whether the product meets
 threshold criteria (eligibility).
@@ -655,7 +655,7 @@ Product publication detection.
 Product-level release is confirmed independently by
 `detect_ibs_product_releases`, which records one kind of evidence in
 `release_evidence`. It evaluates advisories first, then one track decision
-that records either `track_release` or `codestream_ga`:
+that records `track_release`, `product_ga`, or `codestream_ga`:
 
 - `advisory`: a validated stable security advisory in one of the Product's
   repositories names the Ticket CVE and the occurrence's source package;
@@ -663,7 +663,11 @@ that records either `track_release` or `codestream_ga`:
 - `track_release`: a release of the occurrence's IBS track that carries the
   Ticket CVE reached one of the Product's repositories; `released_at` is the
   acceptance time of the delivering release request.
-- `codestream_ga`: the track's GA project already contains the Ticket CVE;
+- `product_ga`: a pool repository of the Product, which holds its first
+  customer shipment, ships the build of a release of the occurrence's IBS
+  track that carries the Ticket CVE; `released_at` stays `NULL`.
+- `codestream_ga`: the track's GA project already contains the Ticket CVE, and
+  no pool repository of the Product ships a release build of the track;
   `released_at` stays `NULL`.
 
 Matching completes independently for each `TicketPackageProduct`; one
@@ -683,7 +687,9 @@ detection, and the example dataset loader in its place, recorded only
 advisory evidence. The migration creates no audit event, leaves earlier
 `product_released` events unchanged, and reconciles no Ticket:
 `release_evidence IS NOT NULL` holds exactly where `released_at IS NOT NULL`
-held, so no gate result changes.
+held, so no gate result changes. The migration that adds `product_ga` only
+replaces that CHECK: it changes no row, creates no audit event, and reconciles
+no Ticket.
 
 Codestream/track delivery tracking and product release confirmation are
 independent and complementary mechanisms. Track delivery tracks the
@@ -1573,7 +1579,7 @@ The following event types are defined:
 | User-attributed or system change to track status | `track_status_changed` | Acting user for user-attributed changes; `NULL` for automatic release detection | `old_value`/`new_value`: old and new status; `detail`: `track`, `package` |
 | Authorized user overrides or resets Product eligibility | `product_eligibility_changed` | Acting user | `old_value`/`new_value`: old and new eligibility; `detail`: `track`, `package`, `product_name`, `product_cpe`, `reason = va_override`, `override_action` |
 | Ticket created | `ticket_created` | `NULL` for automatic creation; creating user for manual creation | `comment`: `Ticket created manually` or `CVE ingested from {source}` |
-| Product release detected | `product_released` | `NULL` | `new_value`: UTC `released_at`, or `NULL` for GA evidence; `detail`: `track`, `package`, `product_name`, `product_cpe`, `evidence`, and one of `advisory_id`, `release_request_number`, or `ga_project` |
+| Product release detected | `product_released` | `NULL` | `new_value`: UTC `released_at`, or `NULL` for `product_ga` and `codestream_ga`; `detail`: `track`, `package`, `product_name`, `product_cpe`, `evidence`, and one of `advisory_id`, `release_request_number`, or `ga_project` |
 | Product eligibility recalculated | `product_eligibility_changed` | `NULL` | `old_value`/`new_value`: old and new eligibility; `detail`: `track`, `package`, `product_name`, `product_cpe`, `reason` |
 
 - `user_id = NULL` indicates an automatic system action. For
@@ -2785,7 +2791,7 @@ maintained package name sync (`sync_smelt_packages`) is specified in
 - `detect_ibs_product_releases`: periodic task (daily at 04:00 UTC) that
   records release evidence for `TicketPackageProduct` occurrences without it,
   from validated `updateinfo.xml` stable security advisories, track releases,
-  and codestream GA projects. See
+  the builds that Product pools ship, and codestream GA projects. See
   `docs/features/packages/ibs-product-release-detection.md` for the
   full procedure. Scope is Product occurrences below IBS tracks of active
   Tickets.

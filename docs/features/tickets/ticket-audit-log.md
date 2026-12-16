@@ -440,18 +440,20 @@ types not listed here MUST set `detail` to `NULL`.
   `docs/features/platform/audit-trail-infrastructure.md` for other kwarg
   validation failures.
 - `product_released`: `evidence` is the recorded `release_evidence` value,
-  exactly `advisory`, `track_release`, or `codestream_ga`. Its context key is
-  required for that value and absent for the others: `advisory_id`, the
-  validated advisory identifier, for `advisory`; `release_request_number`, the
-  positive number of the IBS release request that delivered the fix, for
-  `track_release`; and `ga_project`, the IBS GA project whose source contains
-  the fix, for `codestream_ga`. `new_value` is the recorded `released_at` for
-  `advisory` and `track_release` and `NULL` for `codestream_ga`.
-  `TicketAuditLog.log_event()` MUST reject an `evidence` value outside the three
-  values, a missing context key, a context key of another evidence, a
-  non-positive or non-integer `release_request_number`, and a `new_value` that
-  is `NULL` for `advisory` or `track_release` or set for `codestream_ga`,
-  raising `ValueError`. An event recorded before `evidence` existed keeps its
+  exactly `advisory`, `track_release`, `product_ga`, or `codestream_ga`. Its
+  context key is required for that value and absent for the others:
+  `advisory_id`, the validated advisory identifier, for `advisory`;
+  `release_request_number`, the positive number of an IBS release request, for
+  `track_release`, where it delivered the fix, and for `product_ga`, where it
+  released the build that the Product's pool ships; and `ga_project`, the IBS
+  GA project whose source contains the fix, for `codestream_ga`. `new_value`
+  is the recorded `released_at` for `advisory` and `track_release` and `NULL`
+  for `product_ga` and `codestream_ga`. `TicketAuditLog.log_event()` MUST
+  reject an `evidence` value outside the four values, a missing context key, a
+  context key of another evidence, a non-positive or non-integer
+  `release_request_number`, and a `new_value` that is `NULL` for `advisory` or
+  `track_release` or set for `product_ga` or `codestream_ga`, raising
+  `ValueError`. An event recorded before `evidence` existed keeps its
   `advisory_id` without `evidence`; it records advisory evidence.
 - `priority_changed`: a direct override event (non-NULL `user_id`) requires
   `detail = {"override_action": ...}` with exactly `set` (no override to a

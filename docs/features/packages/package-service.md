@@ -443,17 +443,18 @@ Evidence).
 | `package_id` | `UUID` | Yes | Declared parent TicketPackage |
 | `track_id` | `UUID` | Yes | Declared parent TicketPackageTrack |
 | `ticket_package_product_id` | `UUID` | Yes | TicketPackageProduct to modify |
-| `evidence` | `ProductReleaseEvidence` | Yes | `advisory`, `track_release`, or `codestream_ga` |
-| `released_at` | `datetime \| None` | Yes | Timezone-aware UTC time of the evidence: the advisory issued time for `advisory`, the release request acceptance time for `track_release`; `None` for `codestream_ga` |
+| `evidence` | `ProductReleaseEvidence` | Yes | `advisory`, `track_release`, `product_ga`, or `codestream_ga` |
+| `released_at` | `datetime \| None` | Yes | Timezone-aware UTC time of the evidence: the advisory issued time for `advisory`, the release request acceptance time for `track_release`; `None` for `product_ga` and `codestream_ga` |
 | `advisory_id` | `str \| None` | No | Advisory identifier (e.g., `SUSE-SU-2025:1234-1`); required for `advisory` and `None` otherwise |
-| `release_request_number` | `int \| None` | No | Positive number of the delivering IBS release request; required for `track_release` and `None` otherwise |
+| `release_request_number` | `int \| None` | No | Positive number of an IBS release request: the release that delivered the fix for `track_release`, and the release whose build the Product's pool ships for `product_ga`; required for both and `None` otherwise |
 | `ga_project` | `str \| None` | No | IBS GA project whose source contains the fix; required for `codestream_ga` and `None` otherwise |
 
 **Preconditions**:
 
 - The evidence arguments are coherent as the parameter table states:
   `released_at` is aware for `advisory` and `track_release` and `None` for
-  `codestream_ga`, and exactly the context argument of the evidence is set.
+  `product_ga` and `codestream_ga`, and exactly the context argument of the
+  evidence is set.
   Otherwise raise `ValueError` before any database operation
 - Parent ticket must be operable (`ensure_ticket_operable`) — release
   detection does NOT apply to non-operable tickets (Ignored or
@@ -478,9 +479,9 @@ Evidence).
    `released_at` to the provided value
 6. Create `TicketAuditEvent` (`product_released`, `user_id = NULL`)
    with `new_value` equal to the `released_at` timestamp in UTC ISO 8601
-   format, or `NULL` for `codestream_ga`, and with the event-time Product
-   subject, `evidence`, and the context argument of the evidence in `detail`,
-   as defined in `ticket-audit-log.md`
+   format, or `NULL` for `product_ga` and `codestream_ga`, and with the
+   event-time Product subject, `evidence`, and the context argument of the
+   evidence in `detail`, as defined in `ticket-audit-log.md`
 7. Call `reconcile_ticket_status()`
 8. Flush and return `changed` with the updated product
 
@@ -2202,8 +2203,8 @@ transitions. The test must cover:
   atomically for each kind of evidence; local failure rolls back all three; and
   concurrent or repeated calls, with the same or another evidence, preserve the
   first committed evidence and time without another event or reconciliation;
-  a `codestream_ga` recording with `released_at = NULL` satisfies clause (b)
-  of the Resolved gate and resolves the Ticket
+  a `product_ga` or `codestream_ga` recording with `released_at = NULL`
+  satisfies clause (b) of the Resolved gate and resolves the Ticket
 - **Delivery mutation composition**: verify every approved transition, an
   unchanged no-op, rejection of direct `PENDING → RELEASED` and every change
   out of `RELEASED`, two-step atomic advancement from `PENDING` to `RELEASED`,

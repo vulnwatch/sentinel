@@ -557,11 +557,11 @@ A track in `ANALYSIS` is never resolution-complete.
 
 The gate observes affectedness, derived actionability, Product eligibility, and
 Product `release_evidence` exactly as listed above. A Product whose release
-evidence is the codestream GA project has no `released_at`; the gate never
-tests `released_at`. Track `delivery_status` is not an
-input to this gate or to the Analyzed gate. It records independent maintenance
-pipeline evidence and may be projected alongside gate-relevant fields without
-constraining them.
+evidence is its own pool or the codestream GA project (`product_ga` or
+`codestream_ga`) has no `released_at`; the gate never tests `released_at`.
+Track `delivery_status` is not an input to this gate or to the Analyzed gate.
+It records independent maintenance pipeline evidence and may be projected
+alongside gate-relevant fields without constraining them.
 
 For a Ticket with a CVE, clause (b) uses universal quantification over
 actionable eligible Products. If a `FIXED` track has no actionable eligible
@@ -1766,8 +1766,8 @@ ascending Unicode code point of `cwe_id`:
 | `is_eligible_override` | boolean | `true` if an authorized acting user manually set eligibility |
 | `eligibility_override_by` | UserSummary \| null | Current profile of the user who set the current eligibility override, including `active = false` when deactivated; `null` when `is_eligible_override` is `false`. See `docs/features/packages/package-model.md` (Override Model) |
 | `eligibility_override_at` | datetime \| null | When the current eligibility override was set (UTC): the time of the change that set its current value, equal to the `created_at` of that change's `product_eligibility_changed` event; `null` when `is_eligible_override` is `false` |
-| `release_evidence` | string \| null | Evidence that established that the fix reached the Product: `advisory` (a validated stable security advisory in the Product's repositories names the CVE), `track_release` (a release of the track that carries the fix reached the Product's repositories), or `codestream_ga` (the track's GA project already contains the fix); `null` while no evidence is established, which does not prove that the Product lacks the fix. See `docs/features/packages/ibs-product-release-detection.md` (Release Evidence) |
-| `released_at` | datetime \| null | UTC time of the release evidence: the advisory issued time for `advisory`, the acceptance time of the delivering release request for `track_release`; `null` for `codestream_ga`, which has no time, and while `release_evidence` is `null`. Test `release_evidence`, not this field, to tell whether the Product is released |
+| `release_evidence` | string \| null | Evidence that established that the fix reached the Product: `advisory` (a validated stable security advisory in the Product's repositories names the CVE), `track_release` (a release of the track that carries the fix reached the Product's repositories), `product_ga` (the Product's own GA, its pool repository, ships a build of the track that carries the fix), or `codestream_ga` (the track's GA project already contains the fix); `null` while no evidence is established, which does not prove that the Product lacks the fix. See `docs/features/packages/ibs-product-release-detection.md` (Release Evidence) |
+| `released_at` | datetime \| null | UTC time of the release evidence: the advisory issued time for `advisory`, the acceptance time of the delivering release request for `track_release`; `null` for `product_ga` and `codestream_ga`, which have no time, and while `release_evidence` is `null`. Test `release_evidence`, not this field, to tell whether the Product is released |
 | `lifecycle_phase` | string \| null | Current Product lifecycle phase for the response's UTC evaluation date |
 | `deleted_at` | datetime \| null | Direct manual-exclusion timestamp |
 | `actionable` | boolean | Whether the Product currently participates in operational decisions |

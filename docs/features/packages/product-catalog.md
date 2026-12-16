@@ -183,7 +183,8 @@ Product release detection consumes current associations first and retained
 historical associations only as fallback for an occurrence that remains
 unreleased when it searches advisories. Its track release evidence compares the
 target projects of IBS release requests with current and retained historical
-associations alike. See `ibs-product-release-detection.md` for deterministic
+associations alike, and its Product GA evidence reads the `primary.xml` of the
+`SUSE:Products:` pool repositories among them. See `ibs-product-release-detection.md` for deterministic
 ordering and why the detector does not narrow these associations through the
 per-package SMELT maintained-package endpoint.
 
