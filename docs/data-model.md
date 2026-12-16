@@ -1326,7 +1326,7 @@ contract is in `docs/features/tickets/ticket-audit-log.md`.
 | track_status_changed       | Track affectedness status changed. `user_id` is set for an authorized acting user's direct change and `NULL` for automatic transitions (e.g., release detected sets FIXED). `detail` carries `{"track", "package"}` context. |
 | track_excluded             | Track directly soft-deleted from the Ticket by an authorized acting user. `old_value` contains the track reference, `user_id` identifies the actor, and `detail` carries `{"track", "package"}` context. Child Products are not modified; they become effectively excluded through the hierarchy. |
 | track_restored             | Directly soft-deleted track restored by an authorized acting user. `new_value` contains the track reference, `detail` carries `{"track", "package"}`, and `user_id` identifies the actor. Only the track record is restored — child products are not modified. |
-| product_released           | Product release evidence recorded by Product release detection: an advisory, a track release, or the codestream GA project. `new_value` contains the recorded `released_at` timestamp in UTC ISO 8601 format, or is NULL for codestream GA evidence. `detail` carries event-time Product name/CPE plus track, package, the evidence, and its advisory, release request, or GA project context. |
+| product_released           | Product release evidence recorded by Product release detection: an advisory, a track release, a release build that the Product's pool ships, or the codestream GA project. `new_value` contains the recorded `released_at` timestamp in UTC ISO 8601 format, or is NULL for Product GA and codestream GA evidence. `detail` carries event-time Product name/CPE plus track, package, the evidence, and its advisory, release request, or GA project context. |
 | product_excluded           | Product directly soft-deleted from the Ticket by an authorized acting user. `old_value` contains the Product display name, `user_id` identifies the actor, and `detail` carries the event-time Product name/CPE plus track and package. EOL is derived and never emits this event. |
 | product_restored           | Directly soft-deleted Product restored by an authorized acting user. `new_value` contains the Product display name, `detail` carries the event-time Product name/CPE plus track and package, and `user_id` identifies the actor. |
 | ticket_created             | Ticket created. Always the first event in a ticket's history. `user_id` is NULL for automatic creation or set to the creating user for manual creation. `comment` is exactly `Ticket created manually` or `CVE ingested from {source}` using the canonical CVESourceType label in `docs/features/tickets/cve-service.md`. |
@@ -1494,8 +1494,8 @@ override model.
 | is_eligible_override     | BOOLEAN   | NOT NULL, DEFAULT false                     | True if an authorized acting user manually set eligibility |
 | eligibility_override_by_id | UUID    | FK(user.id) ON DELETE RESTRICT, nullable    | User who set the current value of the eligibility override, part of the override provenance. `NULL` exactly when `is_eligible_override` is false (see CHECK below). Written only by `package_service.set_product_eligibility()`; never derived from audit history, and unchanged by automatic processing and by user lifecycle and profile mutations. Not indexed: Users are never deleted and no documented query selects occurrences by it. See `docs/features/packages/package-model.md` (Override Model) |
 | eligibility_override_at  | TIMESTAMPTZ | nullable                                  | When the current value of the eligibility override was set: the `now()` of the transaction of that change, equal to the `created_at` of its `product_eligibility_changed` event. `NULL` exactly when `is_eligible_override` is false (see CHECK below). Written only by `package_service.set_product_eligibility()` |
-| release_evidence         | VARCHAR(20) | nullable                                    | ProductReleaseEvidence enum: the evidence with which Product release detection established that the fix reached the Product (`advisory`, `track_release`, or `codestream_ga`). NULL until established; NULL never proves that the Product lacks the fix. Irreversible once set. The Resolved gate and the `qa` milestone test this column. See `docs/features/packages/ibs-product-release-detection.md` (Release Evidence) |
-| released_at              | TIMESTAMPTZ | nullable                                    | UTC time of the release evidence: the issued time of the matching stable security advisory for `advisory`, or the acceptance time of the delivering release request for `track_release`. NULL while `release_evidence` is NULL, and NULL for `codestream_ga`, which has no time (see CHECK below). A CVE-less `FIXED` track can be resolution-complete while both remain NULL; Sentinel never fabricates publication evidence. Observation time remains available through `updated_at` and the audit event's `created_at` |
+| release_evidence         | VARCHAR(20) | nullable                                    | ProductReleaseEvidence enum: the evidence with which Product release detection established that the fix reached the Product (`advisory`, `track_release`, `product_ga`, or `codestream_ga`). NULL until established; NULL never proves that the Product lacks the fix. Irreversible once set. The Resolved gate and the `qa` milestone test this column. See `docs/features/packages/ibs-product-release-detection.md` (Release Evidence) |
+| released_at              | TIMESTAMPTZ | nullable                                    | UTC time of the release evidence: the issued time of the matching stable security advisory for `advisory`, or the acceptance time of the delivering release request for `track_release`. NULL while `release_evidence` is NULL, and NULL for `product_ga` and `codestream_ga`, which have no time (see CHECK below). A CVE-less `FIXED` track can be resolution-complete while both remain NULL; Sentinel never fabricates publication evidence. Observation time remains available through `updated_at` and the audit event's `created_at` |
 | deleted_at               | TIMESTAMPTZ | nullable                                    | Direct manual-exclusion timestamp. NULL = not directly excluded. Current actionability also depends on ancestor markers and the catalog Product lifecycle phase |
 | created_at               | TIMESTAMPTZ | NOT NULL, DEFAULT                           | Record creation timestamp          |
 | updated_at               | TIMESTAMPTZ | NOT NULL, DEFAULT                           | Record update timestamp            |
@@ -1505,7 +1505,7 @@ override model.
 **CHECK constraints**:
 
 - `chk_ticket_package_product_eligibility_override_provenance`: `(is_eligible_override = false AND eligibility_override_by_id IS NULL AND eligibility_override_at IS NULL) OR (is_eligible_override = true AND eligibility_override_by_id IS NOT NULL AND eligibility_override_at IS NOT NULL)` — an override always has its provenance, and no provenance exists without an override (`docs/features/packages/package-model.md`, Override Model)
-- `chk_ticket_package_product_release_evidence_coherence`: `(release_evidence IS NULL AND released_at IS NULL) OR (release_evidence IS NOT NULL AND release_evidence IN ('advisory', 'track_release') AND released_at IS NOT NULL) OR (release_evidence = 'codestream_ga' AND released_at IS NULL)` — a release time exists only with evidence that has one. As a consequence of this coherence it also rejects every value outside ProductReleaseEvidence. The `release_evidence IS NOT NULL` guard is required: without it, a row with a `released_at` and no evidence makes the `IN` branch NULL, and PostgreSQL accepts a CHECK whose result is NULL
+- `chk_ticket_package_product_release_evidence_coherence`: `(release_evidence IS NULL AND released_at IS NULL) OR (release_evidence IS NOT NULL AND release_evidence IN ('advisory', 'track_release') AND released_at IS NOT NULL) OR (release_evidence IN ('product_ga', 'codestream_ga') AND released_at IS NULL)` — a release time exists only with evidence that has one. As a consequence of this coherence it also rejects every value outside ProductReleaseEvidence. The `release_evidence IS NOT NULL` guard is required: without it, a row with a `released_at` and no evidence makes the `IN` branch NULL, and PostgreSQL accepts a CHECK whose result is NULL
 
 The migration that adds the column sets `release_evidence` on existing rows
 before it adds this CHECK (`docs/features/packages/package-model.md`, Product
@@ -1580,7 +1580,8 @@ that CHECK in an Alembic migration.
 |---|---|---|
 | advisory | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | Advisory issued time |
 | track_release | A release of the track whose source contains the Ticket CVE reached a repository of the Product | Release request acceptance time |
-| codestream_ga | The track's GA project contains the Ticket CVE, and the Product received no build of the package without it | NULL |
+| product_ga | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | NULL |
+| codestream_ga | The track's GA project contains the Ticket CVE, the Product received no build of the package without it, and the Product has no pool build of the track | NULL |
 
 See `docs/features/packages/ibs-product-release-detection.md` (Release
 Evidence) for the complete rules.
@@ -1628,10 +1629,10 @@ lifecycle state.
 
 Maps SMELT repository project names to products. Synced from SMELT
 alongside products. Used by the Product catalog synchronization and by
-release detection to enumerate a Product's known update repositories.
-Package resolution (adding packages to tickets) matches products directly
-by CPE from the SMELT v2 maintained-package response and does not use this
-table.
+release detection to enumerate a Product's known update and pool
+repositories. Package resolution (adding packages to tickets) matches products
+directly by CPE from the SMELT v2 maintained-package response and does not use
+this table.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|

@@ -161,8 +161,8 @@ See `docs/data-model.md` for the full column listing.
 
 Maps SMELT repository project names to products. Used by the Product
 catalog synchronization and by release detection to enumerate a Product's
-known update repositories. Package resolution (adding packages to tickets)
-matches products directly by CPE from the SMELT v2 maintained-package
+known update and pool repositories. Package resolution (adding packages to
+tickets) matches products directly by CPE from the SMELT v2 maintained-package
 response and does not use `ProductRepository`.
 
 A single product typically has multiple repository entries (one per
@@ -183,9 +183,11 @@ Product release detection consumes current associations first and retained
 historical associations only as fallback for an occurrence that remains
 unreleased when it searches advisories. Its track release evidence compares the
 target projects of IBS release requests with current and retained historical
-associations alike. See `ibs-product-release-detection.md` for deterministic
-ordering and why the detector does not narrow these associations through the
-per-package SMELT maintained-package endpoint.
+associations alike, and its Product GA evidence reads the `primary.xml` of the
+`SUSE:Products:` pool repositories among them. See
+`ibs-product-release-detection.md` for deterministic ordering and why the
+detector does not narrow these associations through the per-package SMELT
+maintained-package endpoint.
 
 See `docs/data-model.md` for the full column listing.
 

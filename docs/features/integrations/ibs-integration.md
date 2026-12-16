@@ -219,9 +219,10 @@ The following credentialed IBS API endpoints are used by Sentinel for
 codestream-level release detection (see
 `docs/features/packages/ibs-track-release-detection.md`), submission request
 tracking (see `docs/features/packages/ibs-submission-tracking.md`), and the
-track release and codestream GA evidence of Product-level release detection
-(see `docs/features/packages/ibs-product-release-detection.md`, Track Release
-Evidence). Product-level advisory evidence uses the separate anonymous
+track release, Product GA, and codestream GA evidence of Product-level release
+detection (see `docs/features/packages/ibs-product-release-detection.md`,
+Track Release Evidence). Product-level advisory evidence and the pool
+repositories of the Product GA evidence use the separate anonymous
 repository-download boundary below, not these API endpoints.
 
 #### Project Source Info
@@ -977,6 +978,53 @@ incomplete `RequestEvidenceResult`. An authentication failure raises
 `IBSAuthenticationError`, and a `403` and every other final non-2xx response
 propagate.
 
+#### Build Result Source Packages
+
+```text
+GET /build/{project}/_result?view=binarylist&repository=standard&multibuild=1&package={package}...
+```
+
+Product release detection reads the source RPM file names of the builds of
+release packages, to identify the build that a Product's pool ships
+(`docs/features/packages/ibs-product-release-detection.md`, Release Revisions
+and Product GA Evidence). `project` is a `SUSE:` project and every `package`
+an IBS name (see [Request Point Detail](#request-point-detail)). The `package`
+parameter is repeatable, and one request names 1 to 100 distinct packages,
+because IBS rejects an overlong request URL with HTTP 414. `repository=standard`
+selects the codestream's `standard` repository, and `multibuild=1` adds the
+build results of the packages' multibuild flavors, which IBS names
+`{package}:{flavor}`.
+
+The response is one completely consumed `<resultlist>` document with zero or
+more `<result>` children, one per architecture. Sentinel consumes:
+
+| Field | Contract |
+|---|---|
+| `result/@project`, `result/@repository` | Equal to the requested project and to `standard` |
+| `result/binarylist/@package` | A requested package, or a requested package followed by `:` and a non-empty flavor that contains no `:` |
+| `result/binarylist/binary/@filename` | Consumed only when it ends with `.src.rpm` or `.nosrc.rpm`; it must then be a source RPM file name: 1 to 255 ASCII characters matching `[A-Za-z0-9][A-Za-z0-9._+~^-]*\.(src\|nosrc)\.rpm` |
+
+Other binaries, such as binary RPMs, build environments, and statistics, and
+other attributes and elements, such as `arch`, `code`, `state`, `size`, and
+`mtime`, are not consumed. A complete result maps every requested package to
+the set of source RPM file names that its binary lists, and those of its
+flavors, contain in any architecture; the set is empty when they contain none.
+The builds of one package can carry different release numbers in different
+architectures, so the set can hold several names.
+
+IBS answers HTTP 404 for an unknown project, an unknown repository, and for the
+complete request when one requested package is unknown. HTTP 404 makes the
+result an incomplete `RequestEvidenceResult` with the reason `not_found`, which
+the consumer can distinguish from every other incomplete result
+(`docs/features/packages/ibs-product-release-detection.md`, IBS Operations). A
+document whose root differs, a `result` of another project or repository, a
+`binarylist` of a package that was not requested, a malformed source RPM file
+name, and a malformed or interrupted body make the result an incomplete
+`RequestEvidenceResult` with another reason. An authentication failure raises
+`IBSAuthenticationError`, and a `403` and every other final non-2xx response
+propagate. The parser keeps only the consumed source RPM file names, so that
+memory does not grow with the binaries of a large response.
+
 #### Request Contract Verification Status
 
 Sanitized read-only verification against the IBS API on 2026-09-08,
@@ -1286,11 +1334,48 @@ detector's IBS stage, established that:
   tracks whose current source contains the CVE with the evidence that the
   verification of 2026-12-14 had found for them, and none of the other two.
 
+Sanitized read-only verification on 2026-12-16 established the
+[Build Result Source Packages](#build-result-source-packages) operation:
+
+- unauthenticated, it answers HTTP 401 with the same single `Signature`
+  challenge as the other operations;
+- the response is a `<resultlist>` with one `<result>` per architecture of the
+  selected repository, carrying `project`, `repository`, `arch`, `code`, and
+  `state`, and one `<binarylist>` per package with `<binary>` entries carrying
+  `filename`, `size`, and `mtime`; a package that does not build for an
+  architecture has an empty `<binarylist>` there;
+- with `multibuild=1`, a package with multibuild flavors also has
+  `{package}:{flavor}` binary lists with their own source RPM, for example a
+  `-mini` flavor;
+- every release package of the accepted release requests sampled in five
+  codestreams, from SLE 12 SP5 to SLE 15 SP7 and from 2019 to 2026, listed
+  exactly one source RPM file name across its architectures, `.src.rpm` or,
+  for a kernel flavor, `.nosrc.rpm`, and no source RPM belonged to two release
+  packages; 47 kernel release packages of one codestream answered about
+  670 KB;
+- a request that names 100 or 300 packages answers HTTP 200, while one that
+  names 600 answers HTTP 414;
+- one unknown package among the requested ones answers HTTP 404 `unknown
+  package` for the whole request, an unknown repository HTTP 404 `unknown
+  repository`, and an unknown project HTTP 404;
+- in an SLE 12 and an SLE 12 SP2 codestream, one release package of an
+  accepted release request of 2014 and of 2018 was unknown to IBS, also to the
+  [Deleted Package Lookup](#deleted-package-lookup), so the request naming
+  every release package of its package answered HTTP 404; requested alone, it
+  answered HTTP 404 and each other release package HTTP 200 with its source
+  RPM;
+- in the SLE 12 codestream, the `aarch64` builds of two release packages
+  carried a release number different from that of the other architectures, so
+  their binary lists named two source RPMs; and
+- each of the 22 IBS codestreams checked, including product update
+  codestreams, has a `standard` repository.
+
 Documentation-only, not verified: HTTP 403 responses of the release request
-collection search and of project metadata; the `orev=0` issue set of a history
-revision whose release package IBS deleted; a project link outside the `SUSE:`
-namespace; and an `originproject` outside the `SUSE:` namespace, duplicated, or
-invalid.
+collection search, of project metadata, and of the build result; the `orev=0`
+issue set of a history revision whose release package IBS deleted; the build
+result of a known release package that lists no source RPM; a project link
+outside the `SUSE:` namespace; and an `originproject` outside the `SUSE:`
+namespace, duplicated, or invalid.
 
 ### Data Model
 
@@ -1318,8 +1403,9 @@ IBS-related data is stored in the following tables (see `docs/data-model.md`):
   (e.g., `SUSE:SLE-15-SP6:Update`) as a string. Tracks are not
   maintained as a separate table.
 - `ProductRepository.repo_name`: stores SMELT repository project names
-  that map to anonymous IBS Product repository URLs and equal the target
-  projects of release requests. Used by `detect_ibs_product_releases`.
+  that map to anonymous IBS Product repository URLs: update repositories,
+  whose names equal the target projects of release requests, and
+  `SUSE:Products:` pool repositories. Used by `detect_ibs_product_releases`.
 - `TicketPackageProduct.release_evidence` and `released_at`: the Product release
   evidence recorded by `detect_ibs_product_releases`.
 
@@ -1383,6 +1469,14 @@ Methods:
   I/O. A complete result contains the linked projects in document order, with
   each project outside the `SUSE:` namespace replaced by `_redacted_`, and
   whether the project is locked.
+- `get_build_source_rpms(project: str, packages: Collection[str]) ->
+  RequestEvidenceResult[BuildSourceRpms]`: performs the [Build Result Source
+  Packages](#build-result-source-packages) read. It rejects a project that
+  does not start with `SUSE:`, names that are not IBS names, an empty package
+  collection, duplicate packages, and more than 100 packages before HTTP I/O.
+  A complete result maps every requested package to its set of source RPM
+  file names, possibly empty; HTTP 404 is an incomplete result with the reason
+  `not_found`.
 - `get_request(request_number: int) ->
   RequestEvidenceResult[IBSRequestDetail]`: point-fetches one positive request
   number. A complete result contains the typed parent plus every supported
@@ -1454,6 +1548,8 @@ The methods have these escaping outcomes:
 | Request detail contains only actions of the six ignored types | Complete typed parent with an empty supported-action collection |
 | Release request collection has a malformed or interrupted body, a root other than `<collection>`, a missing or invalid `matches`, a count different from `matches`, a duplicate number, an entry in a state other than `accepted`, an entry that point detail would make incomplete, or receives a 4xx other than 401 or 403 | Incomplete `RequestEvidenceResult`; it never proves that a release does not exist |
 | Project metadata is 404, has another root or `name`, a `link` without a valid IBS name, or a malformed or interrupted body | Incomplete `RequestEvidenceResult` |
+| Build result is 404 | Incomplete `RequestEvidenceResult` with the reason `not_found` |
+| Build result has another root, a `result` of another project or repository, a `binarylist` of an unrequested package, a malformed source RPM file name, or a malformed or interrupted body | Incomplete `RequestEvidenceResult` with another reason |
 | Request action diff cannot be requested (missing form input, or a project outside the `SUSE:` namespace), returns HTTP 400 or 404, or is malformed, interrupted, or partial, including an issue without a non-empty `tracker` or `state` | Incomplete `RequestEvidenceResult`; retained correlation and delivery evidence is not invalidated |
 | Source history is 404, an exact lookup returns no entry, an unpaged history is not complete under [Package Source History](#package-source-history), or an entry is malformed, duplicated, conflicting, or does not match the lookup | Incomplete `RequestEvidenceResult` |
 | Deleted package lookup returns HTTP 400 or 404, another root, a missing or different `name`, or a malformed or interrupted body | Incomplete `RequestEvidenceResult`; it is never evidence that the package exists or never existed |
@@ -1477,8 +1573,8 @@ when every condition of [Unavailable Old Revision](#unavailable-old-revision)
 holds, and it carries no response content.
 
 All request-search, release-request-collection, point-detail,
-request-action-diff, source-history, deleted-package, and project-metadata XML
-uses the same incremental parsing safety boundary as source
+request-action-diff, source-history, deleted-package, project-metadata, and
+build-result XML uses the same incremental parsing safety boundary as source
 release data: DTDs, external entities, and parser network access are disabled,
 and no result is accepted until the complete document has parsed. Raw XML, response bodies,
 actor data, free text, and project names outside the `SUSE:` namespace never
@@ -1527,26 +1623,32 @@ the following overrides:
 
 `detect_ibs_product_releases` uses the shared `BaseFetcher` HTTP client for
 anonymous GET requests rooted at `IBS_DOWNLOAD_BASE_URL`; these downloads never
-use `IBSClient`. For its track release and codestream GA evidence, the detector
-uses a separate `IBSClient` instance and the API operations above. It requests
-and validates:
+use `IBSClient`. For its track release, Product GA, and codestream GA
+evidence, the detector uses a separate `IBSClient` instance and the API
+operations above. It requests and validates:
 
-- `repodata/repomd.xml`: exact repomd namespace, one optional updateinfo data
-  entry, artifact location, compressed/open checksums and sizes, and metadata
-  timestamp; and
+- `repodata/repomd.xml` of an update repository: exact repomd namespace, one
+  optional updateinfo data entry, artifact location, compressed/open checksums
+  and sizes, and metadata timestamp;
 - the selected `updateinfo.xml.gz`: one bounded gzip member containing the
   complete no-namespace `updates` document, stable security advisory fields,
   exact CVE references, issued Unix seconds, and validated `src`/`nosrc` package
-  entries.
+  entries; and
+- for a pool repository (`SUSE:Products:`) of the Product GA evidence, its
+  `repodata/repomd.xml` with one primary data entry, and the selected
+  `primary.xml.gz`: one bounded gzip member containing the complete `metadata`
+  document of the `common` namespace and the source RPM file name of every
+  binary package.
 
 The download boundary exposes successful non-match, validated snapshot, and
 bounded failure outcomes to the detector; it does not mutate local state. HTTP
-404 for `repomd.xml` and valid metadata without updateinfo are successful
-non-matches. Transport/HTTP, path/redirect, checksum/size, decompression,
-snapshot-consistency, and XML/advisory failures remain distinguishable bounded
-failure categories. The owning Product detector specification defines every
-field, resource limit, path constraint, redirect rule, retry effect, and
-mutation consequence; this integration overview does not redefine them.
+404 for `repomd.xml`, and valid metadata of an update repository without
+updateinfo, are successful non-matches. Transport/HTTP, path/redirect,
+checksum/size, decompression, snapshot-consistency, and XML/advisory failures
+remain distinguishable bounded failure categories. The owning Product
+detector specification defines every field, resource limit, path constraint,
+redirect rule, retry effect, and mutation consequence; this integration
+overview does not redefine them.
 
 **Retry safety for POST operations**: IBSClient's source-diff `cmd=diff` POST
 operations (`get_diff_issues()` and `get_request_action_diff()`) are
@@ -1587,8 +1689,8 @@ path use this same boundary. Full behavior is documented in
   `docs/features/packages/ibs-submission-tracking.md`.
 - `detect_ibs_product_releases`: periodic `BaseFetcher` task (daily at 04:00
   UTC) that reconciles Product occurrences without release evidence through the
-  anonymous Product repository download boundary and, for its track release and
-  codestream GA evidence, the IBS API. See
+  anonymous Product repository download boundary and, for its track release,
+  Product GA, and codestream GA evidence, the IBS API. See
   `docs/features/packages/ibs-product-release-detection.md`.
 
 ### Business Rules
