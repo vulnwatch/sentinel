@@ -747,9 +747,10 @@ repository; otherwise `G` is empty. When `C` has no release revision of `L`,
 4. When every pool completes without such a name, including when every
    `repomd.xml` answers HTTP 404, `G` is empty.
 5. When `G` is not empty and a release revision later than every revision of
-   `J` and `G` has no source RPMs, `G` is empty: the pool could ship the build
-   of that revision, which would then be the latest build that the Product
-   has held.
+   `J` and `G` has no source RPMs, or lost one to a source RPM file name that
+   the build results list for two release packages, `G` is empty: the pool
+   could ship the build of that revision, which would then be the latest build
+   that the Product has held.
 
 A failed pool examination before the stopping point, or incomplete source
 RPMs of the track source when step 2 needs them, makes the pool builds of the
@@ -801,13 +802,13 @@ compressed in the measured pools; a pool whose `repomd.xml` answers HTTP 404
 or whose primary artifact is not gzip-compressed costs only its first
 `repomd.xml` request. A track source with an occurrence that reaches step 2 of
 [Pool Builds](#pool-builds) adds one build-result request per 100 release
-packages, and one more request per release package of a request that answered
-HTTP 404, on every run. Only an occurrence that reaches step 3 of the Track
-Release Decision examines the earlier revisions of its `B`. An occurrence that
-records evidence then leaves the scope, while one that fails in step 3 repeats
-that examination on every run until it records evidence. A track source whose
-occurrences complete without evidence repeats only its constant cost on later
-runs.
+packages, and one more request per release package of a request that names
+several release packages and answered HTTP 404, on every run. Only an
+occurrence that reaches step 3 of the Track Release Decision examines the
+earlier revisions of its `B`. An occurrence that records evidence then leaves
+the scope, while one that fails in step 3 repeats that examination on every
+run until it records evidence. A track source whose occurrences complete
+without evidence repeats only its constant cost on later runs.
 
 No IBS response, parsed document, or result is retained across invocations.
 
@@ -1273,10 +1274,12 @@ Implementation tests must cover:
   matching pool in traversal order deciding `G`, a pool that ships only the
   main build of a release package with a multibuild flavor, several revisions
   of one request, a source RPM listed for two release packages matching
-  neither, `G` emptied by a later release revision without source RPMs and
-  kept by an earlier one, no pool examination or build-result request for a
-  track source without a pool-bearing Product or without a release revision,
-  and no build-result request for one whose pools ship nothing;
+  neither, `G` emptied by a later release revision without source RPMs or
+  that lost one to that rule and kept by an earlier one, Codestream GA
+  Evidence evaluated after `G` is emptied, no pool examination or build-result
+  request for a track source without a pool-bearing Product or without a
+  release revision, and no build-result request for one whose pools ship
+  nothing;
 - the build results: more than 100 release packages in several requests, a
   request naming several release packages and answering HTTP 404 repeated
   once per release package as separate delayed requests, a single-package
