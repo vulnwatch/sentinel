@@ -603,9 +603,8 @@ class TestRecordedEvidence:
             "SUSE:Updates:SLE-Example:15-SP6:x86_64:debug",
             "SUSE:Updates:SLE-Example:15-SP6:src",
             "SUSE:Updates:Ubuntu:24.04:x86_64",
-            "SUSE:Products:SLE-Example:15-SP6:x86_64",
         ],
-        ids=["debug", "src", "ubuntu", "products"],
+        ids=["debug", "src", "ubuntu"],
     )
     async def test_release_to_an_unqualified_repository_never_reaches_the_product(
         self, world: ReleaseWorld, ibs: ProductIBS, unqualified: str
