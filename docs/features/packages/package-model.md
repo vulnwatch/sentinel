@@ -668,8 +668,7 @@ that records `track_release`, `product_ga`, or `codestream_ga`:
   customer shipment, ships the build of a release of the occurrence's IBS
   track that carries the Ticket CVE; `released_at` stays `NULL`.
 - `codestream_ga`: the track's GA project already contains the Ticket CVE, and
-  no pool repository of the Product ships a release build of the track;
-  `released_at` stays `NULL`.
+  the Product has no pool build of the track; `released_at` stays `NULL`.
 
 Matching completes independently for each `TicketPackageProduct`; one
 Product/package match never suppresses an unresolved sibling package. No

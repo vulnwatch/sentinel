@@ -46,7 +46,7 @@ The detector records exactly one kind of evidence for an occurrence:
 | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | [Source Authority](#source-authority) to [Exact Source-Package Match](#exact-source-package-match) |
 | A release of the track whose source contains the Ticket CVE reached a repository of the Product, and the Product's last build from the track still carries the CVE | `track_release` | Acceptance time of the first release of the Product's latest unbroken run of such builds | [Track Release Evidence](#track-release-evidence) |
 | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | `product_ga` | `NULL` | [Product GA Evidence](#product-ga-evidence) |
-| The track's GA project contains the Ticket CVE, the Product received no build of the package from the track without it, and no pool repository of the Product ships a release build of the track | `codestream_ga` | `NULL` | [Codestream GA Evidence](#codestream-ga-evidence) |
+| The track's GA project contains the Ticket CVE, the Product received no build of the package from the track without it, and the Product has no pool build of the track ([Pool Builds](#pool-builds)) | `codestream_ga` | `NULL` | [Codestream GA Evidence](#codestream-ga-evidence) |
 
 The advisory evidence is evaluated first. An occurrence reaches the IBS
 evidence only after its advisory evidence completed without a match: every
@@ -506,12 +506,14 @@ track sources whose packages it names. For the same reason, one build-result
 request names at most 100 distinct release packages, and a track source with
 more release packages uses several requests. IBS answers HTTP 404 for the
 complete request when it no longer knows one of the release packages that the
-request names, so a request that answers HTTP 404 is repeated once for each of
-its release packages alone, and a release package whose own request answers
-HTTP 404 is one that IBS no longer knows ([Release
-Revisions](#release-revisions)). Every other failed request, including a
-single-package request that fails otherwise than with HTTP 404, makes the
-source RPMs of the complete track source incomplete.
+request names, so a request that names several release packages and answers
+HTTP 404 is repeated once for each of its release packages alone, each a
+separate request under [Request Delay](#request-delay). A release package
+whose single-package request answers HTTP 404 is one that IBS no longer knows
+([Release Revisions](#release-revisions)); that request is not repeated. Every
+other failed request, including a single-package request that fails otherwise
+than with HTTP 404, makes the source RPMs of the complete track source
+incomplete.
 
 ### Track Source
 
@@ -584,9 +586,8 @@ example `fictional-package-1.2.3-150400.3.7.1.src.rpm`. Revisions that carry
 one request number share its release package. A release package that IBS no
 longer knows, or whose build results list no source RPM, has no source RPMs,
 so no pool can be matched with its build. A source RPM file name that the
-build results list for two release packages makes the source RPMs of the track
-source incomplete. Only [Product GA Evidence](#product-ga-evidence) reads the
-source RPMs.
+build results list for two release packages is a source RPM of neither. Only
+[Product GA Evidence](#product-ga-evidence) reads the source RPMs.
 
 ### Track Release Decision
 
@@ -690,10 +691,11 @@ these differences:
   entry whose exact `type` is `primary` instead of `updateinfo`. HTTP 404 for
   `repomd.xml` is a complete pool that ships nothing. A valid `repomd.xml`
   without a `primary` entry, or with more than one, fails the pool. When the
-  `primary` entry has exactly one `location` whose `href` does not end with
-  `.gz`, for example a zstd-compressed `primary.xml.zst`, the pool is also
-  complete and ships nothing: its primary artifact is not requested, and the
-  other fields of the entry are not validated.
+  `primary` entry has exactly one `location` whose `href` passes [Artifact
+  location](#artifact-location) and does not end with `.gz`, for example a
+  zstd-compressed `primary.xml.zst`, the pool is also complete and ships
+  nothing: its primary artifact is not requested, and the other fields of the
+  entry are not validated.
 - **Artifact.** The primary artifact follows [Artifact
   location](#artifact-location), the [HTTP and Redirect
   Contract](#http-and-redirect-contract), including its one permitted
@@ -744,6 +746,10 @@ repository; otherwise `G` is empty. When `C` has no release revision of `L`,
    of a release package and need not ship its multibuild flavors.
 4. When every pool completes without such a name, including when every
    `repomd.xml` answers HTTP 404, `G` is empty.
+5. When `G` is not empty and a release revision later than every revision of
+   `J` and `G` has no source RPMs, `G` is empty: the pool could ship the build
+   of that revision, which would then be the latest build that the Product
+   has held.
 
 A failed pool examination before the stopping point, or incomplete source
 RPMs of the track source when step 2 needs them, makes the pool builds of the
@@ -769,14 +775,15 @@ pool failure never emits `ibs_product_release_track_source_failed`.
 | IBS result | Effect |
 |---|---|
 | Every result that the decision of an occurrence requires is complete | The occurrence records its evidence or completes without evidence as above |
-| A required result is incomplete: a transport failure, timeout, HTTP error, `IBSResponseDataError`, incomplete `RequestEvidenceResult`, `IBSCredentialsNotConfiguredError`, or `IBSAuthenticationError` | The occurrence fails for this invocation; no other evidence replaces the missing result |
+| A required result is incomplete: a transport failure, timeout, HTTP error, `IBSResponseDataError`, incomplete `RequestEvidenceResult`, `IBSCredentialsNotConfiguredError`, or `IBSAuthenticationError`, except a build-result HTTP 404, which [IBS Operations](#ibs-operations) resolves per release package | The occurrence fails for this invocation; no other evidence replaces the missing result |
 | A required pool examination fails ([Pool Examination](#pool-examination)) with any repository failure of [Repository Traversal](#repository-traversal) | The occurrence fails for this invocation with the repository's reason category; no other evidence replaces the missing result |
 | The track source is outside the `SUSE:` namespace or not a valid identity (Track Source, step 1) | The occurrence fails for this invocation without an IBS request |
 
-A result fails only the occurrences whose decision requires it. A failure of
-one track source never fails another track source, and an occurrence that
-completed without evidence before the failed result was needed keeps its
-successful outcome.
+A result fails only the occurrences whose decision requires it. A failed IBS
+result of one track source never fails another track source, while a failed
+pool fails every occurrence that needs it ([Pool Builds](#pool-builds)), and an
+occurrence that completed without evidence before the failed result was needed
+keeps its successful outcome.
 
 ### Reuse and Cost
 
@@ -851,7 +858,9 @@ No IBS response, parsed document, or result is retained across invocations.
   the build of a release package that IBS no longer knows or whose build
   results list no source RPM, yields no pool build, and the decision treats
   the Product as one without that pool build: without any, Codestream GA
-  Evidence assumes that its first build is the GA build of `C`. A codestream
+  Evidence assumes that its first build is the GA build of `C`. When such a
+  release package is later than every build that the decision sees, the pool
+  builds are ignored (Pool Builds, step 5). A codestream
   without a `standard` repository answers HTTP 404 for every release package,
   so its pool builds are always empty.
 - **Other compressions.** A pool whose primary artifact is not
@@ -1263,19 +1272,21 @@ Implementation tests must cover:
 - pool builds: exact whole-name matching of source RPM file names, the first
   matching pool in traversal order deciding `G`, a pool that ships only the
   main build of a release package with a multibuild flavor, several revisions
-  of one request, a source RPM listed for two release packages, and no
-  build-result request or pool examination for a track source without a
-  pool-bearing Product, without a release revision, or whose pools ship
-  nothing;
+  of one request, a source RPM listed for two release packages matching
+  neither, `G` emptied by a later release revision without source RPMs and
+  kept by an earlier one, no pool examination or build-result request for a
+  track source without a pool-bearing Product or without a release revision,
+  and no build-result request for one whose pools ship nothing;
 - the build results: more than 100 release packages in several requests, a
-  request answering HTTP 404 repeated once per release package, a release
-  package whose own request answers HTTP 404 and one whose build results list
-  no source RPM contributing nothing, every other failed request, including a
-  single-package request that fails otherwise than with HTTP 404, failing the
-  pool builds of the track source,
-  and the input checks and incomplete shapes of the operation (another root,
-  project, or repository, an unrequested package, and a malformed source RPM
-  file name);
+  request naming several release packages and answering HTTP 404 repeated
+  once per release package as separate delayed requests, a single-package
+  request answering HTTP 404 not repeated, a release package whose own request
+  answers HTTP 404 and one whose build results list no source RPM contributing
+  nothing, every other failed request, including a single-package request
+  that fails otherwise than with HTTP 404, failing the pool builds of the
+  track source, and the input checks and incomplete shapes of the operation
+  (another root, project, or repository, an unrequested package, and a
+  malformed source RPM file name);
 - GA evidence: zero, one, and several project links, a link outside the
   `SUSE:` namespace, a locked and an unlocked GA project, a self-contained
   package, a package inherited or linked through the GA project, link context
@@ -1422,14 +1433,14 @@ front door, and the IBS API, established the Product GA evidence:
 - **Release package builds.** Every release package of the release requests
   sampled in five codestreams, from 2019 to 2026, listed exactly one source
   RPM in `standard`, and no source RPM belonged to two release packages; every
-  codestream sampled had a `standard` repository. In the older codestreams of
-  SLE 11 SP3, SLE 12, and SLE 12 SP2, one release package of 2014 and one of
-  2018, each of an accepted release request, were unknown to IBS, so the
-  build-result request that named the release packages of their package
-  answered HTTP 404; every other release package of these packages listed its
-  source RPM. The operation's shapes are recorded in
-  `../integrations/ibs-integration.md` (Product-Release Contract Verification
-  Status).
+  codestream sampled had a `standard` repository. Of the release packages
+  sampled in three older codestreams, SLE 11 SP3, SLE 12, and SLE 12 SP2, one
+  of 2014 in SLE 12 and one of 2018 in SLE 12 SP2, each of an accepted release
+  request, were unknown to IBS, so the build-result request that named the
+  release packages of their package answered HTTP 404; every other release
+  package of these packages listed its source RPM. The operation's shapes are
+  recorded in `../integrations/ibs-integration.md` (Product-Release Contract
+  Verification Status).
 
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a
