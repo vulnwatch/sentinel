@@ -555,9 +555,14 @@ class TestGateProjection:
         ("product", "regressions"),
         [
             pytest.param(Prod(released=True), 0, id="advisory"),
-            # `codestream_ga` evidence has no `released_at`; the projected
-            # gate tests the evidence (tickets.md, Gate: Analyzed →
-            # Resolved, clause (b)).
+            # `product_ga` and `codestream_ga` evidence have no
+            # `released_at`; the projected gate tests the evidence
+            # (tickets.md, Gate: Analyzed → Resolved, clause (b)).
+            pytest.param(
+                Prod(released=True, evidence=ProductReleaseEvidence.PRODUCT_GA),
+                0,
+                id="product-ga",
+            ),
             pytest.param(
                 Prod(released=True, evidence=ProductReleaseEvidence.CODESTREAM_GA),
                 0,

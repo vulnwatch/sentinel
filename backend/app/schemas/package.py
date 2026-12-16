@@ -116,17 +116,19 @@ class ProductDetail(BaseModel):
             "`advisory` (a validated stable security advisory in the "
             "Product's repositories names the CVE), `track_release` (a release "
             "of the track that carries the fix reached the Product's "
-            "repositories), or `codestream_ga` (the track's GA project already "
-            "contains the fix); `null` while no evidence is established, which "
-            "does not prove that the Product lacks the fix."
+            "repositories), `product_ga` (the Product's own GA, its pool "
+            "repository, ships a build of the track that carries the fix), or "
+            "`codestream_ga` (the track's GA project already contains the "
+            "fix); `null` while no evidence is established, which does not "
+            "prove that the Product lacks the fix."
         )
     )
     released_at: datetime | None = Field(
         description=(
             "UTC time of the release evidence: the advisory issued time for "
             "`advisory`, the acceptance time of the delivering release request "
-            "for `track_release`; `null` for `codestream_ga`, which has no "
-            "time, and while `release_evidence` is `null`. Test "
+            "for `track_release`; `null` for `product_ga` and `codestream_ga`, "
+            "which have no time, and while `release_evidence` is `null`. Test "
             "`release_evidence`, not this field, to tell whether the Product "
             "is released."
         )

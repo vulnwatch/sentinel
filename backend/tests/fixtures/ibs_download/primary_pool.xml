@@ -1,0 +1,626 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="16">
+<package type="rpm">
+  <name>DirectX-Headers</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.614.1" rel="150700.1.1"/>
+  <checksum type="sha256" pkgid="YES">1f4b27db8ebb2b6c91d757681200a00a16aa765229fbda9d380a9b022c417c16</checksum>
+  <summary>DirectX Headers for Mesa</summary>
+  <description>This package contains the official Direct3D 12 headers.
+These headers are made available under the MIT license rather than the traditional Windows SDK license.
+Additionally, this package hosts several helpers for using these headers.
+Make sure that you visit the DirectX Landing Page for more resources for DirectX developers.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1736363232" build="1736363218"/>
+  <size package="315124" installed="3654241" archive="3662312"/>
+  <location href="x86_64/DirectX-Headers-1.614.1-150700.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>MIT</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>DirectX-Headers-1.614.1-150700.1.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="18412"/>
+    <rpm:provides>
+      <rpm:entry name="DirectX-Headers" flags="EQ" epoch="0" ver="1.614.1" rel="150700.1.1"/>
+      <rpm:entry name="DirectX-Headers(x86-64)" flags="EQ" epoch="0" ver="1.614.1" rel="150700.1.1"/>
+      <rpm:entry name="pkgconfig(DirectX-Headers)" flags="EQ" epoch="0" ver="1.614.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/usr/bin/pkg-config"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>GeoIP</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.6.12" rel="6.3.1"/>
+  <checksum type="sha256" pkgid="YES">e36f9ed5edadbec1d12e13b7c0ef9609dbaf0675f88ea16fb7265fd21df6db3b</checksum>
+  <summary>Library to find the country that any IP address originates from</summary>
+  <description>GeoIP is a C library that enables the user to find the country that any
+IP address or hostname originates from.  It uses a file based database.
+This database simply contains IP blocks as keys, and countries as
+values. This database should be more complete and accurate than using
+reverse DNS lookups.
+
+MaxMind offers a service where you can have your database updated
+automically each month.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1585819475" build="1585297279"/>
+  <size package="71348" installed="179102" archive="181700"/>
+  <location href="x86_64/GeoIP-1.6.12-6.3.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>LGPL-2.1-or-later</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Libraries/C and C++</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>GeoIP-1.6.12-6.3.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5688" end="17664"/>
+    <rpm:provides>
+      <rpm:entry name="GeoIP" flags="EQ" epoch="0" ver="1.6.12" rel="6.3.1"/>
+      <rpm:entry name="GeoIP(x86-64)" flags="EQ" epoch="0" ver="1.6.12" rel="6.3.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/bash"/>
+      <rpm:entry name="/usr/bin/perl"/>
+      <rpm:entry name="libGeoIP.so.1()(64bit)"/>
+      <rpm:entry name="libgcc_s.so.1()(64bit)"/>
+      <rpm:entry name="libgcc_s.so.1(GCC_3.0)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6()(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(CXXABI_1.3)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(CXXABI_1.3.9)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(GLIBCXX_3.4)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(GLIBCXX_3.4.11)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(GLIBCXX_3.4.20)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(GLIBCXX_3.4.21)(64bit)"/>
+      <rpm:entry name="libstdc++.so.6(GLIBCXX_3.4.9)(64bit)"/>
+      <rpm:entry name="libc.so.6(GLIBC_2.14)(64bit)"/>
+    </rpm:requires>
+    <rpm:recommends>
+      <rpm:entry name="curl"/>
+    </rpm:recommends>
+    <file>/usr/bin/geoiplookup</file>
+    <file>/usr/bin/geoiplookup6</file>
+    <file>/usr/sbin/geoip-fetch</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>GeoIP-data</name>
+  <arch>noarch</arch>
+  <version epoch="0" ver="1.6.12" rel="6.3.1"/>
+  <checksum type="sha256" pkgid="YES">e7164b0deb17fe00d1e6dc6cb6cb7d68b122c8d9d7e7615a5d021cd7cb5dd8ed</checksum>
+  <summary>GeoLite country data for GeoIP</summary>
+  <description>This package does not actually contain any data. It only exists to
+give ownership the database files you can fetch using
+"geoip-fetch".</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1585819475" build="1585297279"/>
+  <size package="14256" installed="0" archive="252"/>
+  <location href="noarch/GeoIP-data-1.6.12-6.3.1.noarch.rpm"/>
+  <format>
+    <rpm:license>CC-BY-SA-3.0</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Productivity/Networking/Other</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>GeoIP-1.6.12-6.3.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5688" end="14092"/>
+    <rpm:provides>
+      <rpm:entry name="GeoIP-data" flags="EQ" epoch="0" ver="1.6.12" rel="6.3.1"/>
+    </rpm:provides>
+  </format>
+</package>
+<package type="rpm">
+  <name>aaa_base-extras</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="84.87+git20180409.04c9dae" rel="150300.10.28.2"/>
+  <checksum type="sha256" pkgid="YES">c8a075856bfe615e067f7a9039c72d09523dab3249eb5c0f759645bc95d29e3a</checksum>
+  <summary>SUSE Linux Base Package (recommended part)</summary>
+  <description>The parts of aaa_base that should be installed by default but are not
+strictly required to run a system. (Shell aliases, bash completions
+and convenience hacks).</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1743160885" build="1743160873"/>
+  <size package="47660" installed="37953" archive="41428"/>
+  <location href="x86_64/aaa_base-extras-84.87+git20180409.04c9dae-150300.10.28.2.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPL-2.0+</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Fhs</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>aaa_base-84.87+git20180409.04c9dae-150300.10.28.2.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="35468"/>
+    <rpm:provides>
+      <rpm:entry name="aaa_base-extras" flags="EQ" epoch="0" ver="84.87+git20180409.04c9dae" rel="150300.10.28.2"/>
+      <rpm:entry name="aaa_base-extras(x86-64)" flags="EQ" epoch="0" ver="84.87+git20180409.04c9dae" rel="150300.10.28.2"/>
+      <rpm:entry name="aaa_base:/etc/DIR_COLORS"/>
+      <rpm:entry name="config(aaa_base-extras)" flags="EQ" epoch="0" ver="84.87+git20180409.04c9dae" rel="150300.10.28.2"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" pre="1"/>
+      <rpm:entry name="/bin/sh"/>
+      <rpm:entry name="aaa_base" flags="EQ" epoch="0" ver="84.87+git20180409.04c9dae"/>
+      <rpm:entry name="fillup" pre="1"/>
+    </rpm:requires>
+    <file>/etc/DIR_COLORS</file>
+    <file>/etc/profile.d/alias.ash</file>
+    <file>/etc/profile.d/alias.bash</file>
+    <file>/etc/profile.d/alias.tcsh</file>
+    <file>/etc/profile.d/complete.bash</file>
+    <file>/etc/profile.d/ls.bash</file>
+    <file>/etc/profile.d/ls.tcsh</file>
+    <file>/etc/profile.d/ls.zsh</file>
+    <file>/etc/skel/.emacs</file>
+    <file>/etc/skel/.inputrc</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>acpica</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="20230628" rel="150700.1.6"/>
+  <checksum type="sha256" pkgid="YES">190c9392bcba9d74b5a3af78d9dd225b41ac6216376e56b08293e0cde96afa32</checksum>
+  <summary>A set of tools to display and debug BIOS ACPI tables</summary>
+  <description>The included tools share the same code as it is used in the ACPI
+implementation of the kernel. The code of the acpica project is exactly
+the same as the ACPI parser and interpreter code of the kernel and the
+code gets synced regularly from the acpica project into the kernel.
+E.g. if you identify bugs in the kernel's ACPI implementation it might
+be easier to debug them in userspace if possible. If the bug is part of
+the acpica code, it has to be submitted to the acpica project to get
+merged into the mainline kernel sources.
+
+iasl compiles ASL (ACPI Source Language) into AML (ACPI Machine
+Language). This AML is suitable for inclusion as a DSDT in system
+firmware. It also can disassemble AML, for debugging purposes.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1745852825" build="1745852806"/>
+  <size package="919440" installed="3437421" archive="3440032"/>
+  <location href="x86_64/acpica-20230628-150700.1.6.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>acpica-20230628-150700.1.6.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="38128"/>
+    <rpm:provides>
+      <rpm:entry name="acpica" flags="EQ" epoch="0" ver="20230628" rel="150700.1.6"/>
+      <rpm:entry name="acpica(x86-64)" flags="EQ" epoch="0" ver="20230628" rel="150700.1.6"/>
+      <rpm:entry name="iasl"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/bash"/>
+      <rpm:entry name="/usr/bin/python3"/>
+      <rpm:entry name="libc.so.6(GLIBC_2.38)(64bit)"/>
+    </rpm:requires>
+    <file>/usr/bin/acpi_validate</file>
+    <file>/usr/bin/acpibin</file>
+    <file>/usr/bin/acpiexamples</file>
+    <file>/usr/bin/acpiexec</file>
+    <file>/usr/bin/acpihelp</file>
+    <file>/usr/bin/acpisrc</file>
+    <file>/usr/bin/acpixtract</file>
+    <file>/usr/bin/iasl</file>
+    <file>/usr/bin/wmidump</file>
+    <file>/usr/bin/wmixtract</file>
+    <file>/usr/sbin/acpi_genl</file>
+    <file>/usr/sbin/acpidump</file>
+    <file>/usr/sbin/ec_access</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>adcli-doc</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="0.8.2" rel="150400.17.8.3"/>
+  <checksum type="sha256" pkgid="YES">a90cc5e9af514ffbdcf92731157cb83667aaf1b05a61ecd55f8535e91ea891b3</checksum>
+  <summary>Documentation for adcli</summary>
+  <description>Library of routines for joining a machine to Active Directory (without samba)
+and managing machine accounts there. Will probably expand to cover other AD
+related tasks as well.
+
+This package contains the documentation for adcli.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1728895868" build="1728895855"/>
+  <size package="25664" installed="70311" archive="72944"/>
+  <location href="x86_64/adcli-doc-0.8.2-150400.17.8.3.x86_64.rpm"/>
+  <format>
+    <rpm:license>LGPL-2.0+</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Documentation/Other</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>adcli-0.8.2-150400.17.8.3.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="12184"/>
+    <rpm:provides>
+      <rpm:entry name="adcli-doc" flags="EQ" epoch="0" ver="0.8.2" rel="150400.17.8.3"/>
+      <rpm:entry name="adcli-doc(x86-64)" flags="EQ" epoch="0" ver="0.8.2" rel="150400.17.8.3"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="adcli" flags="EQ" epoch="0" ver="0.8.2"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>adwaita-icon-theme</name>
+  <arch>noarch</arch>
+  <version epoch="0" ver="45.0" rel="150600.1.2"/>
+  <checksum type="sha256" pkgid="YES">5d9c4a6ec2a1ff294c5a857c2361e2a987ced95e6031d238cce6e1d2fce8591b</checksum>
+  <summary>GNOME Icon Theme</summary>
+  <description>The default GNOME icon theme, Adwaita.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1709941286" build="1709941260"/>
+  <size package="799192" installed="13109329" archive="13278092"/>
+  <location href="noarch/adwaita-icon-theme-45.0-150600.1.2.noarch.rpm"/>
+  <format>
+    <rpm:license>CC-BY-SA-3.0 OR LGPL-3.0-or-later</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/GUI/GNOME</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>adwaita-icon-theme-45.0-150600.1.2.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5608" end="159080"/>
+    <rpm:provides>
+      <rpm:entry name="adwaita-icon-theme" flags="EQ" epoch="0" ver="45.0" rel="150600.1.2"/>
+      <rpm:entry name="adwaita-icon-theme-devel" flags="EQ" epoch="0" ver="45.0" rel="150600.1.2"/>
+      <rpm:entry name="pkgconfig(adwaita-icon-theme)" flags="EQ" epoch="0" ver="45.0"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="(gtk3-tools if libgtk-3-0)" pre="1"/>
+      <rpm:entry name="(gtk4-tools if libgtk-4-1)" pre="1"/>
+      <rpm:entry name="/usr/bin/pkg-config"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>aide</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="0.16" rel="24.1"/>
+  <checksum type="sha256" pkgid="YES">e11925980d88b782d432a4fbf67f6aeb2d9abe580970b1da31f056c1a3e78252</checksum>
+  <summary>Advanced Intrusion Detection Environment</summary>
+  <description>AIDE is an intrusion detection system that checks file integrity.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1642509306" build="1642509273"/>
+  <size package="131404" installed="338912" archive="341724"/>
+  <location href="x86_64/aide-0.16-24.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPL-2.0+</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Productivity/Security</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>aide-0.16-24.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5096" end="11976"/>
+    <rpm:provides>
+      <rpm:entry name="aide" flags="EQ" epoch="0" ver="0.16" rel="24.1"/>
+      <rpm:entry name="aide(x86-64)" flags="EQ" epoch="0" ver="0.16" rel="24.1"/>
+      <rpm:entry name="config(aide)" flags="EQ" epoch="0" ver="0.16" rel="24.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="libacl.so.1()(64bit)"/>
+      <rpm:entry name="libacl.so.1(ACL_1.0)(64bit)"/>
+      <rpm:entry name="libcurl.so.4()(64bit)"/>
+      <rpm:entry name="libgcrypt.so.20()(64bit)"/>
+      <rpm:entry name="libgcrypt.so.20(GCRYPT_1.6)(64bit)"/>
+      <rpm:entry name="libm.so.6()(64bit)"/>
+      <rpm:entry name="libm.so.6(GLIBC_2.2.5)(64bit)"/>
+      <rpm:entry name="libpcre.so.1()(64bit)"/>
+      <rpm:entry name="libselinux.so.1()(64bit)"/>
+      <rpm:entry name="libz.so.1()(64bit)"/>
+      <rpm:entry name="libc.so.6(GLIBC_2.14)(64bit)"/>
+    </rpm:requires>
+    <file>/etc/aide.conf</file>
+    <file>/usr/bin/aide</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>alsa-plugins</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.2.7.1" rel="150500.1.1"/>
+  <checksum type="sha256" pkgid="YES">ecf6bfd9c43952701e9ae9ee291049b6fe23d735c4f757b46cacbe0d96572495</checksum>
+  <summary>Extra Plug-Ins for ALSA Library</summary>
+  <description>This is a meta package installing a few sub-packages for extra plug-ins
+for ALSA library.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1669974543" build="1669974502"/>
+  <size package="26320" installed="26440" archive="26860"/>
+  <location href="x86_64/alsa-plugins-1.2.7.1-150500.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>LGPL-2.1-or-later</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Libraries</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>alsa-plugins-1.2.7.1-150500.1.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5096" end="17320"/>
+    <rpm:provides>
+      <rpm:entry name="alsa-plugins" flags="EQ" epoch="0" ver="1.2.7.1" rel="150500.1.1"/>
+      <rpm:entry name="alsa-plugins(x86-64)" flags="EQ" epoch="0" ver="1.2.7.1" rel="150500.1.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="alsa-plugins-speexrate"/>
+      <rpm:entry name="alsa-plugins-upmix"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>apache-commons-codec</name>
+  <arch>noarch</arch>
+  <version epoch="0" ver="1.16.1" rel="150200.3.9.1"/>
+  <checksum type="sha256" pkgid="YES">9764ab74d9e595a94416918ad4702aed1e3daae4086998f15808ccfd45e1e8c0</checksum>
+  <summary>Apache Commons Codec Package</summary>
+  <description>Commons Codec is an attempt to provide definitive implementations of
+commonly used encoders and decoders.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1708919068" build="1708919049"/>
+  <size package="313008" installed="372974" archive="374388"/>
+  <location href="noarch/apache-commons-codec-1.16.1-150200.3.9.1.noarch.rpm"/>
+  <format>
+    <rpm:license>Apache-2.0</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Libraries/Java</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>apache-commons-codec-1.16.1-150200.3.9.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5096" end="20176"/>
+    <rpm:provides>
+      <rpm:entry name="apache-commons-codec" flags="EQ" epoch="0" ver="1.16.1" rel="150200.3.9.1"/>
+      <rpm:entry name="commons-codec" flags="EQ" epoch="0" ver="1.16.1"/>
+      <rpm:entry name="jakarta-commons-codec" flags="EQ" epoch="0" ver="1.16.1"/>
+      <rpm:entry name="mvn(commons-codec:commons-codec)" flags="EQ" epoch="0" ver="1.16.1"/>
+      <rpm:entry name="mvn(commons-codec:commons-codec:pom:)" flags="EQ" epoch="0" ver="1.16.1"/>
+      <rpm:entry name="osgi(org.apache.commons.codec)" flags="EQ" epoch="0" ver="1.16.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="java" flags="GE" epoch="0" ver="1.8"/>
+      <rpm:entry name="java-headless"/>
+      <rpm:entry name="javapackages-filesystem"/>
+    </rpm:requires>
+    <rpm:obsoletes>
+      <rpm:entry name="commons-codec" flags="LT" epoch="0" ver="1.16.1"/>
+      <rpm:entry name="jakarta-commons-codec" flags="LT" epoch="0" ver="1.16.1"/>
+    </rpm:obsoletes>
+  </format>
+</package>
+<package type="rpm">
+  <name>apr-devel</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.6.3" rel="150000.3.6.1"/>
+  <checksum type="sha256" pkgid="YES">ec4694e87e565ab08f36074b539f0b65b2c1628e45089168164a4e2a756b7fb3</checksum>
+  <summary>Development files for the Apache Portable Runtime (APR) library</summary>
+  <description>APR is Apache's Portable Runtime Library, designed to be a support
+library that provides a predictable and consistent interface to
+underlying platform-specific implementations.
+
+This subpackage contains header files for developing applications
+that want to make use of APR.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1727090088" build="1727090068"/>
+  <size package="647424" installed="8033148" archive="8104268"/>
+  <location href="x86_64/apr-devel-1.6.3-150000.3.6.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>Apache-2.0</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Libraries/C and C++</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>apr-1.6.3-150000.3.6.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="71000"/>
+    <rpm:provides>
+      <rpm:entry name="apr-devel" flags="EQ" epoch="0" ver="1.6.3" rel="150000.3.6.1"/>
+      <rpm:entry name="apr-devel(x86-64)" flags="EQ" epoch="0" ver="1.6.3" rel="150000.3.6.1"/>
+      <rpm:entry name="libapr1-devel" flags="EQ" epoch="0" ver="1.6.3"/>
+      <rpm:entry name="pkgconfig(apr-1)" flags="EQ" epoch="0" ver="1.6.3"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh"/>
+      <rpm:entry name="/usr/bin/pkg-config"/>
+      <rpm:entry name="libapr1" flags="EQ" epoch="0" ver="1.6.3"/>
+    </rpm:requires>
+    <rpm:obsoletes>
+      <rpm:entry name="libapr1-devel" flags="LT" epoch="0" ver="1.6.3" rel="150000.3.6.1"/>
+    </rpm:obsoletes>
+    <file>/usr/bin/apr-1-config</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>arpwatch</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="2.1a15" rel="5.12.1"/>
+  <checksum type="sha256" pkgid="YES">b345c507fd6b53a2a1b803a9c6f19c1064f349295395cc82c02da3c9a51ef41c</checksum>
+  <summary>Keeps Track of Ethernet and IP Address Pairings</summary>
+  <description>Arpwatch keeps track of Ethernet and IP address pairings. It logs
+activity to syslog and reports certain changes via e-mail.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1623757968" build="1623757938"/>
+  <size package="41660" installed="76377" archive="78556"/>
+  <location href="x86_64/arpwatch-2.1a15-5.12.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>BSD-3-Clause</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Productivity/Networking/Diagnostic</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>arpwatch-2.1a15-5.12.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5096" end="15876"/>
+    <rpm:provides>
+      <rpm:entry name="arpwatch" flags="EQ" epoch="0" ver="2.1a15" rel="5.12.1"/>
+      <rpm:entry name="arpwatch(x86-64)" flags="EQ" epoch="0" ver="2.1a15" rel="5.12.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" pre="1"/>
+      <rpm:entry name="/bin/sh"/>
+      <rpm:entry name="arpwatch-ethercodes"/>
+      <rpm:entry name="coreutils" pre="1"/>
+      <rpm:entry name="diffutils" pre="1"/>
+      <rpm:entry name="fillup" pre="1"/>
+      <rpm:entry name="grep" pre="1"/>
+      <rpm:entry name="libpcap.so.1()(64bit)"/>
+      <rpm:entry name="libc.so.6(GLIBC_2.14)(64bit)"/>
+    </rpm:requires>
+    <file>/usr/bin/arp2ethers</file>
+    <file>/usr/sbin/arpsnmp</file>
+    <file>/usr/sbin/arpwatch</file>
+    <file>/usr/sbin/rcarpwatch</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>binutils-devel</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="2.43" rel="150100.7.52.1"/>
+  <checksum type="sha256" pkgid="YES">f161be0c918f8f0d3f5a408fa684e64d4b373fb5ba879ee4fca7e8a65d47a346</checksum>
+  <summary>GNU binutils (BFD development files)</summary>
+  <description>This package includes header files and static libraries necessary to
+build programs which use the GNU BFD library, which is part of
+binutils.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1734076006" build="1734075881"/>
+  <size package="15867888" installed="60166631" archive="60171364"/>
+  <location href="x86_64/binutils-devel-2.43-150100.7.52.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPL-3.0-or-later</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Libraries/C and C++</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>binutils-2.43-150100.7.52.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="87404"/>
+    <rpm:provides>
+      <rpm:entry name="binutils-devel" flags="EQ" epoch="0" ver="2.43" rel="150100.7.52.1"/>
+      <rpm:entry name="binutils-devel(x86-64)" flags="EQ" epoch="0" ver="2.43" rel="150100.7.52.1"/>
+      <rpm:entry name="binutils:/usr/include/bfd.h"/>
+      <rpm:entry name="libtool(/usr/lib64/libsframe.la)"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="binutils" flags="EQ" epoch="0" ver="2.43" rel="150100.7.52.1"/>
+      <rpm:entry name="zlib-devel"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>kernel-firmware-nvidia-gsp-G06</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="525.116.04" rel="150500.1.1"/>
+  <checksum type="sha256" pkgid="YES">514705ba140666908da96ccf8b1846f9669ff8ae00367d8662bb7232258b0e22</checksum>
+  <summary>Kernel firmware file for open NVIDIA kernel module driver G06</summary>
+  <description>This package contains the versioned kernel firmware file "gsp.bin" for
+the OpenSource NVIDIA kernel module driver G06.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1683730274" build="1683730184"/>
+  <size package="41687632" installed="65602264" archive="65603680"/>
+  <location href="x86_64/kernel-firmware-nvidia-gsp-G06-525.116.04-150500.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPL-2.0-only AND SUSE-Firmware AND GPL-2.0-or-later AND MIT</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Kernel</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>kernel-firmware-nvidia-gsp-G06-525.116.04-150500.1.1.nosrc.rpm</rpm:sourcerpm>
+    <rpm:header-range start="5096" end="11252"/>
+    <rpm:provides>
+      <rpm:entry name="firmware(nvidia/525.116.04/gsp_ad10x.bin)"/>
+      <rpm:entry name="firmware(nvidia/525.116.04/gsp_tu10x.bin)"/>
+      <rpm:entry name="kernel-firmware-nvidia-gsp-G06" flags="EQ" epoch="0" ver="525.116.04" rel="150500.1.1"/>
+      <rpm:entry name="kernel-firmware-nvidia-gsp-G06(x86-64)" flags="EQ" epoch="0" ver="525.116.04" rel="150500.1.1"/>
+      <rpm:entry name="libnvidia-ml.so.1()(64bit)"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/sbin/ldconfig" pre="1"/>
+      <rpm:entry name="/sbin/ldconfig"/>
+      <rpm:entry name="libdl.so.2()(64bit)"/>
+      <rpm:entry name="libdl.so.2(GLIBC_2.2.5)(64bit)"/>
+      <rpm:entry name="libm.so.6()(64bit)"/>
+      <rpm:entry name="libm.so.6(GLIBC_2.2.5)(64bit)"/>
+      <rpm:entry name="libpthread.so.0()(64bit)"/>
+      <rpm:entry name="libpthread.so.0(GLIBC_2.2.5)(64bit)"/>
+      <rpm:entry name="libpthread.so.0(GLIBC_2.3.2)(64bit)"/>
+      <rpm:entry name="libpthread.so.0(GLIBC_2.3.4)(64bit)"/>
+      <rpm:entry name="librt.so.1()(64bit)"/>
+      <rpm:entry name="libc.so.6(GLIBC_2.7)(64bit)"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>libvpx-devel</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.11.0" rel="150400.3.7.1"/>
+  <checksum type="sha256" pkgid="YES">94fb8cd0e9903e43c312dbc1ac74a5338a1b4c0f96881e5bce232dd77c5db36d</checksum>
+  <summary>Development files for libvpx, a VP8/VP9 codec library</summary>
+  <description>Development headers and library
+
+WebM is an open, royalty-free, media file format designed for the web.
+
+WebM defines the file container structure, video and audio formats.
+WebM files consist of video streams compressed with the VP8 video codec
+and audio streams compressed with the Vorbis audio codec.
+The WebM file structure is based on the Matroska container.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1720078056" build="1720078030"/>
+  <size package="49968" installed="146437" archive="148408"/>
+  <location href="x86_64/libvpx-devel-1.11.0-150400.3.7.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>BSD-3-Clause AND GPL-2.0-or-later</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Languages/C and C++</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>libvpx-1.11.0-150400.3.7.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="20684"/>
+    <rpm:provides>
+      <rpm:entry name="libvpx-devel" flags="EQ" epoch="0" ver="1.11.0" rel="150400.3.7.1"/>
+      <rpm:entry name="libvpx-devel(x86-64)" flags="EQ" epoch="0" ver="1.11.0" rel="150400.3.7.1"/>
+      <rpm:entry name="pkgconfig(vpx)" flags="EQ" epoch="0" ver="1.11.0"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/usr/bin/pkg-config"/>
+      <rpm:entry name="libvpx7" flags="EQ" epoch="0" ver="1.11.0"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>libvpx7</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.11.0" rel="150400.3.7.1"/>
+  <checksum type="sha256" pkgid="YES">a28bcafe837373fca4a00dcc19a5a8c5a51f156658f647670fa452e5dc5c416e</checksum>
+  <summary>VP8/VP9 codec library</summary>
+  <description>WebM is an open, royalty-free, media file format designed for the web.
+
+WebM defines the file container structure, video and audio formats.
+WebM files consist of video streams compressed with the VP8 video codec
+and audio streams compressed with the Vorbis audio codec.
+The WebM file structure is based on the Matroska container.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://project.example.test/</url>
+  <time file="1720078056" build="1720078030"/>
+  <size package="838616" installed="2436250" archive="2437716"/>
+  <location href="x86_64/libvpx7-1.11.0-150400.3.7.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>BSD-3-Clause</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Libraries</rpm:group>
+    <rpm:buildhost>build.example.test</rpm:buildhost>
+    <rpm:sourcerpm>libvpx-1.11.0-150400.3.7.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="20644"/>
+    <rpm:provides>
+      <rpm:entry name="libvpx.so.7()(64bit)"/>
+      <rpm:entry name="libvpx7" flags="EQ" epoch="0" ver="1.11.0" rel="150400.3.7.1"/>
+      <rpm:entry name="libvpx7(x86-64)" flags="EQ" epoch="0" ver="1.11.0" rel="150400.3.7.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/sbin/ldconfig" pre="1"/>
+      <rpm:entry name="/sbin/ldconfig"/>
+      <rpm:entry name="libm.so.6()(64bit)"/>
+      <rpm:entry name="libm.so.6(GLIBC_2.2.5)(64bit)"/>
+      <rpm:entry name="libm.so.6(GLIBC_2.27)(64bit)"/>
+      <rpm:entry name="libm.so.6(GLIBC_2.29)(64bit)"/>
+      <rpm:entry name="libpthread.so.0()(64bit)"/>
+      <rpm:entry name="libpthread.so.0(GLIBC_2.2.5)(64bit)"/>
+      <rpm:entry name="libpthread.so.0(GLIBC_2.3.2)(64bit)"/>
+      <rpm:entry name="libc.so.6(GLIBC_2.14)(64bit)"/>
+    </rpm:requires>
+  </format>
+</package>
+</metadata>

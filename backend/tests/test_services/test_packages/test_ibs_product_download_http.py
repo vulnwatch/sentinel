@@ -38,7 +38,7 @@ import httpx
 import pytest
 
 from app.services import http_client
-from app.services.packages import ibs_product_download
+from app.services.packages import ibs_product_download, ibs_repository_http
 from app.services.packages.ibs_product_download import (
     ProductReleaseIncomplete,
     ProductReleaseMatch,
@@ -816,7 +816,7 @@ class TestMediaTypeGrammar:
                 for suffix in itertools.product(_GRAMMAR_ALPHABET, repeat=length):
                     value = prefix + "".join(suffix)
                     expected = _GREEDY_MEDIA_TYPE.fullmatch(value)
-                    actual = ibs_product_download._MEDIA_TYPE.fullmatch(value)
+                    actual = ibs_repository_http._MEDIA_TYPE.fullmatch(value)
                     assert (actual and actual.groups()) == (
                         expected and expected.groups()
                     ), repr(value)
@@ -828,8 +828,8 @@ class TestMediaTypeGrammar:
         a failure instead of a hang."""
         accepted = "application/gzip" + _ADVERSARIAL_PARAMETERS
         with _alarm(seconds=30):
-            assert ibs_product_download._MEDIA_TYPE.fullmatch(accepted + "=") is None
-            assert ibs_product_download._MEDIA_TYPE.fullmatch(accepted) is not None
+            assert ibs_repository_http._MEDIA_TYPE.fullmatch(accepted + "=") is None
+            assert ibs_repository_http._MEDIA_TYPE.fullmatch(accepted) is not None
 
     async def test_unmatched_header_fails_the_repository_as_content_type(
         self,

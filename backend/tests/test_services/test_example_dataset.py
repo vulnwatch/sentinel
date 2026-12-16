@@ -221,14 +221,22 @@ Offsets = tuple[int | None, int | None, int | None, int | None]
 PRODUCTS: Final[
     dict[
         str,
-        tuple[str, str, str, str, Offsets | None, LifecyclePhase | None, str | None],
+        tuple[
+            str,
+            str,
+            str,
+            tuple[str, ...],
+            Offsets | None,
+            LifecyclePhase | None,
+            str | None,
+        ],
     ]
 ] = {
     SERVER_16: (
         "FLES",
         "16.0",
         "Fictional Linux Enterprise Server 16.0",
-        "SUSE:Updates:FLES:16.0:x86_64",
+        ("SUSE:Updates:FLES:16.0:x86_64",),
         (-365, 1825, None, None),
         LifecyclePhase.GENERAL_SUPPORT,
         None,
@@ -237,7 +245,7 @@ PRODUCTS: Final[
         "FLES",
         "15-SP7",
         "Fictional Linux Enterprise Server 15 SP7",
-        "SUSE:Updates:FLES:15-SP7:x86_64",
+        ("SUSE:Updates:FLES:15-SP7:x86_64",),
         (-730, 365, None, None),
         LifecyclePhase.GENERAL_SUPPORT,
         None,
@@ -246,7 +254,7 @@ PRODUCTS: Final[
         "FLES-LTSS",
         "15-SP5",
         "Fictional Linux Enterprise Server LTSS 15 SP5",
-        "SUSE:Updates:FLES-LTSS:15-SP5:x86_64",
+        ("SUSE:Updates:FLES-LTSS:15-SP5:x86_64",),
         (-1460, -365, 730, None),
         LifecyclePhase.EXTENDED_SUPPORT,
         "7.0",
@@ -255,7 +263,7 @@ PRODUCTS: Final[
         "FLES-LTSS",
         "15-SP4",
         "Fictional Linux Enterprise Server LTSS 15 SP4",
-        "SUSE:Updates:FLES-LTSS:15-SP4:x86_64",
+        ("SUSE:Updates:FLES-LTSS:15-SP4:x86_64",),
         (-1825, -730, -30, 365),
         LifecyclePhase.REACTIVE_SUPPORT,
         None,
@@ -264,7 +272,7 @@ PRODUCTS: Final[
         "FLES",
         "15-SP3",
         "Fictional Linux Enterprise Server 15 SP3",
-        "SUSE:Updates:FLES:15-SP3:x86_64",
+        ("SUSE:Updates:FLES:15-SP3:x86_64",),
         (-2555, -1460, -365, None),
         LifecyclePhase.EOL,
         None,
@@ -273,7 +281,7 @@ PRODUCTS: Final[
         "FLES",
         "17.0",
         "Fictional Linux Enterprise Server 17.0",
-        "SUSE:Updates:FLES:17.0:x86_64",
+        ("SUSE:Updates:FLES:17.0:x86_64", "SUSE:Products:FLES:17.0:x86_64"),
         (180, 2000, None, None),
         LifecyclePhase.PRE_RELEASE,
         None,
@@ -282,13 +290,13 @@ PRODUCTS: Final[
         "FLES-Micro",
         "6.2",
         "Fictional Linux Enterprise Micro 6.2",
-        "SUSE:Updates:FLES-Micro:6.2:x86_64",
+        ("SUSE:Updates:FLES-Micro:6.2:x86_64",),
         None,
         None,
         None,
     ),
 }
-"""Product Catalog: CPE -> (name, version, display name, repository,
+"""Product Catalog: CPE -> (name, version, display name, repositories,
 lifecycle offsets from `D` for FCS, GS end, ES end, and RS end, phase at
 `D` (`None` is unavailable), CVSS threshold)."""
 
@@ -762,17 +770,19 @@ P_RELEASED = DeliveryStatus.RELEASED
 
 ADVISORY_RELEASE: Final = ProductReleaseEvidence.ADVISORY.value
 TRACK_RELEASE: Final = ProductReleaseEvidence.TRACK_RELEASE.value
+PRODUCT_GA_RELEASE: Final = ProductReleaseEvidence.PRODUCT_GA.value
 GA_RELEASE: Final = ProductReleaseEvidence.CODESTREAM_GA.value
 RELEASE_DAYS_AGO: Final[dict[str, int | None]] = {
     "": None,
     ADVISORY_RELEASE: 2,
     TRACK_RELEASE: 3,
+    PRODUCT_GA_RELEASE: None,
     GA_RELEASE: None,
 }
 """Tickets, `SNTL-14`: the `released_at` of each release evidence, in days
 before `T` (the advisory at `T - 2d`, the track release of `900003` at its
-acceptance time `T - 3d`), or `None`: not released, or `codestream_ga`
-evidence, which has no time."""
+acceptance time `T - 3d`), or `None`: not released, or `product_ga` or
+`codestream_ga` evidence, which have no time."""
 
 TrackKey = tuple[int, str, str]
 """(SNTL number, package, track reference)."""
@@ -842,7 +852,11 @@ TRACKS: Final[
         IBS,
         FIXED,
         P_RELEASED,
-        {SERVER_15_SP7: (True, ADVISORY_RELEASE), LTSS_15_SP5: (True, TRACK_RELEASE)},
+        {
+            SERVER_15_SP7: (True, ADVISORY_RELEASE),
+            LTSS_15_SP5: (True, TRACK_RELEASE),
+            SERVER_17: (True, PRODUCT_GA_RELEASE),
+        },
     ),
     (14, "fictional-libxml", MICRO_6_2_UPDATE): (
         IBS,
@@ -1929,9 +1943,12 @@ def test_products_lifecycle_and_thresholds(loaded: Loaded) -> None:
             threshold,
         ) in PRODUCTS.items()
     }
-    # One repository per Product, published in the snapshot at `T`.
+    # The repositories of each Product, the pool repository of `Server
+    # 17.0` included, published in the snapshot at `T`.
     assert sorted(repositories) == sorted(
-        (cpe, values[3], loaded.now) for cpe, values in PRODUCTS.items()
+        (cpe, repository, loaded.now)
+        for cpe, values in PRODUCTS.items()
+        for repository in values[3]
     )
 
 
@@ -2575,6 +2592,17 @@ class TestTickets:
                 (
                     14,
                     {
+                        "track": SP7_UPDATE,
+                        "package": "fictional-libxml",
+                        "product_name": "Fictional Linux Enterprise Server 17.0",
+                        "product_cpe": SERVER_17,
+                        "evidence": "product_ga",
+                        "release_request_number": 900003,
+                    },
+                ),
+                (
+                    14,
+                    {
                         "track": MICRO_6_2_UPDATE,
                         "package": "fictional-libxml",
                         "product_name": "Fictional Linux Enterprise Micro 6.2",
@@ -3036,9 +3064,10 @@ class TestAgedTickets:
         """Tickets (SNTL-14): its `SUSE:FLES-Micro-6.2:Update` track keeps
         the Ticket in `Analysis` until track release detection sets it to
         `FIXED`; the Ticket then becomes `Analyzed` and becomes `Resolved`
-        with the last of its three release records, the `codestream_ga`
-        evidence of `Micro 6.2`, which has no `released_at`
-        (tickets.md, Gate: Analyzed → Resolved)."""
+        with the last of its four release records, the `codestream_ga`
+        evidence of `Micro 6.2`; it and the `product_ga` evidence of `Server
+        17.0` have no `released_at` (tickets.md, Gate: Analyzed →
+        Resolved)."""
 
         async def reader(db: AsyncSession) -> list[tuple[Any, ...]]:
             rows = await db.execute(
@@ -3081,6 +3110,7 @@ class TestAgedTickets:
                 released_at[1].isoformat().replace("+00:00", "Z"),
                 "track_release",
             ),
+            ("product_released", None, None, "product_ga"),
             ("product_released", None, None, "codestream_ga"),
             ("status_change", "Analyzed", "Resolved", None),
         ]

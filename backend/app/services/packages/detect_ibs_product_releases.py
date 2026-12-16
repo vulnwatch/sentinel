@@ -6,13 +6,13 @@ Handling, Metrics and Run Status). Both `execute()` and `catch_up()`
 select their occurrences read-only with
 `load_product_release_candidates()`, end that read transaction, and
 delegate to `reconcile_ibs_product_releases()`, which owns the advisory
-stage's repository I/O, the IBS stage's `IBSClient` and IBS I/O (track
-release and codestream GA evidence), the independent per-occurrence
-transactions, and the Ticket convergence drain. Neither method takes a
-Ticket lock or opens an IBS client itself.
+stage's repository I/O, the IBS stage's `IBSClient`, IBS I/O, and pool
+examinations (track release, Product GA, and codestream GA evidence), the
+independent per-occurrence transactions, and the Ticket convergence drain.
+Neither method takes a Ticket lock or opens an IBS client itself.
 
-The boundary separates consecutive repository and IBS requests by the
-request delay (Fetcher: Request Delay): the run's `request_delay` in
+The boundary separates consecutive repository, pool, and IBS requests by
+the request delay (Fetcher: Request Delay): the run's `request_delay` in
 `execute()`, the class `default_request_delay` in `catch_up()`, which has
 no run snapshot.
 
@@ -60,8 +60,8 @@ class DetectIbsProductReleases(BaseFetcher):
     name = "detect_ibs_product_releases"
     description = (
         "Reconcile unreleased active-Ticket IBS Product occurrences against "
-        "validated updateinfo advisories, track releases, and codestream GA "
-        "projects"
+        "validated updateinfo advisories, track releases, Product pool builds, "
+        "and codestream GA projects"
     )
     default_schedule = "0 4 * * *"
     default_request_delay = 0

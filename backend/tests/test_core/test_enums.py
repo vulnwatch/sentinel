@@ -802,6 +802,7 @@ class TestProductReleaseEvidenceEnum:
         assert [member.value for member in ProductReleaseEvidence] == [
             "advisory",
             "track_release",
+            "product_ga",
             "codestream_ga",
         ]
 

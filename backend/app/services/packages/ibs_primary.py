@@ -1,0 +1,209 @@
+"""Incremental validation of a pool repository's `primary.xml`.
+
+Implements docs/features/packages/ibs-product-release-detection.md:
+
+- Product GA Evidence > Pool Examination, Document: the pool contents, the
+  set of source RPM file names that the binary packages of the pool were
+  built from;
+- the pool primary rows of Resource and XML Safety (depth, total elements,
+  `package` elements in the `common` namespace).
+
+The parser receives the decompressed document in chunks and keeps only the
+validated source RPM file names, never the document. Every violation fails
+the complete pool with `RepositoryDataError` (`xml_structure`, or
+`resource_limit` for a limit); no entry is skipped, because a skipped entry
+could hide the build that the Product shipped. Unknown non-consumed
+elements and attributes, and the content of source (`src`, `nosrc`)
+entries, are ignored.
+
+A consumed text value (`arch`, `sourcerpm`) is the character data of its
+element; an element child inside it makes the entry malformed, as for the
+text fields of the Repomd Contract. Text is accumulated only up to
+`_MAX_TEXT` characters, so memory does not grow with hostile text: longer
+`arch` text is not `src` or `nosrc`, and a longer `sourcerpm` is not a
+source RPM file name.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from app.services.ibs_request_evidence import is_source_rpm_name
+from app.services.packages.ibs_repodata import RepositoryDataError
+from app.services.xml_safety import (
+    NAMESPACE_SEPARATOR,
+    SafeXMLParser,
+    XMLLimits,
+    XMLSafetyError,
+)
+
+COMMON_NAMESPACE: Final = "http://linux.duke.edu/metadata/common"
+RPM_NAMESPACE: Final = "http://linux.duke.edu/metadata/rpm"
+
+POOL_PRIMARY_MAX_DEPTH: Final = 16
+POOL_PRIMARY_MAX_ELEMENTS: Final = 2_000_000
+POOL_PRIMARY_MAX_PACKAGES: Final = 100_000
+
+_ROOT: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}metadata"
+_PACKAGE: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}package"
+_ARCH: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}arch"
+_FORMAT: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}format"
+_SOURCERPM: Final = f"{RPM_NAMESPACE}{NAMESPACE_SEPARATOR}sourcerpm"
+
+POOL_PRIMARY_LIMITS: Final = XMLLimits(
+    max_depth=POOL_PRIMARY_MAX_DEPTH,
+    max_elements=POOL_PRIMARY_MAX_ELEMENTS,
+    max_element_counts=frozendict({_PACKAGE: POOL_PRIMARY_MAX_PACKAGES}),
+)
+
+_SOURCE_ARCHITECTURES: Final = frozenset({"src", "nosrc"})
+_MAX_TEXT: Final = 256
+"""Accumulated characters per consumed text value; a source RPM file name
+has at most 255."""
+
+
+class _Text:
+    """The bounded character data of one consumed element."""
+
+    __slots__ = ("_length", "_parts", "has_child")
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+        self._length = 0
+        self.has_child = False
+
+    def append(self, data: str) -> None:
+        self._length += len(data)
+        if self._length <= _MAX_TEXT:
+            self._parts.append(data)
+
+    @property
+    def value(self) -> str | None:
+        """The text, or `None` when it exceeded `_MAX_TEXT` characters."""
+        return "".join(self._parts) if self._length <= _MAX_TEXT else None
+
+
+class _Package:
+    """Consumed content of one `package` entry while it is parsed."""
+
+    __slots__ = ("arches", "formats", "sourcerpms")
+
+    def __init__(self) -> None:
+        self.arches: list[_Text] = []
+        self.formats = 0
+        self.sourcerpms: list[_Text] = []
+
+
+class _PrimaryHandler:
+    # Depths: 1 `metadata`, 2 `package`, 3 `arch` or `format`, 4 `sourcerpm`.
+
+    def __init__(self, interner: dict[str, str] | None) -> None:
+        self._interner = interner
+        self._depth = 0
+        self._package: _Package | None = None
+        self._in_format = False
+        self._text: _Text | None = None
+        self._text_depth = 0
+        self.source_rpms: set[str] = set()
+
+    def start_element(self, name: str, attributes: dict[str, str]) -> None:
+        self._depth += 1
+        depth = self._depth
+        if depth == 1:
+            if name != _ROOT:
+                raise RepositoryDataError("xml_structure")
+            return
+        if self._text is not None:
+            self._text.has_child = True
+            return
+        package = self._package
+        if depth == 2:
+            if name == _PACKAGE:
+                self._package = _Package()
+        elif package is None:
+            return
+        elif depth == 3:
+            if name == _ARCH:
+                self._capture(package.arches)
+            elif name == _FORMAT:
+                package.formats += 1
+                self._in_format = True
+        elif depth == 4 and self._in_format and name == _SOURCERPM:
+            self._capture(package.sourcerpms)
+
+    def end_element(self, name: str) -> None:
+        depth = self._depth
+        self._depth -= 1
+        if self._text is not None:
+            if depth == self._text_depth:
+                self._text = None
+            return
+        if depth == 3:
+            self._in_format = False
+        elif depth == 2 and self._package is not None:
+            self._finish(self._package)
+            self._package = None
+
+    def character_data(self, data: str) -> None:
+        if self._text is not None and self._depth == self._text_depth:
+            self._text.append(data)
+
+    def _capture(self, values: list[_Text]) -> None:
+        text = _Text()
+        values.append(text)
+        self._text = text
+        self._text_depth = self._depth
+
+    def _finish(self, package: _Package) -> None:
+        if len(package.arches) != 1:
+            raise RepositoryDataError("xml_structure")
+        (arch,) = package.arches
+        if arch.has_child:
+            raise RepositoryDataError("xml_structure")
+        if arch.value in _SOURCE_ARCHITECTURES:
+            return
+        if package.formats != 1 or len(package.sourcerpms) != 1:
+            raise RepositoryDataError("xml_structure")
+        (sourcerpm,) = package.sourcerpms
+        name = sourcerpm.value
+        if sourcerpm.has_child or name is None or not is_source_rpm_name(name):
+            raise RepositoryDataError("xml_structure")
+        if self._interner is not None:
+            name = self._interner.setdefault(name, name)
+        self.source_rpms.add(name)
+
+
+class PrimaryParser:
+    """Incremental parser of one decompressed pool `primary.xml` document.
+
+    `close()` returns the pool contents: the source RPM file names of every
+    binary entry. `interner`, when given, is shared by the parsers of one
+    invocation: each retained name is replaced by the instance it already
+    holds for an equal name, so pools that ship the same builds share their
+    strings.
+    """
+
+    def __init__(self, *, interner: dict[str, str] | None = None) -> None:
+        self._handler = _PrimaryHandler(interner)
+        self._parser = SafeXMLParser(self._handler, limits=POOL_PRIMARY_LIMITS)
+
+    def feed(self, data: bytes) -> None:
+        """Parse the next decompressed chunk."""
+        try:
+            self._parser.feed(data)
+        except XMLSafetyError as exc:
+            raise _document_error(exc) from None
+
+    def close(self) -> frozenset[str]:
+        """Finalize the document and return the pool contents."""
+        try:
+            self._parser.close()
+        except XMLSafetyError as exc:
+            raise _document_error(exc) from None
+        return frozenset(self._handler.source_rpms)
+
+
+def _document_error(exc: XMLSafetyError) -> RepositoryDataError:
+    if exc.reason == "resource_limit":
+        return RepositoryDataError("resource_limit")
+    return RepositoryDataError("xml_structure")

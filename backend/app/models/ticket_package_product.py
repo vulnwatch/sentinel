@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 _ADVISORY = ProductReleaseEvidence.ADVISORY.value
 _TRACK_RELEASE = ProductReleaseEvidence.TRACK_RELEASE.value
+_PRODUCT_GA = ProductReleaseEvidence.PRODUCT_GA.value
 _CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA.value
 
 
@@ -60,9 +61,9 @@ class TicketPackageProduct(Base):
     with which Product release detection established that the fix reached
     the Product, `NULL` until established. `released_at` is the time of that
     evidence (the advisory issued time or the release request acceptance
-    time) and `NULL` for `codestream_ga`, which has no time;
-    `chk_ticket_package_product_release_evidence_coherence` has one branch
-    per value, so it enforces this pairing and rejects unknown values.
+    time) and `NULL` for `product_ga` and `codestream_ga`, which have no
+    time; `chk_ticket_package_product_release_evidence_coherence` names
+    every value, so it enforces this pairing and rejects unknown values.
     `deleted_at` is the direct manual-exclusion marker; current actionability
     and lifecycle phase are derived at read time and never persisted. The
     track and Product FKs use the PostgreSQL default `NO ACTION` (#633
@@ -99,7 +100,8 @@ class TicketPackageProduct(Base):
             "OR (release_evidence IS NOT NULL "
             f"AND release_evidence IN ('{_ADVISORY}', '{_TRACK_RELEASE}') "
             "AND released_at IS NOT NULL) "
-            f"OR (release_evidence = '{_CODESTREAM_GA}' AND released_at IS NULL)",
+            f"OR (release_evidence IN ('{_PRODUCT_GA}', '{_CODESTREAM_GA}') "
+            "AND released_at IS NULL)",
             name="chk_ticket_package_product_release_evidence_coherence",
         ),
         # Non-unique, non-partial (docs/data-model.md, TicketPackageProduct,

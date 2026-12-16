@@ -1,4 +1,4 @@
-"""Cross-operation tests of the seven `IBSClient` request operations.
+"""Cross-operation tests of the eight `IBSClient` request operations.
 
 Contract under test: docs/features/integrations/ibs-integration.md (Request
 Authentication and Session Reuse as applied to the request operations;
@@ -93,6 +93,15 @@ _META_DOC: Final = (
     b'<project name="SUSE:SLE-15-SP6:GA"><link project="SUSE:SLE-15-SP5:Update"/>'
     b"<lock><enable/></lock></project>"
 )
+_BUILD_DOC: Final = (
+    b'<resultlist state="0123456789abcdef0123456789abcdef">'
+    b'<result project="SUSE:SLE-15-SP6:Update" repository="standard" '
+    b'arch="x86_64" code="published" state="published">'
+    b'<binarylist package="curl.80001">'
+    b'<binary filename="curl-8.6.0-1.1.x86_64.rpm" size="1" mtime="1700000000"/>'
+    b'<binary filename="curl-8.6.0-1.1.src.rpm" size="2" mtime="1700000000"/>'
+    b"</binarylist></result></resultlist>"
+)
 
 Operation = Callable[[IBSClient], Awaitable[RequestEvidenceResult[Any]]]
 
@@ -150,6 +159,12 @@ _OPERATIONS: Final = {
         "/source/SUSE:SLE-15-SP6:GA/_meta",
         _META_DOC,
         lambda c: c.get_project_meta("SUSE:SLE-15-SP6:GA"),
+    ),
+    "build": _Op(
+        "GET",
+        f"/build/{_PROJECT}/_result",
+        _BUILD_DOC,
+        lambda c: c.get_build_source_rpms(_PROJECT, ["curl.80001"]),
     ),
 }
 _NAMES: Final = list(_OPERATIONS)
@@ -364,6 +379,14 @@ class TestXmlSafety:
         elif name == "meta":
             links = "".join(f'<link project="SUSE:P{n}"/>' for n in range(count))
             body = _META_DOC.decode().replace("<lock>", links + "<lock>")
+        elif name == "build":
+            binaries = "".join(
+                f'<binary filename="curl-{n}.src.rpm"/><binary filename="b{n}.rpm"/>'
+                for n in range(count)
+            )
+            body = _BUILD_DOC.decode().replace(
+                "</binarylist>", binaries + "</binarylist>"
+            )
         else:
             entries = "".join(
                 f'<entry name="f{n}" md5="{_SUM}"/>' for n in range(count)
@@ -382,6 +405,7 @@ class TestXmlSafety:
             "history": lambda v: len(v.entries),
             "releases": lambda v: len(v.requests),
             "meta": lambda v: len(v.linked_projects) - 1,
+            "build": lambda v: len(v.source_rpms["curl.80001"]) - 1,
         }
         assert sizes[name](result.value) == count
 
@@ -447,6 +471,12 @@ _FIELDS: Final = {
     "meta": {
         "name": b'name="SUSE:SLE-15-SP6:GA"',
         "link_project": b'project="SUSE:SLE-15-SP5:Update"',
+    },
+    "build": {
+        "result_project": b'project="SUSE:SLE-15-SP6:Update"',
+        "result_repository": b'repository="standard"',
+        "binarylist_package": b'package="curl.80001"',
+        "binary_filename": b'filename="curl-8.6.0-1.1.src.rpm"',
     },
 }
 
@@ -587,6 +617,16 @@ def _noisy(name: str) -> bytes:
             f'<link project="{_PERSONAL}"/><person userid="{_MARKER}" '
             f'role="maintainer"/><group groupid="{_MARKER}" role="reviewer"/>'
             "<lock>".encode(),
+        )
+    if name == "build":
+        return document.replace(
+            b"<result ",
+            f'<status package="{_MARKER}" code="failed"><details>{_MARKER}'
+            f"</details></status><result ".encode(),
+        ).replace(
+            b"</binarylist>",
+            f'<binary filename="{_MARKER}.x86_64.rpm"/></binarylist>'
+            f'<status package="curl.80001" code="{_MARKER}"/>'.encode(),
         )
     return document.replace(b"<request ", f'<request creator="{_MARKER}" '.encode())
 

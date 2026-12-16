@@ -3,10 +3,12 @@
 Implements the parsing and form contracts of
 docs/features/integrations/ibs-integration.md (Request ID Search, Release
 Request Collection Search, Request Point Detail, Request Action Diff,
-Package Source History, Deleted Package Lookup, Project Metadata, Service
-Layer > IBSClient) used by `IBSClient.search_request_ids()`,
-`search_release_requests()`, `get_request()`, `get_request_action_diff()`,
-`get_source_history()`, `get_deleted_package()`, and `get_project_meta()`.
+Package Source History, Deleted Package Lookup, Project Metadata, Build
+Result Source Packages, Service Layer > IBSClient) used by
+`IBSClient.search_request_ids()`, `search_release_requests()`,
+`get_request()`, `get_request_action_diff()`, `get_source_history()`,
+`get_deleted_package()`, `get_project_meta()`, and
+`get_build_source_rpms()`.
 The records and predicates are re-exported by `app.services.ibs_client`;
 the handlers and the diff-form derivation are internal to `IBSClient`.
 
@@ -35,6 +37,7 @@ from app.core.enums import IBSRequestActionType, IBSRequestState
 __all__ = [
     "REDACTED_PROJECT",
     "AcceptInfo",
+    "BuildSourceRpms",
     "DeletedPackage",
     "IBSRequestActionDetail",
     "IBSRequestDetail",
@@ -292,6 +295,17 @@ class ProjectMeta:
     project: str
     linked_projects: tuple[str, ...]
     locked: bool
+
+
+@dataclass(frozen=True, slots=True)
+class BuildSourceRpms:
+    """A complete build result of `project`: every requested package, in
+    request order, mapped to the source RPM file names that its binary
+    lists and those of its multibuild flavors name in any architecture of
+    the `standard` repository; the set is empty when they name none."""
+
+    project: str
+    source_rpms: frozendict[str, frozenset[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -940,5 +954,115 @@ class ProjectMetaHandler:
             linked_projects=tuple(self._links),
             locked=(
                 self._locks == 1 and self._lock_enables == 1 and not self._lock_other
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Build result source packages
+# ---------------------------------------------------------------------------
+
+BUILD_REPOSITORY: Final = "standard"
+"""The codestream repository whose build results are read."""
+_SOURCE_RPM_SUFFIXES: Final = (".src.rpm", ".nosrc.rpm")
+_SOURCE_RPM: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~^-]*\.(?:src|nosrc)\.rpm")
+_MAX_SOURCE_RPM: Final = 255
+
+
+def is_source_rpm_name(value: str) -> bool:
+    """Whether `value` is a source RPM file name of ibs-integration.md
+    (Build Result Source Packages): 1 to 255 ASCII characters fully
+    matching the source RPM pattern. The pool primary parser applies the
+    same definition (ibs-product-release-detection.md, Pool Examination)."""
+    return (
+        len(value) <= _MAX_SOURCE_RPM
+        and value.isascii()
+        and _SOURCE_RPM.fullmatch(value) is not None
+    )
+
+
+@dataclass
+class BuildResultHandler:
+    """Parses the `<resultlist>` build result of `packages` in `project`.
+
+    Consumes only `result/@project` and `result/@repository`, which must
+    be `project` and `standard` (`invalid_document` otherwise, as is a root
+    other than the no-namespace `resultlist`); `result/binarylist/@package`,
+    which must be a requested package or one followed by `:` and a
+    non-empty flavor without `:` (`invalid_entry` otherwise, also when
+    absent); and `result/binarylist/binary/@filename` when it ends with
+    `.src.rpm` or `.nosrc.rpm`, which must then be a source RPM file name
+    (`invalid_entry` otherwise). A flavor's source RPMs belong to its
+    package. Only these names are retained; every other element and
+    attribute, such as `status`, `arch`, `size`, and binary RPMs, is
+    skipped.
+    """
+
+    project: str
+    packages: tuple[str, ...]
+    _depth: int = 0
+    _rooted: bool = False
+    _in_result: bool = False
+    _package: str | None = None
+    _source_rpms: dict[str, set[str]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self._source_rpms = {package: set() for package in self.packages}
+
+    def start_element(self, name: str, attributes: dict[str, str]) -> None:
+        self._depth += 1
+        if self._depth == 1:
+            if name != "resultlist":
+                raise IncompleteEvidenceError("invalid_document")
+            self._rooted = True
+        elif self._depth == 2 and name == "result":
+            if (
+                attributes.get("project") != self.project
+                or attributes.get("repository") != BUILD_REPOSITORY
+            ):
+                raise IncompleteEvidenceError("invalid_document")
+            self._in_result = True
+        elif self._depth == 3 and self._in_result and name == "binarylist":
+            self._package = self._requested_package(attributes.get("package"))
+        elif self._depth == 4 and self._package is not None and name == "binary":
+            filename = attributes.get("filename")
+            if filename is not None and filename.endswith(_SOURCE_RPM_SUFFIXES):
+                if not is_source_rpm_name(filename):
+                    raise IncompleteEvidenceError("invalid_entry")
+                self._source_rpms[self._package].add(filename)
+
+    def end_element(self, name: str) -> None:
+        if self._depth == 2:
+            self._in_result = False
+        elif self._depth == 3:
+            self._package = None
+        self._depth -= 1
+
+    def character_data(self, data: str) -> None:
+        return None
+
+    def _requested_package(self, value: str | None) -> str:
+        """The requested package that a `binarylist/@package` names, itself
+        or through one of its flavors."""
+        if value is None:
+            raise IncompleteEvidenceError("invalid_entry")
+        if value in self._source_rpms:
+            return value
+        # The flavor contains no `:`, so the last one separates it.
+        package, separator, flavor = value.rpartition(":")
+        if not separator or not flavor or package not in self._source_rpms:
+            raise IncompleteEvidenceError("invalid_entry")
+        return package
+
+    def result(self) -> BuildSourceRpms:
+        if not self._rooted:
+            raise IncompleteEvidenceError("invalid_document")
+        return BuildSourceRpms(
+            project=self.project,
+            source_rpms=frozendict(
+                {
+                    package: frozenset(self._source_rpms[package])
+                    for package in self.packages
+                }
             ),
         )

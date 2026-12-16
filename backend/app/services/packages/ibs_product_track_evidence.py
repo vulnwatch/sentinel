@@ -1,54 +1,67 @@
-"""The IBS track release and codestream GA evidence of Product release detection.
+"""The IBS track release, Product GA, and codestream GA evidence of Product
+release detection.
 
 Implements docs/features/packages/ibs-product-release-detection.md (Track
 Release Evidence: Applicability, IBS Operations, Track Source, Release
-Revisions, Track Release Decision, Codestream GA Evidence, IBS Evidence
-Outcomes, Reuse and Cost) for the IBS stage of
-`app.services.packages.ibs_product_release`, which groups the occurrences
-whose advisory evidence completed without a match by track source and
-applies the outcomes under the Ticket lock. Nothing here touches the
-database.
+Revisions, Track Release Decision, Codestream GA Evidence, Product GA
+Evidence: Pool Builds, IBS Evidence Outcomes, Reuse and Cost) for the IBS
+stage of `app.services.packages.ibs_product_release`, which groups the
+occurrences whose advisory evidence completed without a match by track
+source and applies the outcomes under the Ticket lock. Nothing here touches
+the database.
 
 - `IBSTrackEvidence` evaluates one track source (codestream `C`, logical
-  package `L`) at a time through the caller's open `IBSClient`. Every IBS
-  result is obtained at most once per reuse key of IBS Operations within
-  the invocation, failures included, and every request waits on the
-  invocation's shared `RequestSpacer`. Source info of a codestream names
-  the logical packages of the invocation in it, in partitions of at most
-  `SOURCE_INFO_PARTITION_SIZE`. The history, release request collection,
-  and issue sets of a track source are dropped when its evaluation ends;
-  project metadata, point details, and the GA project's source info and
-  issue sets are kept for the invocation. An issue set is kept only as the
-  Ticket CVEs of the invocation that it contains.
-- `decide_track_release()` is the Track Release Decision over the release
-  revisions that reached the occurrence's Product, a presence oracle, and
-  a lazy Codestream GA Evidence: it walks back from the last build while
-  the CVE stays present and asks for the GA evidence only when that run
-  reaches the Product's first build.
+  package `L`) at a time through the caller's open `IBSClient` and pool
+  examiner (`ProductPoolExaminations`). Every IBS result is obtained at
+  most once per reuse key of IBS Operations within the invocation,
+  failures included, and every IBS request waits on the invocation's
+  shared `RequestSpacer`; pool examinations wait on it themselves and are
+  reused by the examiner for the invocation. Source info of a codestream
+  names the logical packages of the invocation in it, in partitions of at
+  most `SOURCE_INFO_PARTITION_SIZE`. The history, release request
+  collection, issue sets, and source RPMs (build results of the release
+  packages, in requests of at most `BUILD_RESULT_MAX_PACKAGES`) of a track
+  source are dropped when its evaluation ends; project metadata, point
+  details, and the GA project's source info and issue sets are kept for
+  the invocation. An issue set is kept only as the Ticket CVEs of the
+  invocation that it contains.
+- `decide_track_release()` is the Track Release Decision over `B`, the
+  release revisions that reached the occurrence's Product (`J`) and its
+  pool builds (`G`), a presence oracle, and a lazy Codestream GA
+  Evidence: it walks back from the last build while the CVE stays present
+  and records `product_ga` when that run starts at a pool build that no
+  release delivered, `codestream_ga` when `G` is empty, the run reaches
+  the Product's first build, and the GA evidence holds, and otherwise
+  `track_release`.
 
 A failed or incomplete IBS result fails exactly the occurrences whose
 decision requires it, with one bounded reason category: `ibs_credentials`,
 the authentication reason, `timeout`, `transport`, `http_status`, the
 response-data reason, the source-info failure, the incomplete-evidence
 reason, `release_in_progress`, `unresolved_action`,
-`outside_suse_namespace`, or `invalid_identity`. Every other exception,
-including `SoftTimeLimitExceeded`, `MemoryError`, and cancellation,
-propagates. A `cve` issue whose label is not a Ticket CVE of the invocation,
-including an invalid label, is ignored without a log.
+`outside_suse_namespace`, or `invalid_identity`. A failed pool examination
+fails the occurrences that need it with the pool's repository failure
+category, and the failure names the pool (`EvidenceFailure.repository`).
+Every other exception, including `SoftTimeLimitExceeded`, `MemoryError`,
+and cancellation, propagates. A `cve` issue whose label is not a Ticket CVE
+of the invocation, including an invalid label, is ignored without a log.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Final, Protocol
 
 import httpx
 
 from app.core.enums import IBSRequestActionType, IBSRequestState
 from app.services.ibs_client import (
+    BUILD_RESULT_MAX_PACKAGES,
+    BuildSourceRpms,
     IBSAuthenticationError,
     IBSClient,
     IBSCredentialsNotConfiguredError,
@@ -59,6 +72,7 @@ from app.services.ibs_client import (
     SourceInfo,
 )
 from app.services.packages.ibs_product_download import RequestSpacer
+from app.services.packages.ibs_product_pool import PoolContents, PoolFailure
 from app.services.packages.ibs_request_identity import (
     ActionMatch,
     action_identity,
@@ -85,6 +99,7 @@ _EMPTY_SOURCE_TREE: Final = "0"
 _EVIDENCE_STATES: Final = frozenset({"added", "changed"})
 _IN_PROGRESS: Final = frozenset({IBSRequestState.NEW, IBSRequestState.REVIEW})
 _UPSTREAM_ERROR: Final = "upstream_error"
+_NOT_FOUND: Final = "not_found"
 
 
 # ---------------------------------------------------------------------------
@@ -94,27 +109,33 @@ _UPSTREAM_ERROR: Final = "upstream_error"
 
 @dataclass(frozen=True, slots=True)
 class TrackSourceOccurrence:
-    """One occurrence of a track source: its Ticket CVE (`X`) and its
-    Product repositories, the qualified current and historical repository
-    names of its Product."""
+    """One occurrence of a track source: its Ticket CVE (`X`), its Product
+    repositories, the qualified current and historical repository names of
+    its Product, and its pool repositories, the qualified pool names of its
+    Product in traversal order (Product GA Evidence, Pool Repositories and
+    Pool Builds, step 1)."""
 
     occurrence_id: uuid.UUID
     cve_id: str
     repositories: frozenset[str]
+    pools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class ReleaseRevision:
     """One release revision of `L` in `C`: its history checksum, the
-    number and acceptance time (`state/@when`) of its accepted request, and
-    its reach, the target projects of every `maintenance_release` action of
-    that request."""
+    number and acceptance time (`state/@when`) of its accepted request, its
+    reach, the target projects of every `maintenance_release` action of
+    that request, and its release packages, the target package (`{L}.{n}`)
+    of every matching `maintenance_release` action of that request for `L`
+    in `C` (normally one)."""
 
     revision: int
     srcmd5: str
     request_number: int
     accepted_at: datetime
     reach: frozenset[str]
+    release_packages: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +145,14 @@ class TrackReleaseEvidence:
 
     release_request_number: int
     accepted_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ProductGAEvidence:
+    """`product_ga`: the release request whose build a pool repository of
+    the Product ships; no time."""
+
+    release_request_number: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,24 +172,36 @@ NO_EVIDENCE: Final = NoEvidence()
 
 @dataclass(frozen=True, slots=True)
 class EvidenceFailure:
-    """A required IBS result failed or was incomplete."""
+    """A required IBS result or pool examination failed or was incomplete;
+    `repository` is the failed pool, `None` for an IBS result."""
 
     reason_category: str
+    repository: str | None = None
 
 
-TrackEvidence = TrackReleaseEvidence | CodestreamGAEvidence
+TrackEvidence = TrackReleaseEvidence | ProductGAEvidence | CodestreamGAEvidence
 TrackEvidenceOutcome = TrackEvidence | NoEvidence | EvidenceFailure
 
 
 class EvidenceUnavailable(Exception):  # noqa: N818 — an outcome, not an error
     """A result that a decision requires is unavailable for this invocation.
 
-    Carries one bounded `reason_category` and never upstream content.
+    Carries one bounded `reason_category`, the failed pool `repository`
+    when a pool examination failed, and never upstream content.
     """
 
-    def __init__(self, reason_category: str) -> None:
+    def __init__(self, reason_category: str, *, repository: str | None = None) -> None:
         super().__init__(f"IBS evidence unavailable: {reason_category}")
         self.reason_category = reason_category
+        self.repository = repository
+
+
+class PoolExaminer(Protocol):
+    """The pool examinations of one invocation (`ProductPoolExaminations`):
+    each pool examined at most once, its requests spaced by the
+    invocation's spacer."""
+
+    async def examine(self, pool: str) -> PoolContents | PoolFailure: ...
 
 
 def identity_failure(codestream: str, package: str) -> str | None:
@@ -183,31 +224,44 @@ async def decide_track_release(
     *,
     present: Callable[[ReleaseRevision], Awaitable[bool]],
     codestream_ga: Callable[[], Awaitable[str | None]],
+    pool_builds: Sequence[ReleaseRevision] = (),
 ) -> TrackEvidence | NoEvidence:
-    """Decide one occurrence from `revisions`, its `J` in ascending order.
+    """Decide one occurrence from `revisions`, its `J`, and `pool_builds`,
+    its `G` (Track Release Decision).
 
-    `present(revision)` tells whether the Ticket CVE is present in a
-    release revision; `codestream_ga()` returns the GA project when
-    Codestream GA Evidence holds and `None` otherwise. Presence is asked
-    only for the last revision and the revisions before it while the CVE
-    stays present; the GA evidence only when `J` is empty or that run
-    starts at the first revision. `EvidenceUnavailable` from either oracle
-    propagates, so an incomplete GA evaluation never yields
-    `track_release`.
+    `B` is the union of `J` and `G` in ascending revision order, one entry
+    per revision number. `present(revision)` tells whether the Ticket CVE
+    is present in a release revision; `codestream_ga()` returns the GA
+    project when Codestream GA Evidence holds and `None` otherwise.
+    Presence is asked only for the last revision of `B` and the revisions
+    before it while the CVE stays present. When the run starts at `k`:
+    `product_ga` with the request number of `k` when `k` is a revision of
+    `G` and not of `J`; `codestream_ga` when `G` is empty, `k` is the
+    first revision of `B`, and the GA evidence holds; `track_release`
+    with the request number and acceptance time of `k` otherwise. The GA
+    evidence is asked only when `B` is empty or, with `G` empty, the run
+    starts at the first revision; never when `G` is not empty.
+    `EvidenceUnavailable` from either oracle propagates, so an incomplete
+    GA evaluation never yields `track_release`.
     """
-    if not revisions:
+    delivered = {revision.revision for revision in revisions}
+    held = {revision.revision: revision for revision in (*revisions, *pool_builds)}
+    builds = [held[number] for number in sorted(held)]
+    if not builds:
         ga_project = await codestream_ga()
         return NO_EVIDENCE if ga_project is None else CodestreamGAEvidence(ga_project)
-    start = len(revisions) - 1
-    if not await present(revisions[start]):
+    start = len(builds) - 1
+    if not await present(builds[start]):
         return NO_EVIDENCE
-    while start > 0 and await present(revisions[start - 1]):
+    while start > 0 and await present(builds[start - 1]):
         start -= 1
-    if start == 0:
+    first = builds[start]
+    if first.revision not in delivered:
+        return ProductGAEvidence(release_request_number=first.request_number)
+    if not pool_builds and start == 0:
         ga_project = await codestream_ga()
         if ga_project is not None:
             return CodestreamGAEvidence(ga_project)
-    first = revisions[start]
     return TrackReleaseEvidence(
         release_request_number=first.request_number, accepted_at=first.accepted_at
     )
@@ -231,6 +285,30 @@ class _Failed:
     reason_category: str
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceRpms:
+    """`R` of one track source (Release Revisions): the source RPM file
+    names of each release package after the rule for names listed for two
+    release packages, and the release packages that lost a name to it."""
+
+    by_package: dict[str, frozenset[str]]
+    lost: frozenset[str]
+
+    def of(self, revision: ReleaseRevision) -> frozenset[str]:
+        """The source RPMs of `revision`: those of its release packages."""
+        empty: frozenset[str] = frozenset()
+        return empty.union(
+            *(self.by_package.get(name, empty) for name in revision.release_packages)
+        )
+
+    def lacks(self, revision: ReleaseRevision) -> bool:
+        """Whether `revision` has no source RPMs or lost one (Pool Builds,
+        step 5)."""
+        return not self.of(revision) or not self.lost.isdisjoint(
+            revision.release_packages
+        )
+
+
 class IBSTrackEvidence:
     """The IBS evidence of one invocation's IBS stage.
 
@@ -241,6 +319,9 @@ class IBSTrackEvidence:
     code-point order, in partitions of at most `SOURCE_INFO_PARTITION_SIZE`,
     each requested once when its first package is evaluated. `cves` are the
     Ticket CVEs of the invocation, the only CVEs an issue set is kept for.
+    `pools` examines the pool repositories of the occurrences that need
+    their pool builds; it reuses each examination for the invocation and
+    spaces its own requests by the same spacer.
     """
 
     def __init__(
@@ -250,9 +331,11 @@ class IBSTrackEvidence:
         *,
         track_sources: Iterable[tuple[str, str]],
         cves: Iterable[str],
+        pools: PoolExaminer,
     ) -> None:
         self._client = client
         self._spacer = spacer
+        self._pools = pools
         self._cves = frozenset(cves)
         packages: dict[str, set[str]] = {}
         for codestream, package in track_sources:
@@ -276,6 +359,7 @@ class IBSTrackEvidence:
         # Dropped when the track source's evaluation ends.
         self._issue_sets: dict[tuple[str, str, str], frozenset[str] | _Failed] = {}
         self._revisions: list[ReleaseRevision] | _Failed | None = None
+        self._source_rpms: _SourceRpms | _Failed | None = None
 
     async def evaluate(
         self,
@@ -290,6 +374,7 @@ class IBSTrackEvidence:
         finally:
             self._issue_sets.clear()
             self._revisions = None
+            self._source_rpms = None
 
     async def _evaluate(
         self,
@@ -377,10 +462,122 @@ class IBSTrackEvidence:
         async def codestream_ga() -> str | None:
             return await self._codestream_ga(codestream, package, cve_id)
 
+        delivered = reaching(revisions, occurrence.repositories)
         return await decide_track_release(
-            reaching(revisions, occurrence.repositories),
+            delivered,
             present=present,
             codestream_ga=codestream_ga,
+            pool_builds=await self._pool_builds(
+                codestream, occurrence, revisions, delivered
+            ),
+        )
+
+    # -- Product GA Evidence -------------------------------------------------
+
+    async def _pool_builds(
+        self,
+        codestream: str,
+        occurrence: TrackSourceOccurrence,
+        revisions: Sequence[ReleaseRevision],
+        delivered: Sequence[ReleaseRevision],
+    ) -> list[ReleaseRevision]:
+        """`G` of `occurrence` (Pool Builds, steps 1-5), ascending.
+
+        Empty without a pool examination or build-result request when the
+        occurrence has no pool or `revisions` (every release revision of
+        the track source) is empty. Otherwise the pools are examined in
+        order until one ships a source RPM of `R`, which is obtained once
+        for the track source at the first pool with non-empty contents.
+        Raises `EvidenceUnavailable` naming the pool when its examination
+        failed, and with the IBS reason when `R` is incomplete.
+        """
+        if not occurrence.pools or not revisions:
+            return []
+        for pool in occurrence.pools:
+            examination = await self._pools.examine(pool)
+            if isinstance(examination, PoolFailure):
+                raise EvidenceUnavailable(examination.category, repository=pool)
+            if not examination.source_rpms:
+                continue
+            rpms = await self._track_source_rpms(codestream, revisions)
+            builds = [
+                revision
+                for revision in revisions
+                if not rpms.of(revision).isdisjoint(examination.source_rpms)
+            ]
+            if not builds:
+                continue
+            # Step 5: a later revision whose build no pool could be matched
+            # with could be the Product's latest build.
+            latest = max(revision.revision for revision in (*delivered, *builds))
+            if any(
+                rpms.lacks(revision)
+                for revision in revisions
+                if revision.revision > latest
+            ):
+                return []
+            return builds
+        return []
+
+    async def _track_source_rpms(
+        self, codestream: str, revisions: Sequence[ReleaseRevision]
+    ) -> _SourceRpms:
+        """`R` of the track source, obtained at most once per evaluation; a
+        failure is kept too, so later occurrences fail without a request."""
+        if self._source_rpms is None:
+            try:
+                self._source_rpms = await self._read_source_rpms(codestream, revisions)
+            except EvidenceUnavailable as exc:
+                self._source_rpms = _Failed(exc.reason_category)
+        if isinstance(self._source_rpms, _Failed):
+            raise EvidenceUnavailable(self._source_rpms.reason_category)
+        return self._source_rpms
+
+    async def _read_source_rpms(
+        self, codestream: str, revisions: Sequence[ReleaseRevision]
+    ) -> _SourceRpms:
+        """The build results of every release package of `revisions`
+        (IBS Operations): sorted, at most `BUILD_RESULT_MAX_PACKAGES` per
+        request; HTTP 404 for several packages repeats one request per
+        package, and HTTP 404 for one package gives it no source RPM. Any
+        other incomplete result or request failure raises
+        `EvidenceUnavailable`."""
+        packages = sorted(
+            {name for revision in revisions for name in revision.release_packages}
+        )
+        found: dict[str, frozenset[str]] = {}
+        for start in range(0, len(packages), BUILD_RESULT_MAX_PACKAGES):
+            chunk = packages[start : start + BUILD_RESULT_MAX_PACKAGES]
+            result = await self._build_result(codestream, chunk)
+            if result.value is not None:
+                found.update(result.value.source_rpms)
+            elif result.incomplete_reason != _NOT_FOUND:
+                raise EvidenceUnavailable(str(result.incomplete_reason))
+            elif len(chunk) == 1:
+                found[chunk[0]] = frozenset()
+            else:
+                for name in chunk:
+                    single = await self._build_result(codestream, [name])
+                    if single.value is not None:
+                        found.update(single.value.source_rpms)
+                    elif single.incomplete_reason == _NOT_FOUND:
+                        found[name] = frozenset()
+                    else:
+                        raise EvidenceUnavailable(str(single.incomplete_reason))
+        owners = Counter(name for names in found.values() for name in names)
+        shared = frozenset(name for name, count in owners.items() if count > 1)
+        return _SourceRpms(
+            by_package={name: rpms - shared for name, rpms in found.items()},
+            lost=frozenset(
+                name for name, rpms in found.items() if not shared.isdisjoint(rpms)
+            ),
+        )
+
+    async def _build_result(
+        self, codestream: str, packages: Sequence[str]
+    ) -> RequestEvidenceResult[BuildSourceRpms]:
+        return await self._request(
+            lambda: self._client.get_build_source_rpms(codestream, packages)
         )
 
     # -- Release revisions ---------------------------------------------------
@@ -426,8 +623,10 @@ class IBSTrackEvidence:
                 raise EvidenceUnavailable(RELEASE_IN_PROGRESS_CATEGORY)
             # An unresolved action makes any request's evaluation incomplete;
             # only an accepted request with a matching action released.
-            releases = _releases(detail, package=package, codestream=codestream)
-            if releases and detail.state is IBSRequestState.ACCEPTED:
+            release_packages = _release_packages(
+                detail, package=package, codestream=codestream
+            )
+            if release_packages and detail.state is IBSRequestState.ACCEPTED:
                 revisions.append(
                     ReleaseRevision(
                         revision=entry.revision,
@@ -435,6 +634,7 @@ class IBSTrackEvidence:
                         request_number=number,
                         accepted_at=detail.upstream_updated_at,
                         reach=_reach(detail),
+                        release_packages=release_packages,
                     )
                 )
         return revisions
@@ -606,14 +806,16 @@ async def _guarded(
     try:
         return await decision
     except EvidenceUnavailable as exc:
-        return EvidenceFailure(exc.reason_category)
+        return EvidenceFailure(exc.reason_category, repository=exc.repository)
 
 
-def _releases(detail: IBSRequestDetail, *, package: str, codestream: str) -> bool:
-    """Whether the accepted request `detail` has a matching release action
-    for `package` in `codestream`; an unresolved one raises
-    `EvidenceUnavailable`."""
-    matching = False
+def _release_packages(
+    detail: IBSRequestDetail, *, package: str, codestream: str
+) -> frozenset[str]:
+    """The target packages of the matching release actions of `detail` for
+    `package` in `codestream` (empty when none matches); an unresolved one
+    raises `EvidenceUnavailable`."""
+    matching: set[str] = set()
     for action in detail.actions:
         if action.action_type is not IBSRequestActionType.MAINTENANCE_RELEASE:
             continue
@@ -625,8 +827,12 @@ def _releases(detail: IBSRequestDetail, *, package: str, codestream: str) -> boo
         )
         if match is ActionMatch.UNRESOLVED:
             raise EvidenceUnavailable(UNRESOLVED_ACTION_CATEGORY)
-        matching = matching or match is ActionMatch.MATCHING
-    return matching
+        if match is ActionMatch.MATCHING:
+            # A matching release action resolves its logical package from
+            # its target package, so the target is always set.
+            assert action.target_package is not None
+            matching.add(action.target_package)
+    return frozenset(matching)
 
 
 def _reach(detail: IBSRequestDetail) -> frozenset[str]:

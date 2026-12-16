@@ -3,24 +3,29 @@
 Contract under test: docs/features/integrations/ibs-integration.md (Project
 Source Info: link context and `originproject`; Source Diff with Issue
 Extraction: a history checksum as `rev`; Package Source History; Release
-Request Collection Search; Project Metadata; Product-Release Contract
-Verification Status) and docs/features/packages/ibs-product-release-detection.md
-(IBS Operations, Track Source, Release Revisions, Codestream GA Evidence),
-verified against the sanitized live captures of 2026-12-15 described in
-`tests/support/ibs_product_release_api.py` (docs/conventions.md, External
-Integration Contract Verification). Every consumed field is asserted for
-name, nesting, cardinality, and format, and every recorded request against
-the form the specification defines; the documents are read with the
-standard-library tree parser because the fixtures are trusted.
+Request Collection Search; Project Metadata; Build Result Source Packages;
+Product-Release Contract Verification Status) and
+docs/features/packages/ibs-product-release-detection.md (IBS Operations,
+Track Source, Release Revisions, Codestream GA Evidence), verified against
+the sanitized live captures of 2026-12-15 and, for the build results,
+2026-12-16 described in `tests/support/ibs_product_release_api.py`
+(docs/conventions.md, External Integration Contract Verification). Every
+consumed field is asserted for name, nesting, cardinality, and format, and
+every recorded request against the form the specification defines; the
+documents are read with the standard-library tree parser because the
+fixtures are trusted.
 
 The capture kept only allow-listed content, so the client tests add
 unconsumed content back to synthetic documents. Not observed live and
 therefore covered by synthetic documents only: HTTP 403 of the collection
-search and of project metadata, an `originproject` outside `SUSE:` or
-duplicated, a project link outside `SUSE:`, a `lock` with other content, an
-entry of the collection in a state other than `accepted`, a duplicate
-entry, and malformed or interrupted bodies. The response media type was not
-observable through `osc api` and is not consumed.
+search, of project metadata, and of the build result, an `originproject`
+outside `SUSE:` or duplicated, a project link outside `SUSE:`, a `lock`
+with other content, an entry of the collection in a state other than
+`accepted`, a duplicate entry, a build result of a known release package
+without a source RPM, a `.nosrc.rpm` source RPM, and malformed or
+interrupted bodies. The media type of the earlier documents was not
+observable through `osc api`; that of the build results (`text/xml`) was
+recorded. Sentinel does not consume it.
 """
 
 from __future__ import annotations
@@ -35,6 +40,10 @@ import pytest
 
 from tests.support.ibs_api import LIVE_CHALLENGE
 from tests.support.ibs_product_release_api import (
+    BUILD_RESULT_ERROR_FIXTURES,
+    BUILD_RESULT_FIXTURE_DATE,
+    BUILD_RESULT_FIXTURES,
+    BUILD_RESULT_SOURCE_RPMS,
     CODESTREAM,
     COLLECTION_FIXTURES,
     CVE,
@@ -113,8 +122,18 @@ _ALLOWED: Final = {
         "oproject",
         "opackage",
     },
+    "resultlist": {"state"},
+    "result": {"project", "repository", "arch", "code", "state"},
+    "binarylist": {"package"},
+    "binary": {"filename", "size", "mtime"},
+    "summary": set(),
+    "details": set(),
 }
-_TEXT: Final = frozenset({"originproject", "error", "srcmd5", "time", "requestid"})
+_TEXT: Final = frozenset(
+    {"originproject", "error", "srcmd5", "time", "requestid", "summary", "details"}
+)
+_SOURCE_RPM: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~^-]*\.(src|nosrc)\.rpm")
+_ARCHITECTURES: Final = ("i586", "x86_64", "s390x", "ppc64le", "aarch64")
 
 
 def _root(name: str) -> ET.Element:
@@ -149,16 +168,22 @@ class TestFixtureInventory:
         responses = load_product_release_responses()
         assert responses["captured_at"] == PRODUCT_RELEASE_FIXTURE_DATE
         assert responses["api_url"] == "https://api.suse.de"
+        for name in (*BUILD_RESULT_FIXTURES, *BUILD_RESULT_ERROR_FIXTURES):
+            record = product_release_record(name)
+            assert record["captured_at"] == BUILD_RESULT_FIXTURE_DATE
+            assert record["content_type"] == "text/xml"
 
-    def test_only_the_unknown_project_failed(self) -> None:
+    def test_only_the_unknown_project_and_package_failed(self) -> None:
         statuses = {
             name: product_release_record(name)["status"]
             for name in PRODUCT_RELEASE_FIXTURES
         }
         assert {name for name, status in statuses.items() if status != 200} == {
-            "meta_error_unknown_project"
+            "meta_error_unknown_project",
+            "buildresult_error_unknown_package",
         }
         assert statuses["meta_error_unknown_project"] == 404
+        assert statuses["buildresult_error_unknown_package"] == 404
 
     @pytest.mark.parametrize("name", PRODUCT_RELEASE_FIXTURES)
     def test_only_allow_listed_content_was_retained(self, name: str) -> None:
@@ -643,3 +668,123 @@ class TestReleaseRequestCollectionContract:
         }
         for entry in _root("collection_release_limited"):
             assert complete[entry.get("id")] == shape(entry)
+
+
+def _requested(name: str) -> list[str]:
+    return [value for key, value in product_release_query(name) if key == "package"]
+
+
+def _source_rpms(binarylist: ET.Element) -> list[str]:
+    return [
+        binary.get("filename", "")
+        for binary in binarylist
+        if binary.get("filename", "").endswith((".src.rpm", ".nosrc.rpm"))
+    ]
+
+
+class TestBuildResultContract:
+    @pytest.mark.parametrize(
+        ("name", "packages"),
+        [
+            ("buildresult_release_packages", ["libvpx.83101", "libvpx.83102"]),
+            ("buildresult_multibuild", ["systemd.83103"]),
+            ("buildresult_error_unknown_package", ["libvpx.83101", "libvpx.1"]),
+        ],
+    )
+    def test_request_names_the_standard_repository_and_every_package(
+        self, name: str, packages: list[str]
+    ) -> None:
+        record = product_release_record(name)
+        assert (record["method"], record["path"]) == (
+            "GET",
+            f"/build/{CODESTREAM}/_result",
+        )
+        assert product_release_query(name) == [
+            ("view", "binarylist"),
+            ("repository", "standard"),
+            ("multibuild", "1"),
+            *(("package", package) for package in packages),
+        ]
+
+    @pytest.mark.parametrize("name", BUILD_RESULT_FIXTURES)
+    def test_one_result_per_architecture_of_the_requested_repository(
+        self, name: str
+    ) -> None:
+        root = _root(name)
+        assert root.tag == "resultlist"
+        assert [child.tag for child in root] == ["result"] * len(_ARCHITECTURES)
+        assert [result.get("arch") for result in root] == list(_ARCHITECTURES)
+        for result in root:
+            assert result.get("project") == CODESTREAM
+            assert result.get("repository") == "standard"
+            assert {child.tag for child in result} == {"binarylist"}
+
+    @pytest.mark.parametrize("name", BUILD_RESULT_FIXTURES)
+    def test_binary_lists_name_a_requested_package_or_one_of_its_flavors(
+        self, name: str
+    ) -> None:
+        requested = _requested(name)
+        for result in _root(name):
+            for binarylist in result:
+                package, _, flavor = binarylist.get("package", "").partition(":")
+                assert package in requested
+                if flavor:
+                    assert ":" not in flavor
+            # Every requested package has a list in every architecture.
+            assert {b.get("package") for b in result} >= set(requested)
+
+    def test_multibuild_flavor_has_its_own_binary_list_and_source_rpm(self) -> None:
+        for result in _root("buildresult_multibuild"):
+            lists = {b.get("package"): _source_rpms(b) for b in result}
+            assert lists == {
+                "systemd.83103": ["systemd-249.17-150400.8.64.1.src.rpm"],
+                "systemd.83103:mini": ["systemd-mini-249.17-150400.8.64.1.src.rpm"],
+            }
+
+    @pytest.mark.parametrize("name", BUILD_RESULT_FIXTURES)
+    def test_every_binary_list_names_one_source_rpm_among_other_files(
+        self, name: str
+    ) -> None:
+        for binarylist in _root(name).iter("binarylist"):
+            [source] = _source_rpms(binarylist)
+            assert len(source) <= 255
+            assert source.isascii()
+            assert _SOURCE_RPM.fullmatch(source)
+            names = [binary.get("filename", "") for binary in binarylist]
+            assert any(n.endswith(".rpm") and n != source for n in names)
+            assert {"_buildenv", "_statistics"} <= set(names)
+            for binary in binarylist:
+                assert list(binary) == []
+                assert _DECIMAL.fullmatch(binary.get("size", ""))
+                assert _DECIMAL.fullmatch(binary.get("mtime", ""))
+
+    def test_imported_binaries_are_binary_rpms_not_source_rpms(self) -> None:
+        imported = [
+            binary.get("filename", "")
+            for binary in _root("buildresult_release_packages").iter("binary")
+            if binary.get("filename", "").startswith("::import::")
+        ]
+        assert imported
+        assert all(n.endswith(".rpm") for n in imported)
+        assert not [n for n in imported if n.endswith((".src.rpm", ".nosrc.rpm"))]
+
+    @pytest.mark.parametrize("name", BUILD_RESULT_FIXTURES)
+    def test_source_rpms_per_package_across_architectures(self, name: str) -> None:
+        folded: dict[str, set[str]] = {p: set() for p in _requested(name)}
+        for binarylist in _root(name).iter("binarylist"):
+            package = binarylist.get("package", "").partition(":")[0]
+            folded[package].update(_source_rpms(binarylist))
+        assert folded == BUILD_RESULT_SOURCE_RPMS[name]
+        every = [rpm for rpms in folded.values() for rpm in rpms]
+        assert len(every) == len(set(every))
+
+    def test_one_unknown_package_is_a_404_for_the_whole_request(self) -> None:
+        [unknown] = BUILD_RESULT_ERROR_FIXTURES
+        record = product_release_record(unknown)
+        assert record["status"] == 404
+        root = _root(unknown)
+        assert root.tag == "status"
+        assert root.findtext("summary") == "unknown package 'libvpx.1'"
+        assert len(load_product_release_fixture(unknown)) == record["content_length"]
+        # The known package of the same request answers alone.
+        assert "libvpx.83101" in _requested("buildresult_release_packages")

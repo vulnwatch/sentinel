@@ -808,6 +808,7 @@ class TestActionabilityInputs:
             (occurrence, "eligible", False),
             (occurrence, "is_eligible_override", True),
             (occurrence, "release_evidence", ProductReleaseEvidence.CODESTREAM_GA),
+            (occurrence, "release_evidence", ProductReleaseEvidence.PRODUCT_GA),
             *[
                 (ticket, "status", s.value)
                 for s in TicketStatus

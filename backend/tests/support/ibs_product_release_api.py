@@ -106,6 +106,41 @@ the time of the history revision that it created by 9 to 532 seconds; and
 the anonymous collection search and project metadata requests received
 HTTP 401 with the live `Signature` challenge (`unauthenticated` in
 `responses.json`).
+
+The build results (ibs-integration.md, Build Result Source Packages) were
+captured read-only on 2026-12-16 with `secbox osc -A https://api.suse.de
+api ...`, by the same kind of capture process; their records in
+`responses.json` carry their own `captured_at`, the media type
+(`text/xml`), and the `Content-Length`, which `osc --http-full-debug`
+reported through an allow-list that kept only the header names and these
+two values. Kept: `resultlist/@state`; `result/@project`, `@repository`,
+`@arch`, `@code`, `@state`; `binarylist/@package`; and
+`binary/@filename`, `@size`, `@mtime`: every element and attribute that
+the live documents had, none trimmed. Values: the incident numbers are
+fictional (from 83101, ascending in the real order, also in the recorded
+queries), `resultlist/@state`, an MD5-shaped value, is a fictional one,
+and file names, sizes, and times are as served; no personal identifier was
+present.
+
+- `buildresult_release_packages`: the two release packages
+  `libvpx.83101` and `libvpx.83102` of `SUSE:SLE-15-SP4:Update`: five
+  `result` elements (`i586`, `x86_64`, `s390x`, `ppc64le`, `aarch64`),
+  each with one non-empty `binarylist` per package that names one source
+  RPM (`libvpx-1.11.0-150400.3.3.1.src.rpm` and
+  `libvpx-1.11.0-150400.3.7.1.src.rpm`) beside binary RPMs, build
+  environment, statistics, provenance, and log files; the `i586` lists
+  also name `::import::i586::` binaries;
+- `buildresult_multibuild`: the release package `systemd.83103`, whose
+  `mini` flavor has its own `systemd.83103:mini` binary list in every
+  architecture with its own source RPM
+  (`systemd-mini-249.17-150400.8.64.1.src.rpm` beside
+  `systemd-249.17-150400.8.64.1.src.rpm`);
+- `buildresult_error_unknown_package`: HTTP 404 for a request naming
+  `libvpx.83101` and the unknown `libvpx.1`. `osc api` does not print an
+  error body; it printed `HTTP Error 404: unknown package 'libvpx.1'`, and
+  the stored document is the OBS backend status document for that reason,
+  whose length equals the live `Content-Length` (130). `IBSClient` never
+  reads this body.
 """
 
 from __future__ import annotations
@@ -168,6 +203,28 @@ COLLECTION_FIXTURES: Final = (
     "collection_release_limited",
     "collection_release_empty",
 )
+BUILD_RESULT_FIXTURES: Final = (
+    "buildresult_release_packages",
+    "buildresult_multibuild",
+)
+BUILD_RESULT_ERROR_FIXTURES: Final = ("buildresult_error_unknown_package",)
+BUILD_RESULT_FIXTURE_DATE: Final = "2026-12-16"
+BUILD_RESULT_SOURCE_RPMS: Final[dict[str, dict[str, frozenset[str]]]] = {
+    "buildresult_release_packages": {
+        "libvpx.83101": frozenset({"libvpx-1.11.0-150400.3.3.1.src.rpm"}),
+        "libvpx.83102": frozenset({"libvpx-1.11.0-150400.3.7.1.src.rpm"}),
+    },
+    "buildresult_multibuild": {
+        "systemd.83103": frozenset(
+            {
+                "systemd-249.17-150400.8.64.1.src.rpm",
+                "systemd-mini-249.17-150400.8.64.1.src.rpm",
+            }
+        ),
+    },
+}
+"""The source RPMs of each requested release package of each build result,
+its flavors folded in."""
 PRODUCT_RELEASE_FIXTURES: Final = (
     *META_FIXTURES,
     *META_ERROR_FIXTURES,
@@ -175,6 +232,8 @@ PRODUCT_RELEASE_FIXTURES: Final = (
     *HISTORY_FIXTURES,
     *DIFF_FIXTURES,
     *COLLECTION_FIXTURES,
+    *BUILD_RESULT_FIXTURES,
+    *BUILD_RESULT_ERROR_FIXTURES,
 )
 
 

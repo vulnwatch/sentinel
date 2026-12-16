@@ -259,8 +259,13 @@ class TestSelection:
         ("evidence", "released_at"),
         [
             pytest.param(ProductReleaseEvidence.ADVISORY, ISSUED_AT, id="advisory"),
-            # Selection tests the recorded evidence: `codestream_ga` has no
-            # `released_at` (ibs-product-release-detection.md, Scope).
+            pytest.param(
+                ProductReleaseEvidence.TRACK_RELEASE, ISSUED_AT, id="track-release"
+            ),
+            # Selection tests the recorded evidence: `product_ga` and
+            # `codestream_ga` have no `released_at`
+            # (ibs-product-release-detection.md, Scope).
+            pytest.param(ProductReleaseEvidence.PRODUCT_GA, None, id="product-ga"),
             pytest.param(ProductReleaseEvidence.CODESTREAM_GA, None, id="ga"),
         ],
     )

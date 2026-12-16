@@ -1445,6 +1445,18 @@ front door, and the IBS API, established the Product GA evidence:
   recorded in `../integrations/ibs-integration.md` (Product-Release Contract
   Verification Status).
 
+A further sanitized read-only check on 2026-12-16, while implementing the
+Product GA evidence, examined every gzip pool of the catalog, 961 of its 1,242
+pool names, as [Pool Examination](#pool-examination) defines: each answered
+`application/x-gzip`, 324 after one same-path 302 to `dist.suse.de`, and each
+primary was one complete gzip member with the `metadata` root in the `common`
+namespace, exactly one `arch` per package, and exactly one valid `sourcerpm`
+in one `format` per binary package. The largest had 411,796 elements, 5,861
+packages, and depth 5, and the largest ratio was about 11.5:1. Contract
+fixtures of the pool `repomd.xml` (gzip with `sha256` or `sha`, and zstd), of
+a reduced pool primary, and of the build results of release packages were
+retained.
+
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a
 consumer of these responses freshly verifies representative live responses and

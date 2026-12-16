@@ -236,6 +236,7 @@ class TestConcurrentRelease:
             # Without a time: the locked reload tests the evidence, never
             # `released_at` (ibs-product-release-detection.md, Local
             # mutation and concurrency, step 3).
+            pytest.param(ProductReleaseEvidence.PRODUCT_GA, None, id="product-ga"),
             pytest.param(ProductReleaseEvidence.CODESTREAM_GA, None, id="ga"),
         ],
     )

@@ -1366,9 +1366,12 @@ Sanitized read-only verification on 2026-12-16 established the
   RPM;
 - in the SLE 12 codestream, the `aarch64` builds of two release packages
   carried a release number different from that of the other architectures, so
-  their binary lists named two source RPMs; and
+  their binary lists named two source RPMs;
 - each of the 22 IBS codestreams checked, including product update
-  codestreams, has a `standard` repository.
+  codestreams, has a `standard` repository; and
+- a release package with a multibuild flavor, captured as a contract fixture,
+  had a `{package}:{flavor}` binary list in every architecture, each list with
+  its own source RPM, so the release package had two source RPM file names.
 
 Documentation-only, not verified: HTTP 403 responses of the release request
 collection search, of project metadata, and of the build result; the `orev=0`

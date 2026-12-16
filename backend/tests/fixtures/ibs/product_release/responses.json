@@ -2,6 +2,53 @@
   "captured_at": "2026-12-15",
   "api_url": "https://api.suse.de",
   "documents": {
+    "buildresult_error_unknown_package.xml": {
+      "captured_at": "2026-12-16",
+      "method": "GET",
+      "path": "/build/SUSE:SLE-15-SP4:Update/_result",
+      "query": [
+        ["view", "binarylist"],
+        ["repository", "standard"],
+        ["multibuild", "1"],
+        ["package", "libvpx.83101"],
+        ["package", "libvpx.1"]
+      ],
+      "status": 404,
+      "content_type": "text/xml",
+      "content_length": 130,
+      "body": "reconstructed: osc api does not print an error body; the OBS backend status document that names the reason osc printed (HTTP Error 404: unknown package 'libvpx.1') has the observed Content-Length"
+    },
+    "buildresult_multibuild.xml": {
+      "captured_at": "2026-12-16",
+      "method": "GET",
+      "path": "/build/SUSE:SLE-15-SP4:Update/_result",
+      "query": [
+        ["view", "binarylist"],
+        ["repository", "standard"],
+        ["multibuild", "1"],
+        ["package", "systemd.83103"]
+      ],
+      "status": 200,
+      "content_type": "text/xml",
+      "content_length": 35035,
+      "body": "allow-listed rebuild, untrimmed: every result, binarylist, and binary as served"
+    },
+    "buildresult_release_packages.xml": {
+      "captured_at": "2026-12-16",
+      "method": "GET",
+      "path": "/build/SUSE:SLE-15-SP4:Update/_result",
+      "query": [
+        ["view", "binarylist"],
+        ["repository", "standard"],
+        ["multibuild", "1"],
+        ["package", "libvpx.83101"],
+        ["package", "libvpx.83102"]
+      ],
+      "status": 200,
+      "content_type": "text/xml",
+      "content_length": 13709,
+      "body": "allow-listed rebuild, untrimmed: every result, binarylist, and binary as served"
+    },
     "collection_release.xml": {
       "method": "GET",
       "path": "/search/request",
