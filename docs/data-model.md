@@ -1326,7 +1326,7 @@ contract is in `docs/features/tickets/ticket-audit-log.md`.
 | track_status_changed       | Track affectedness status changed. `user_id` is set for an authorized acting user's direct change and `NULL` for automatic transitions (e.g., release detected sets FIXED). `detail` carries `{"track", "package"}` context. |
 | track_excluded             | Track directly soft-deleted from the Ticket by an authorized acting user. `old_value` contains the track reference, `user_id` identifies the actor, and `detail` carries `{"track", "package"}` context. Child Products are not modified; they become effectively excluded through the hierarchy. |
 | track_restored             | Directly soft-deleted track restored by an authorized acting user. `new_value` contains the track reference, `detail` carries `{"track", "package"}`, and `user_id` identifies the actor. Only the track record is restored — child products are not modified. |
-| product_released           | Product release evidence recorded by Product release detection: an advisory, a track release, or the codestream GA project. `new_value` contains the recorded `released_at` timestamp in UTC ISO 8601 format, or is NULL for codestream GA evidence. `detail` carries event-time Product name/CPE plus track, package, the evidence, and its advisory, release request, or GA project context. |
+| product_released           | Product release evidence recorded by Product release detection: an advisory, a track release, a release build that the Product's pool ships, or the codestream GA project. `new_value` contains the recorded `released_at` timestamp in UTC ISO 8601 format, or is NULL for Product GA and codestream GA evidence. `detail` carries event-time Product name/CPE plus track, package, the evidence, and its advisory, release request, or GA project context. |
 | product_excluded           | Product directly soft-deleted from the Ticket by an authorized acting user. `old_value` contains the Product display name, `user_id` identifies the actor, and `detail` carries the event-time Product name/CPE plus track and package. EOL is derived and never emits this event. |
 | product_restored           | Directly soft-deleted Product restored by an authorized acting user. `new_value` contains the Product display name, `detail` carries the event-time Product name/CPE plus track and package, and `user_id` identifies the actor. |
 | ticket_created             | Ticket created. Always the first event in a ticket's history. `user_id` is NULL for automatic creation or set to the creating user for manual creation. `comment` is exactly `Ticket created manually` or `CVE ingested from {source}` using the canonical CVESourceType label in `docs/features/tickets/cve-service.md`. |
@@ -1580,7 +1580,7 @@ that CHECK in an Alembic migration.
 |---|---|---|
 | advisory | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | Advisory issued time |
 | track_release | A release of the track whose source contains the Ticket CVE reached a repository of the Product | Release request acceptance time |
-| product_ga | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, and every later build that the Product received from the track still carries it | NULL |
+| product_ga | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | NULL |
 | codestream_ga | The track's GA project contains the Ticket CVE, the Product received no build of the package without it, and no pool repository of the Product ships a release build of the track | NULL |
 
 See `docs/features/packages/ibs-product-release-detection.md` (Release
@@ -1629,10 +1629,10 @@ lifecycle state.
 
 Maps SMELT repository project names to products. Synced from SMELT
 alongside products. Used by the Product catalog synchronization and by
-release detection to enumerate a Product's known update repositories.
-Package resolution (adding packages to tickets) matches products directly
-by CPE from the SMELT v2 maintained-package response and does not use this
-table.
+release detection to enumerate a Product's known update and pool
+repositories. Package resolution (adding packages to tickets) matches products
+directly by CPE from the SMELT v2 maintained-package response and does not use
+this table.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|

@@ -231,10 +231,11 @@ The loader also stands in for the external sources and system processes of a
 real installation. Where a specification names a source or process as the
 origin of a fact or event — SMELT for package trees, maintainers, and the names
 of maintained packages, an advisory in `updateinfo.xml`, an IBS track release,
-or a codestream GA project for a Product release, a fetcher for an external
-identifier, the CVE Program CNA list for the name, types, and scope of a CNA,
-or IBS for request evidence — a dataset backend holds the same fact or event
-with fictional data from the loader.
+a release build that a Product's pool ships, or a codestream GA project for a
+Product release, a fetcher for an external identifier, the CVE Program CNA
+list for the name, types, and scope of a CNA, or IBS for request evidence — a
+dataset backend holds the same fact or event with fictional data from the
+loader.
 
 ### Isolation
 
@@ -463,9 +464,9 @@ for its synchronization fetcher:
 
 1. Product publication of the seven Products, each with the repositories
    above, as one snapshot at `T`. `SUSE:Products:FLES:17.0:x86_64` is the pool
-   repository of `Server 17.0`, which holds its first customer shipment
-   (`docs/features/packages/ibs-product-release-detection.md`, Product GA
-   Evidence).
+   repository of `Server 17.0`, which holds its upcoming first customer
+   shipment (`docs/features/packages/ibs-product-release-detection.md`, Product
+   GA Evidence and its Pool contents limitation).
 2. Lifecycle publication of the dates above for the six Products that have
    them.
 3. Threshold publication of the one threshold above.

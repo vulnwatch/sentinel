@@ -116,7 +116,8 @@ Delivery progress is tracked independently from affectedness:
 - **Product release confirmation** (`release_evidence` and `released_at` on
   `TicketPackageProduct`): confirms that the fix reached the product, through
   an `updateinfo.xml` advisory, a track release that reached the product's
-  repositories, or the codestream's GA project
+  repositories, a release build that the product's GA pool ships, or the
+  codestream's GA project
 
 The `delivery_status` is persisted as a column (not computed from request-action
 joins at query time) because request reconciliation, presentation, and anomaly
@@ -508,10 +509,10 @@ an override skip, never as a projected mutation.
 
 Factual observation of the fix's progress through the SUSE maintenance
 pipeline (request-action/incident provenance at the track level, advisory,
-track-release, Product GA, and codestream GA evidence at the product level). Delivery tracking
-records what Sentinel has established from IBS evidence; it is independent of
-whether the code is vulnerable (affectedness) or whether the product meets
-threshold criteria (eligibility).
+track-release, Product GA, and codestream GA evidence at the product level).
+Delivery tracking records what Sentinel has established from IBS evidence; it
+is independent of whether the code is vulnerable (affectedness) or whether the
+product meets threshold criteria (eligibility).
 
 This axis has two distinct persisted facts: track `delivery_status` records
 maintenance-pipeline progress, while Product `release_evidence` confirms that
@@ -689,7 +690,8 @@ advisory evidence. The migration creates no audit event, leaves earlier
 `release_evidence IS NOT NULL` holds exactly where `released_at IS NOT NULL`
 held, so no gate result changes. The migration that adds `product_ga` only
 replaces that CHECK: it changes no row, creates no audit event, and reconciles
-no Ticket.
+no Ticket. Evidence recorded before `product_ga` existed keeps its value and is
+never reclassified, because recorded evidence is irreversible.
 
 Codestream/track delivery tracking and product release confirmation are
 independent and complementary mechanisms. Track delivery tracks the
@@ -1621,11 +1623,11 @@ affected package:
    analysis, current-state fallback, and concurrency rules).
 2. **Product level**: the fix has been published to the product's update
    repository (e.g., the SLES 15 SP6 update repository consumed by
-   `zypper`). See
+   `zypper`), or the product's GA shipped it. See
    `docs/features/packages/ibs-product-release-detection.md` for the
    full detection mechanism (deterministic repository traversal, validated
-   updateinfo advisories, exact source-package matching, and track release
-   and GA evidence).
+   updateinfo advisories, exact source-package matching, and track release,
+   Product GA, and codestream GA evidence).
 
 The two levels are detected through different mechanisms and update
 different data:
@@ -1700,7 +1702,7 @@ The following concerns are workflow-specific (service layer only):
 |---------|-------------|-------------|
 | Track + product resolution | SMELT v2 `maintained` (same endpoint) | SMELT v2 `maintained` (same endpoint) |
 | Release detection (track) | IBS expanded source-state diff with a per-track checkpoint | TBD |
-| Release detection (product) | updateinfo.xml advisories, track releases, and GA projects | TBD |
+| Release detection (product) | updateinfo.xml advisories, track releases, Product pool builds, and GA projects | TBD |
 | Real-time events | IBS RabbitMQ | TBD |
 | Submission tracking (SR/RR) | IBS submission tracking | TBD |
 
