@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.1](https://github.com/vulnwatch/sentinel/compare/v0.35.0...v0.35.1) (2026-12-19)
+
+
+### Dependencies
+
+* **deps:** Update python minor and patch dependencies ([#1494](https://github.com/vulnwatch/sentinel/issues/1494)) ([3025eda](https://github.com/vulnwatch/sentinel/commit/3025eda67e839ac564a4f6f5df40a1a599fa54c3))
+* **deps:** Update python minor and patch dependencies ([#1511](https://github.com/vulnwatch/sentinel/issues/1511)) ([6b2e3a9](https://github.com/vulnwatch/sentinel/commit/6b2e3a9f7b977bf2af090fd1413b8b873597463e))
+
 ## [0.35.0](https://github.com/vulnwatch/sentinel/compare/v0.34.0...v0.35.0) (2026-12-16)
 
 
