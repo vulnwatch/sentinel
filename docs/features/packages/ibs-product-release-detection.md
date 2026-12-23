@@ -513,8 +513,9 @@ both codestreams is attributed to both.
    [Track Source](#track-source) like any other.
 
 An incomplete IBS result that the attribution requires fails the occurrence
-for this invocation. The package name alone never replaces it, because recorded
-evidence is irreversible.
+for this invocation with the reason category of that result, also when an
+incomplete repository stopped its traversal. The package name alone never
+replaces it, because recorded evidence is irreversible.
 
 ## Track Release Evidence
 
@@ -893,7 +894,10 @@ source-history, collection, and build-result requests on every run until that
 occurrence records evidence, also when the current source does not contain the
 Ticket CVE. By the request times of two complete detector runs on 2026-12-23,
 that is about 2 to 4 seconds per track source, most of it for the build
-results. No other occurrence adds a request for its advisories.
+results. A multi-track occurrence can also need the repositories after the
+first one that names its package, where the traversal of another occurrence
+stops; each is still examined once per invocation. No other occurrence adds a
+request for its advisories.
 
 No IBS response, parsed document, or result is retained across invocations.
 
@@ -913,8 +917,8 @@ No IBS response, parsed document, or result is retained across invocations.
   service pack, the track source has no evidence, although releases of that
   other codestream may reach the Product.
 - **Removed reference.** When the current source of `L` in `C` no longer
-  contains the Ticket CVE, the track source has no evidence, although a
-  Product's last build may still carry the fix.
+  contains the Ticket CVE, the track source has no track or GA evidence,
+  although a Product's last build may still carry the fix.
 - **Package topology.** The track evidence relies on package resolution, which
   placed the Product below `C` (`package-model.md`, SMELT Query for Package
   Resolution): the build of `L` that a release of `C` publishes to the
@@ -972,8 +976,11 @@ No IBS response, parsed document, or result is retained across invocations.
   track, of the new codestream, while its repositories keep the advisories of
   the earlier one. Such an occurrence is not a multi-track occurrence: it
   records the earlier codestream's advisory and its time, because the Product
-  has had the fix since then. In a Ticket that holds the tracks of both
-  codestreams, each records only its own advisories.
+  has had the fix since then. When the Product has occurrences below the
+  tracks of both codestreams, because its package was resolved before and
+  after the move, each records only its own advisories; the occurrence of the
+  new codestream goes on to the IBS evidence and may record a later time or
+  none.
 - **Advisory of neither track.** An advisory whose source RPM no codestream of
   a multi-track occurrence released, because a third codestream built it, or
   whose release package has no source RPMs ([Release
@@ -981,8 +988,8 @@ No IBS response, parsed document, or result is retained across invocations.
   occurrences go on to the IBS evidence and may record a later time or none.
 - **Sibling added later.** Recorded evidence is never reconsidered. An
   occurrence that recorded an advisory of the other version while it was the
-  only one of its Product, before package resolution added the sibling track,
-  keeps it.
+  only one of its Product, before package resolution added the sibling
+  occurrence, keeps it.
 - **Time.** A `track_release` time is the acceptance time of the release that
   delivered the fix to the Product's own repositories. The Product may have had
   the fix earlier through other repositories. `product_ga` and `codestream_ga`
@@ -1048,12 +1055,12 @@ transaction:
 
 1. reload the occurrence and lock its parent Ticket;
 2. verify its Ticket, CVE, package, Product, and IBS workflow scope still match
-   the selected evidence, and, for `advisory` evidence that was not attributed,
-   that the occurrence is still not a multi-track occurrence: a sibling track
-   added since the selection changes the scope
-   ([Advisory Attribution](#advisory-attribution));
+   the selected evidence;
 3. if `release_evidence` is already non-NULL, return a concurrent/idempotent
-   no-op;
+   no-op; otherwise, for `advisory` evidence that was not attributed, verify
+   that the occurrence is still not a multi-track occurrence: a sibling
+   occurrence below another IBS track added since the selection changes the
+   scope ([Advisory Attribution](#advisory-attribution));
 4. otherwise call `package_service.record_product_release()` with the complete
    semantic locator and the evidence: for `advisory`, the selected UTC issued
    time and advisory ID; for `track_release`, the acceptance time and request
@@ -1316,8 +1323,9 @@ Implementation tests must cover:
   selection, including excluded, EOL, ineligible, and final-track occurrences;
 - the evidence order: an advisory match of an occurrence that is not a
   multi-track occurrence without IBS requests, IBS evaluation only after a
-  complete advisory no-match, no IBS evaluation after an incomplete
-  repository, and advisory precedence over an earlier track release;
+  complete advisory no-match, no evaluation of the track and GA evidence after
+  an incomplete repository, and advisory precedence over an earlier track
+  release;
 - current-first and historical-fallback traversal, deterministic suffixless and
   architecture ordering, lexical tiebreakers, and per-occurrence stop behavior;
 - one advisory matching multiple represented source packages without sibling
@@ -1405,10 +1413,10 @@ Implementation tests must cover:
   of one request, a source RPM listed for two release packages matching
   neither, `G` emptied by a later release revision without source RPMs or
   that lost one to that rule and kept by an earlier one, Codestream GA
-  Evidence evaluated after `G` is emptied, no pool examination or build-result
-  request for a track source without a pool-bearing Product or without a
-  release revision, and no build-result request for one whose pools ship
-  nothing;
+  Evidence evaluated after `G` is emptied, no pool examination, and no
+  build-result request for pool builds, for a track source without a
+  pool-bearing Product or without a release revision, and no build-result
+  request for the pool builds of one whose pools ship nothing;
 - the build results: more than 100 release packages in several requests, a
   request naming several release packages and answering HTTP 404 repeated
   once per release package as separate delayed requests, a single-package
@@ -1432,8 +1440,8 @@ Implementation tests must cover:
   `IBSClient` per invocation closed on every outcome;
 - one independent transaction per occurrence, mutation/audit/reconciliation
   atomicity, rollback for pre-finalization failures, active-to-inactive races,
-  a sibling track added between selection and the Ticket lock, and concurrent
-  first-write idempotency for every kind of evidence;
+  a sibling occurrence added between selection and the Ticket lock, and
+  concurrent first-write idempotency for every kind of evidence;
 - flush before commit; commit exception/ambiguity as a whole-invocation failure
   with no terminal/effect metric for that occurrence; and post-commit
   convergence publication with broker-operational absorption and

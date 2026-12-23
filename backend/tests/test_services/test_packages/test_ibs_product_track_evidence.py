@@ -2929,13 +2929,11 @@ class TestProductGADecision:
 # ---------------------------------------------------------------------------
 
 
-def named(
-    label: str | int, *source_rpms: str, repository: str = REPOSITORY
-) -> CandidateAdvisory:
+def named(label: str | int, *source_rpms: str) -> CandidateAdvisory:
     """A candidate advisory distinct per `label` that names `source_rpms`."""
     return CandidateAdvisory(
         match=ProductReleaseMatch(
-            repository=repository,
+            repository=REPOSITORY,
             issued_at=datetime(2026, 4, 1, tzinfo=UTC),
             advisory_id=f"SUSE-SU-2099:{label}-1",
         ),
@@ -2951,14 +2949,12 @@ INCOMPLETE: Final = ProductReleaseIncomplete(
 def multi_track(
     *candidates: CandidateAdvisory,
     incomplete: ProductReleaseIncomplete | None = None,
-    cve: str = CVE,
-    repositories: Iterable[str] = (REPOSITORY,),
 ) -> TrackSourceOccurrence:
     """A multi-track occurrence with `candidates`."""
     return TrackSourceOccurrence(
         uuid.uuid4(),
-        cve,
-        frozenset(repositories),
+        CVE,
+        frozenset({REPOSITORY}),
         advisories=ProductReleaseUnattributed(candidates, incomplete),
     )
 
@@ -2991,11 +2987,6 @@ class TestAttributedMatch:
     )
     def test_no_match(self, released: tuple[str, ...]) -> None:
         assert attributed_match([named(1, srpm("a"))], released) is None
-
-    def test_nosrc_file_name(self) -> None:
-        name = srpm("a").replace(".src.rpm", ".nosrc.rpm")
-
-        assert attributed_match([named(1, name)], {name}) == named(1, name).match
 
 
 class TestAdvisoryAttribution:

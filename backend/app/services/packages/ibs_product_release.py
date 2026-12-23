@@ -677,7 +677,7 @@ async def _has_sibling_track(
 ) -> bool:
     """Whether the Product of `candidate` has an occurrence below another IBS
     track of its package (Advisory Attribution). Read-only; stable while the
-    caller holds the Ticket lock, under which every track is created."""
+    caller holds the Ticket lock, under which every occurrence is created."""
     return bool(
         await db.scalar(
             select(

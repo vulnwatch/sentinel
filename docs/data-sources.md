@@ -538,6 +538,7 @@ that a Product's GA pool ships, or the codestream's GA project.
   history, the accepted release requests of a package into a codestream, and
   the source RPMs of their release packages' builds, which also attribute an
   advisory to a codestream when a Product ships a package from several
+  codestreams
 - **Product channel projects**:
   - `SUSE:Channels` contains the current declarative IBS delivery mapping.
     Each `_channel` file associates source packages and binaries from one or
@@ -608,10 +609,11 @@ that a Product's GA pool ships, or the codestream's GA project.
   reconciliation. Product-level release detection remains polling-only:
   `detect_ibs_product_releases` runs daily at 04:00 UTC as a periodic
   `BaseFetcher` subclass. It validates anonymous repository advisories of
-  current associations before retained historical associations and, for an
-  occurrence without an advisory, uses the IBS API and the Product's pool
-  repositories to establish track release, Product GA, or codestream GA
-  evidence.
+  current associations before retained historical associations, uses the IBS
+  API to attribute the advisories of a Product that ships a package from
+  several codestreams, and, for an occurrence without an advisory, uses the
+  IBS API and the Product's pool repositories to establish track release,
+  Product GA, or codestream GA evidence.
   All IBS package operations require a parent track whose persisted
   `workflow_type` is `ibs`; a Git reference is never interpreted as an IBS
   project. IBS owner/person/group endpoints are not consumed for package

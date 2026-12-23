@@ -14,10 +14,10 @@ bugzilla-needinfo-count.md    Count of open Bugzilla needinfo requests to the se
 ## Relationships
 
 - `ibs-integration.md` defines the credentialed IBS API client used by track
-  release detection, submission tracking, and the track release and GA
-  evidence of Product release detection, plus the separate anonymous Product
-  repository download boundary used by Product release detection.
-  Package maintainership is consumed from SMELT, not IBS.
+  release detection, submission tracking, and the advisory attribution and the
+  track release and GA evidence of Product release detection, plus the
+  separate anonymous Product repository download boundary used by Product
+  release detection. Package maintainership is consumed from SMELT, not IBS.
 - `ibs-rabbitmq-integration.md` defines the standalone event consumer that uses
   package and request events only to accelerate the polling-owned track release
   and submission reconciliation workflows. It also owns the ephemeral

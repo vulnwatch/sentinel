@@ -320,6 +320,14 @@
         "slessp4-kernel-20190225-13979",
         "slessp4-firefox38-20150820-12083"
       ]
+    },
+    "two_versions": {
+      "repo_name": "SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security:x86_64",
+      "advisories_total": 1057,
+      "advisories_kept": [
+        "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2923",
+        "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2924"
+      ]
     }
   },
   "pools": {

@@ -83,11 +83,6 @@ class SecurityAdvisory:
     source_rpms: Mapping[str, frozenset[str]]
 
     @property
-    def source_names(self) -> frozenset[str]:
-        """The validated `src`/`nosrc` package names."""
-        return frozenset(self.source_rpms)
-
-    @property
     def issued_at(self) -> datetime:
         """The issued time as a UTC datetime."""
         return datetime.fromtimestamp(self.issued, UTC)
@@ -127,10 +122,6 @@ class UpdateinfoSnapshot:
             ),
             key=lambda item: (item.issued, item.advisory_id),
         )
-
-    def match(self, cve_id: str, package_name: str) -> SecurityAdvisory | None:
-        """The first of `matches()`, or `None`."""
-        return next(iter(self.matches(cve_id, package_name)), None)
 
 
 @dataclass(slots=True)

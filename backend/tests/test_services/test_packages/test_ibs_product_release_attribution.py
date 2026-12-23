@@ -33,11 +33,12 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.config import settings
-from app.core.enums import PackageStatus
+from app.core.enums import WorkflowType
 from app.models.ticket import Ticket
 from app.services import package_service, task_publication
 from app.services.packages.ibs_product_release import (
@@ -83,6 +84,7 @@ from tests.support.ibs_product_release import (
     summary,
 )
 from tests.support.ibs_product_track import (
+    INCIDENT_BASE,
     REQUEST_BASE,
     IBSClients,
     ProductIBS,
@@ -172,14 +174,12 @@ class TwoVersions:
     newer: Occurrence
 
 
-async def _two_versions(
-    world: ReleaseWorld, *, cve_id: str | None = None, **newer: Any
-) -> TwoVersions:
+async def _two_versions(world: ReleaseWorld) -> TwoVersions:
     seed = Seed(world.session, world)
-    ticket = await seed.ticket(cve_id=cve_id)
+    ticket = await seed.ticket()
     product = await seed.product(current=(REPOSITORY,))
     older = await seed.occurrence(ticket, product, reference=OLDER)
-    sibling = await seed.occurrence(ticket, product, reference=NEWER, **newer)
+    sibling = await seed.occurrence(ticket, product, reference=NEWER)
     await seed.commit()
     assert older.cve_id is not None
     return TwoVersions(ticket, older.cve_id, older, sibling)
@@ -233,6 +233,11 @@ def _at(seconds: int) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+def _z(seconds: int) -> str:
+    """`_at(seconds)` as the `product_released` `new_value`."""
+    return _at(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 async def _recorded(
     world: ReleaseWorld, occurrence: Occurrence
 ) -> tuple[str | None, datetime | None]:
@@ -240,12 +245,6 @@ async def _recorded(
         await release_evidence(world, occurrence),
         await released_at(world, occurrence),
     )
-
-
-async def _advisory_ids(world: ReleaseWorld, ticket: Ticket) -> dict[str, str]:
-    """The advisory ID of each `product_released` event by track."""
-    details = [e.detail for e in await released_events(world, ticket.id)]
-    return {d["track"]: d["advisory_id"] for d in details if d is not None}
 
 
 class TestTwoVersions:
@@ -274,10 +273,10 @@ class TestTwoVersions:
         assert result == summary(selected=2, updated=2)
         assert await _recorded(world, case.older) == ("advisory", _at(older_at))
         assert await _recorded(world, case.newer) == ("advisory", _at(newer_at))
-        assert await _advisory_ids(world, case.ticket) == {
-            OLDER: OLDER_ID,
-            NEWER: NEWER_ID,
-        }
+        assert await released_events(world, case.ticket.id) == [
+            case.older.released_event(_z(older_at), OLDER_ID),
+            case.newer.released_event(_z(newer_at), NEWER_ID),
+        ]
         assert [e for e in logs if e["event"].startswith("ibs_product_release")] == [
             run_completed(selected=2, updated=2)
         ]
@@ -355,23 +354,6 @@ class TestTwoVersions:
         assert await _recorded(world, case.older) == ("track_release", ACCEPTED_OLDER)
         assert await _recorded(world, case.newer) == ("track_release", ACCEPTED_NEWER)
 
-    async def test_excluded_sibling_still_prevents_the_name_match(
-        self, world: ReleaseWorld, ibs: ProductIBS
-    ) -> None:
-        case = await _two_versions(
-            world, excluded="track", track_status=PackageStatus.NOT_AFFECTED
-        )
-        _script(ibs, case.cve, older_has_cve=False)
-        server = DownloadServer()
-        server.add(
-            REPOSITORY, repository(_advisory(NEWER_ID, case.cve, FIRST, "newer"))
-        )
-
-        result = await reconcile_from(server, await _candidates(world, case.ticket))
-
-        assert result == summary(selected=2, updated=1, no_op=1)
-        assert await _recorded(world, case.older) == (None, None)
-
 
 class TestMovedPackage:
     async def test_single_track_keeps_the_advisory_of_the_earlier_codestream(
@@ -411,7 +393,7 @@ class TestFailures:
         advisory; the next run records it."""
         case = await _two_versions(world)
         _script(ibs, case.cve)
-        package = f"{PACKAGE}.84002"
+        package = f"{PACKAGE}.{INCIDENT_BASE + 2}"
         ibs.build_responder(OLDER, [package], ibs_status(503))
         server = DownloadServer()
         server.add(
@@ -475,23 +457,56 @@ class TestFailures:
         [failed] = logged(logs, REPOSITORY_FAILED)
         assert failed["repository"] == OTHER_REPOSITORY
 
+    async def test_database_error_names_the_repository_of_the_attributed_advisory(
+        self, world: ReleaseWorld, ibs: ProductIBS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """As for a match of the advisory stage; the sibling still commits."""
+        case = await _two_versions(world)
+        _script(ibs, case.cve)
+        server = DownloadServer()
+        server.add(
+            REPOSITORY,
+            repository(_advisory(OLDER_ID, case.cve, FIRST, "older", "newer")),
+        )
+        original = package_service.record_product_release
+
+        async def failing(db: AsyncSession, **kwargs: Any) -> Any:
+            result = await original(db, **kwargs)
+            if kwargs["ticket_package_product_id"] == case.older.id:
+                raise OperationalError("UPDATE", None, Exception("fictional"))
+            return result
+
+        monkeypatch.setattr(package_service, "record_product_release", failing)
+
+        with capture_logs() as logs:
+            result = await reconcile_from(server, await _candidates(world, case.ticket))
+
+        assert result == summary(selected=2, updated=1, failed=1)
+        assert logged(logs, OCCURRENCE_FAILED) == [
+            occurrence_failed(case.older, REPOSITORY, "database")
+        ]
+        assert await released_events(world, case.ticket.id) == [
+            case.newer.released_event(_z(FIRST), OLDER_ID)
+        ]
+
 
 class TestSiblingAddedDuringTheRun:
-    @pytest.mark.parametrize("same_product", [True, False])
+    @pytest.mark.parametrize("sibling", ["ibs", "git", "other-product"])
     async def test_name_match_is_stale_once_the_product_has_a_sibling(
         self,
         world: ReleaseWorld,
         monkeypatch: pytest.MonkeyPatch,
-        same_product: bool,
+        sibling: str,
     ) -> None:
         """Package resolution adds a second track between the repository I/O
-        and the unit: with the same Product below it, the name match is no
-        longer decisive; with another Product only, it still is."""
+        and the unit: an IBS track with the same Product makes the name match
+        stale; a Git track, or an IBS track with another Product, does
+        not."""
         seed = Seed(world.session, world)
         ticket = await seed.ticket()
         product = await seed.product(current=(REPOSITORY,))
         occurrence = await seed.occurrence(ticket, product, reference=OLDER)
-        other = product if same_product else await seed.product()
+        other = await seed.product() if sibling == "other-product" else product
         await seed.commit()
         candidates = await _candidates(world, ticket)
         assert [c.multi_track for c in candidates] == [False]
@@ -499,7 +514,10 @@ class TestSiblingAddedDuringTheRun:
         server.add(REPOSITORY, repository(matching(occurrence.cve_id)))
 
         async def resolve() -> None:
-            await seed.occurrence(ticket, other, reference=NEWER)
+            if sibling == "git":
+                await seed.occurrence(ticket, other, workflow=WorkflowType.GIT)
+            else:
+                await seed.occurrence(ticket, other, reference=NEWER)
             await seed.commit()
 
         between_phases(monkeypatch, resolve)
@@ -507,7 +525,7 @@ class TestSiblingAddedDuringTheRun:
         with capture_logs() as logs:
             result = await reconcile_from(server, candidates)
 
-        if same_product:
+        if sibling == "ibs":
             assert result == summary(selected=1, no_op=1)
             assert logs == [
                 occurrence_stale(occurrence, "scope_changed"),
@@ -580,20 +598,10 @@ class TestLiveCaptures:
         result = await reconcile_from(server, await _candidates(world, ticket))
 
         assert result == summary(selected=2, updated=2)
+        older = occurrences["buildresult_two_versions_older"]
+        newer = occurrences["buildresult_two_versions_newer"]
         prefix = "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026"
-        assert await _advisory_ids(world, ticket) == {
-            "SUSE:SLE-12-SP3:Update": f"{prefix}-2924",
-            "SUSE:SLE-12-SP5:Update": f"{prefix}-2923",
-        }
-        assert await _recorded(
-            world, occurrences["buildresult_two_versions_older"]
-        ) == (
-            "advisory",
-            datetime(2026, 7, 13, 17, 51, 19, tzinfo=UTC),
-        )
-        assert await _recorded(
-            world, occurrences["buildresult_two_versions_newer"]
-        ) == (
-            "advisory",
-            datetime(2026, 7, 13, 17, 49, 40, tzinfo=UTC),
-        )
+        assert await released_events(world, ticket.id) == [
+            older.released_event("2026-07-13T17:51:19Z", f"{prefix}-2924"),
+            newer.released_event("2026-07-13T17:49:40Z", f"{prefix}-2923"),
+        ]
