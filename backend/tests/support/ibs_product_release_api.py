@@ -141,6 +141,14 @@ present.
   the stored document is the OBS backend status document for that reason,
   whose length equals the live `Content-Length` (130). `IBSClient` never
   reads this body.
+
+Two more build results were captured in the same way on 2026-12-23, for
+Advisory Attribution (#1526): `buildresult_two_versions_older` and
+`buildresult_two_versions_newer`, the release packages `gnutls.83202` of
+`SUSE:SLE-12-SP3:Update` and `gnutls.83201` of `SUSE:SLE-12-SP5:Update`
+(fictional incident numbers, in the real order), whose source RPMs the two
+advisories of the `updateinfo_two_versions` fixture of
+`tests/support/ibs_download.py` name.
 """
 
 from __future__ import annotations
@@ -225,6 +233,22 @@ BUILD_RESULT_SOURCE_RPMS: Final[dict[str, dict[str, frozenset[str]]]] = {
 }
 """The source RPMs of each requested release package of each build result,
 its flavors folded in."""
+TWO_VERSIONS_PACKAGE: Final = "gnutls"
+TWO_VERSIONS_FIXTURE_DATE: Final = "2026-12-23"
+TWO_VERSIONS_BUILD_RESULTS: Final[dict[str, tuple[str, str, str]]] = {
+    "buildresult_two_versions_older": (
+        "SUSE:SLE-12-SP3:Update",
+        "gnutls.83202",
+        "gnutls-3.3.27-3.21.1.src.rpm",
+    ),
+    "buildresult_two_versions_newer": (
+        "SUSE:SLE-12-SP5:Update",
+        "gnutls.83201",
+        "gnutls-3.4.17-8.26.1.src.rpm",
+    ),
+}
+"""The codestream, release package, and source RPM of each build result of
+the two `gnutls` versions that one Product ships."""
 PRODUCT_RELEASE_FIXTURES: Final = (
     *META_FIXTURES,
     *META_ERROR_FIXTURES,
@@ -234,6 +258,7 @@ PRODUCT_RELEASE_FIXTURES: Final = (
     *COLLECTION_FIXTURES,
     *BUILD_RESULT_FIXTURES,
     *BUILD_RESULT_ERROR_FIXTURES,
+    *TWO_VERSIONS_BUILD_RESULTS,
 )
 
 

@@ -39,6 +39,7 @@ from typing import Final
 import pytest
 
 from tests.support.ibs_api import LIVE_CHALLENGE
+from tests.support.ibs_download import load_updateinfo_fixture
 from tests.support.ibs_product_release_api import (
     BUILD_RESULT_ERROR_FIXTURES,
     BUILD_RESULT_FIXTURE_DATE,
@@ -63,6 +64,9 @@ from tests.support.ibs_product_release_api import (
     SOURCEINFO_FIXTURES,
     TRACK_RELEASE_ACCEPTED_AT,
     TRACK_RELEASE_REQUEST,
+    TWO_VERSIONS_BUILD_RESULTS,
+    TWO_VERSIONS_FIXTURE_DATE,
+    TWO_VERSIONS_PACKAGE,
     load_product_release_fixture,
     load_product_release_responses,
     product_release_fixture_paths,
@@ -788,3 +792,52 @@ class TestBuildResultContract:
         assert len(load_product_release_fixture(unknown)) == record["content_length"]
         # The known package of the same request answers alone.
         assert "libvpx.83101" in _requested("buildresult_release_packages")
+
+
+class TestTwoVersionsContract:
+    """The two `gnutls` versions of SLES 12 SP5 LTSS Extended Security: the
+    source RPM that each advisory names is the one that exactly one of the
+    two codestreams built (ibs-product-release-detection.md, Advisory
+    Attribution)."""
+
+    @pytest.mark.parametrize("name", TWO_VERSIONS_BUILD_RESULTS)
+    def test_build_result_names_the_source_rpm_in_every_architecture(
+        self, name: str
+    ) -> None:
+        codestream, package, source_rpm = TWO_VERSIONS_BUILD_RESULTS[name]
+        record = product_release_record(name)
+        assert record["captured_at"] == TWO_VERSIONS_FIXTURE_DATE
+        assert record["content_type"] == "text/xml"
+        assert (record["method"], record["path"]) == (
+            "GET",
+            f"/build/{codestream}/_result",
+        )
+        assert product_release_query(name) == [
+            ("view", "binarylist"),
+            ("repository", "standard"),
+            ("multibuild", "1"),
+            ("package", package),
+        ]
+        root = _root(name)
+        assert root.tag == "resultlist"
+        assert len(root) == 6
+        for result in root:
+            assert result.get("project") == codestream
+            assert result.get("repository") == "standard"
+            [binarylist] = result
+            assert binarylist.get("package") == package
+            assert _source_rpms(binarylist) == [source_rpm]
+
+    def test_each_advisory_names_the_source_rpm_of_one_codestream(self) -> None:
+        named = {}
+        for update in ET.fromstring(load_updateinfo_fixture("two_versions")):
+            [source] = [
+                entry.get("src", "")
+                for entry in update.iter("package")
+                if entry.get("arch") == "src"
+                and entry.get("name") == TWO_VERSIONS_PACKAGE
+            ]
+            named[update.findtext("id", "").rpartition("-")[2]] = source
+        older = TWO_VERSIONS_BUILD_RESULTS["buildresult_two_versions_older"][2]
+        newer = TWO_VERSIONS_BUILD_RESULTS["buildresult_two_versions_newer"][2]
+        assert named == {"2923": f"src/{newer}", "2924": f"src/{older}"}

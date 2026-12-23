@@ -184,6 +184,13 @@ def test_parse_live_fixture_retains_exactly_the_stable_security_advisories(
     assert snapshot.malformed_advisory_count == 0
 
 
+def _match(
+    snapshot: UpdateinfoSnapshot, cve_id: str, package_name: str
+) -> SecurityAdvisory | None:
+    """The first matching advisory in selection order."""
+    return next(iter(snapshot.matches(cve_id, package_name)), None)
+
+
 @pytest.mark.parametrize("name", UPDATEINFO_FIXTURES)
 def test_parse_live_fixture_advisory_content_matches_the_document(name: str) -> None:
     snapshot = _fixture_snapshot(name)
@@ -202,7 +209,7 @@ def test_parse_live_fixture_advisory_content_matches_the_document(name: str) -> 
             for reference in update.iter("reference")
             if reference.get("type") == "cve"
         }
-        assert item.source_names == {
+        assert set(item.source_rpms) == {
             package.get("name")
             for package in update.iter("package")
             if package.get("arch") in ("src", "nosrc")
@@ -224,20 +231,20 @@ def test_parse_current_fixture_excludes_non_authoritative_advisories() -> None:
 def test_match_current_fixture_known_source_package() -> None:
     snapshot = _fixture_snapshot("current")
 
-    match = snapshot.match("CVE-2021-3521", "rpm")
+    match = _match(snapshot, "CVE-2021-3521", "rpm")
 
     assert match is not None
     assert match.advisory_id == "SUSE-SLE-Module-Basesystem-15-SP6-2024-1557"
     assert match.issued == 1717068854
     assert match.issued_at == datetime(2024, 5, 30, 11, 34, 14, tzinfo=UTC)
-    assert snapshot.match("CVE-2021-3521", "python-rpm") == match
+    assert _match(snapshot, "CVE-2021-3521", "python-rpm") == match
 
 
 def test_match_current_fixture_binary_package_name_does_not_match() -> None:
     snapshot = _fixture_snapshot("current")
 
-    assert snapshot.match("CVE-2021-3521", "python3-rpm") is None
-    assert snapshot.match("CVE-2024-4855", "libwireshark15") is None
+    assert _match(snapshot, "CVE-2021-3521", "python3-rpm") is None
+    assert _match(snapshot, "CVE-2024-4855", "libwireshark15") is None
 
 
 @pytest.mark.parametrize(
@@ -246,14 +253,14 @@ def test_match_current_fixture_binary_package_name_does_not_match() -> None:
 def test_match_current_fixture_multi_source_and_nosrc_advisory(
     package_name: str,
 ) -> None:
-    match = _fixture_snapshot("current").match("CVE-2023-0160", package_name)
+    match = _match(_fixture_snapshot("current"), "CVE-2023-0160", package_name)
 
     assert match is not None
     assert match.advisory_id == "SUSE-SLE-Module-Basesystem-15-SP6-2024-2203"
 
 
 def test_match_current_fixture_shared_cve_selects_earliest_issued() -> None:
-    match = _fixture_snapshot("current").match("CVE-2024-4855", "wireshark")
+    match = _match(_fixture_snapshot("current"), "CVE-2024-4855", "wireshark")
 
     assert match is not None
     assert match.advisory_id == "SUSE-SLE-Module-Basesystem-15-SP6-2024-1865"
@@ -261,7 +268,7 @@ def test_match_current_fixture_shared_cve_selects_earliest_issued() -> None:
 
 
 def test_match_legacy_fixture_nosrc_entry() -> None:
-    match = _fixture_snapshot("legacy_sha1").match("CVE-2019-7222", "kernel-xen")
+    match = _match(_fixture_snapshot("legacy_sha1"), "CVE-2019-7222", "kernel-xen")
 
     assert match is not None
     assert match.advisory_id == "slessp4-kernel-20190225-13979"
@@ -438,7 +445,7 @@ def test_parse_valid_target_advisory_is_retained() -> None:
     item = _advisory(snapshot, _TARGET_ID)
 
     assert item.cve_ids == {_TARGET_CVE}
-    assert item.source_names == {"example"}
+    assert set(item.source_rpms) == {"example"}
     assert item.issued == 1717068854
 
 
@@ -710,7 +717,7 @@ def test_parse_non_cve_references_only_is_valid_without_cves() -> None:
 def test_match_inexact_cve_reference_does_not_match(reference: str) -> None:
     snapshot = _assert_valid(_target_with(references=[reference]))
 
-    assert snapshot.match(_TARGET_CVE, "example") is None
+    assert _match(snapshot, _TARGET_CVE, "example") is None
 
 
 # --- Advisory validation: pkglist -------------------------------------------
@@ -770,7 +777,7 @@ def test_parse_combined_collections_supply_the_packages() -> None:
 
     snapshot = _assert_valid(update)
 
-    assert _advisory(snapshot, _TARGET_ID).source_names == {"alpha", "beta"}
+    assert set(_advisory(snapshot, _TARGET_ID).source_rpms) == {"alpha", "beta"}
 
 
 # --- Exact source-package entries -------------------------------------------
@@ -908,10 +915,10 @@ def test_parse_valid_source_entry_establishes_source_name(
 ) -> None:
     snapshot = _assert_valid(_target_with(packages=[package]))
 
-    match = snapshot.match(_TARGET_CVE, name)
+    match = _match(snapshot, _TARGET_CVE, name)
     assert match is not None
     assert match.advisory_id == _TARGET_ID
-    assert _advisory(snapshot, _TARGET_ID).source_names == {name}
+    assert set(_advisory(snapshot, _TARGET_ID).source_rpms) == {name}
 
 
 def test_match_hyphenated_name_does_not_match_its_prefix() -> None:
@@ -921,8 +928,8 @@ def test_match_hyphenated_name_does_not_match_its_prefix() -> None:
 
     snapshot = _assert_valid(_target_with(packages=[package]))
 
-    assert snapshot.match(_TARGET_CVE, "kernel-default") is None
-    assert snapshot.match(_TARGET_CVE, "kernel") is None
+    assert _match(snapshot, _TARGET_CVE, "kernel-default") is None
+    assert _match(snapshot, _TARGET_CVE, "kernel") is None
 
 
 @pytest.mark.parametrize(
@@ -943,8 +950,8 @@ def test_match_hyphenated_name_does_not_match_its_prefix() -> None:
 def test_parse_binary_entry_never_invalidates_and_never_matches(binary: str) -> None:
     snapshot = _assert_valid(_target_with(packages=[source_package("example"), binary]))
 
-    assert _advisory(snapshot, _TARGET_ID).source_names == {"example"}
-    assert snapshot.match(_TARGET_CVE, "bad/name") is None
+    assert set(_advisory(snapshot, _TARGET_ID).source_rpms) == {"example"}
+    assert _match(snapshot, _TARGET_CVE, "bad/name") is None
 
 
 def test_parse_binary_only_advisory_is_valid_but_never_matches() -> None:
@@ -952,8 +959,8 @@ def test_parse_binary_only_advisory_is_valid_but_never_matches() -> None:
 
     snapshot = _assert_valid(update)
 
-    assert _advisory(snapshot, _TARGET_ID).source_names == frozenset()
-    assert snapshot.match(_TARGET_CVE, "example") is None
+    assert set(_advisory(snapshot, _TARGET_ID).source_rpms) == frozenset()
+    assert _match(snapshot, _TARGET_CVE, "example") is None
 
 
 # --- Duplicates and conflicts -------------------------------------------------
@@ -1020,7 +1027,7 @@ def test_parse_conflicting_variants_invalidate_every_variant(
 
     assert _ids(snapshot) == {_SIBLING_ID}
     assert snapshot.malformed_advisory_count == 1
-    assert snapshot.match(_TARGET_CVE, "example") is None
+    assert _match(snapshot, _TARGET_CVE, "example") is None
 
 
 def test_parse_repeated_conflicting_variants_are_counted_once() -> None:
@@ -1069,7 +1076,7 @@ def test_parse_duplicate_references_and_packages_collapse() -> None:
 
     item = _advisory(snapshot, _TARGET_ID)
     assert item.cve_ids == {_TARGET_CVE}
-    assert item.source_names == {"example"}
+    assert set(item.source_rpms) == {"example"}
 
 
 def test_parse_two_advisories_sharing_a_cve_are_both_retained() -> None:
@@ -1089,16 +1096,16 @@ def test_parse_two_advisories_sharing_a_cve_are_both_retained() -> None:
 def test_match_requires_exact_case_sensitive_package_name() -> None:
     snapshot = _assert_valid(_target())
 
-    assert snapshot.match(_TARGET_CVE, "example") is not None
+    assert _match(snapshot, _TARGET_CVE, "example") is not None
     for name in ("Example", "EXAMPLE", "example ", "exampl", "example-tools"):
-        assert snapshot.match(_TARGET_CVE, name) is None
+        assert _match(snapshot, _TARGET_CVE, name) is None
 
 
 def test_match_requires_exact_cve() -> None:
     snapshot = _assert_valid(_target())
 
     for cve_id in ("cve-2024-0001", "CVE-2024-00010", "CVE-2024-0002", ""):
-        assert snapshot.match(cve_id, "example") is None
+        assert _match(snapshot, cve_id, "example") is None
 
 
 def test_match_selects_earliest_issued_advisory() -> None:
@@ -1111,7 +1118,7 @@ def test_match_selects_earliest_issued_advisory() -> None:
         )
     ]
 
-    match = _parse(updateinfo_document(*updates)).match(_TARGET_CVE, "example")
+    match = _match(_parse(updateinfo_document(*updates)), _TARGET_CVE, "example")
 
     assert match is not None
     assert match.advisory_id == "SUSE-B-2024-1"
@@ -1127,7 +1134,7 @@ def test_match_equal_issued_selects_lexically_smallest_id(reverse: bool) -> None
     if reverse:
         updates.reverse()
 
-    match = _parse(updateinfo_document(*updates)).match(_TARGET_CVE, "example")
+    match = _match(_parse(updateinfo_document(*updates)), _TARGET_CVE, "example")
 
     assert match is not None
     assert match.advisory_id == "SUSE-2024-10"
@@ -1145,10 +1152,73 @@ def test_match_several_nvrs_of_one_source_name_collapse() -> None:
 
     snapshot = _assert_valid(update)
 
-    assert _advisory(snapshot, _TARGET_ID).source_names == {"example"}
-    match = snapshot.match(_TARGET_CVE, "example")
+    assert set(_advisory(snapshot, _TARGET_ID).source_rpms) == {"example"}
+    assert _advisory(snapshot, _TARGET_ID).source_rpms == {
+        "example": {
+            "example-1.0-150600.1.1.src.rpm",
+            "example-2.0-150600.1.1.src.rpm",
+            "example-1.0-2.1.src.rpm",
+            "example-1.0-150600.1.1.nosrc.rpm",
+        }
+    }
+    match = _match(snapshot, _TARGET_CVE, "example")
     assert match is not None
     assert match.advisory_id == _TARGET_ID
+
+
+def test_source_rpms_are_kept_per_source_name_without_binary_entries() -> None:
+    update = _target_with(
+        packages=[
+            source_package("alpha"),
+            source_package("alpha-tools", version="3.0"),
+            binary_package("alpha"),
+        ]
+    )
+
+    assert _advisory(_assert_valid(update), _TARGET_ID).source_rpms == {
+        "alpha": {"alpha-1.0-150600.1.1.src.rpm"},
+        "alpha-tools": {"alpha-tools-3.0-150600.1.1.src.rpm"},
+    }
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_matches_are_in_selection_order(reverse: bool) -> None:
+    updates = [
+        advisory(advisory_id, cves=[_TARGET_CVE], sources=["example"], issued=issued)
+        for advisory_id, issued in (
+            ("SUSE-2024-1", "1700000200"),
+            ("SUSE-2024-9", "1700000100"),
+            ("SUSE-2024-10", "1700000100"),
+        )
+    ]
+    if reverse:
+        updates.reverse()
+
+    matches = _parse(updateinfo_document(*updates)).matches(_TARGET_CVE, "example")
+
+    assert [item.advisory_id for item in matches] == [
+        "SUSE-2024-10",
+        "SUSE-2024-9",
+        "SUSE-2024-1",
+    ]
+
+
+def test_matches_live_fixture_of_two_shipped_versions() -> None:
+    """Both `gnutls` advisories name the CVE; only their source RPMs differ."""
+    matches = _fixture_snapshot("two_versions").matches("CVE-2026-42011", "gnutls")
+
+    assert [(m.advisory_id, m.issued, m.source_rpms["gnutls"]) for m in matches] == [
+        (
+            "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2923",
+            1783964980,
+            frozenset({"gnutls-3.4.17-8.26.1.src.rpm"}),
+        ),
+        (
+            "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2924",
+            1783965079,
+            frozenset({"gnutls-3.3.27-3.21.1.src.rpm"}),
+        ),
+    ]
 
 
 def test_match_one_advisory_matches_several_source_names() -> None:
@@ -1157,18 +1227,18 @@ def test_match_one_advisory_matches_several_source_names() -> None:
     snapshot = _parse(updateinfo_document(update))
 
     for name in ("alpha", "beta"):
-        match = snapshot.match(_TARGET_CVE, name)
+        match = _match(snapshot, _TARGET_CVE, name)
         assert match is not None
         assert match.advisory_id == _TARGET_ID
-    assert snapshot.match(_TARGET_CVE, "alpha-tools") is None
+    assert _match(snapshot, _TARGET_CVE, "alpha-tools") is None
 
 
 def test_match_unknown_cve_or_package_returns_none() -> None:
     snapshot = _assert_valid(_target())
 
-    assert snapshot.match("CVE-2099-0001", "example") is None
-    assert snapshot.match(_TARGET_CVE, "unknown") is None
-    assert snapshot.match("CVE-2024-0002", "example") is None
+    assert _match(snapshot, "CVE-2099-0001", "example") is None
+    assert _match(snapshot, _TARGET_CVE, "unknown") is None
+    assert _match(snapshot, "CVE-2024-0002", "example") is None
 
 
 # --- CVE filter ---------------------------------------------------------------

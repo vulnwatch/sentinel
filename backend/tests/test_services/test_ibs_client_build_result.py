@@ -41,6 +41,7 @@ from tests.support.ibs_product_release_api import (
     BUILD_RESULT_FIXTURES,
     BUILD_RESULT_SOURCE_RPMS,
     CODESTREAM,
+    TWO_VERSIONS_BUILD_RESULTS,
     product_release_query,
     serve_product_release_fixture,
 )
@@ -130,6 +131,18 @@ class TestLiveBuildResults:
         request = _sent(server)
         assert request.url.path == f"/build/{CODESTREAM}/_result"
         assert list(request.url.params.multi_items()) == product_release_query(name)
+
+    @pytest.mark.parametrize("name", TWO_VERSIONS_BUILD_RESULTS)
+    async def test_live_codestream_of_one_of_two_shipped_versions(
+        self, server: IBSServer, name: str
+    ) -> None:
+        serve_product_release_fixture(server, name)
+        codestream, package, source_rpm = TWO_VERSIONS_BUILD_RESULTS[name]
+
+        result = await _read(server, None, [package], codestream)
+
+        assert result.value is not None
+        assert result.value.source_rpms == {package: frozenset({source_rpm})}
 
     async def test_live_multibuild_flavor_folds_into_its_package(
         self, server: IBSServer

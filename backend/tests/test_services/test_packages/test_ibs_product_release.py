@@ -130,6 +130,8 @@ pytestmark = pytest.mark.integration
 
 Factory = Callable[[], Awaitable[AsyncSession]]
 
+OTHER_CODESTREAM: Final = "SUSE:SLE-15-SP7:Update"
+
 MARKER: Final = "fictional-private-marker"
 """Fictional sensitive text that must never reach a log."""
 
@@ -303,6 +305,65 @@ class TestSelection:
         assert ibs.package_id == git.package_id
         assert ibs.track_id != git.track_id
         assert _ids(await _selected(db_session, ibs, git)) == [ibs.id]
+
+    @pytest.mark.parametrize(
+        "sibling",
+        [
+            {},
+            {"excluded": "track"},
+            {"excluded": "product"},
+            {"track_status": PackageStatus.NOT_AFFECTED},
+            {"released_at": ISSUED_AT},
+        ],
+        ids=["plain", "track-excluded", "product-excluded", "not-affected", "released"],
+    )
+    async def test_same_product_below_two_ibs_tracks_is_multi_track(
+        self, db_session: AsyncSession, sibling: dict[str, Any]
+    ) -> None:
+        """Every sibling counts, whatever its exclusion, affectedness, or
+        release evidence (Advisory Attribution). Another Product of the same
+        tracks is not affected."""
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        product = await seed.product()
+        occurrence = await seed.occurrence(ticket, product)
+        other = await seed.occurrence(
+            ticket, product, reference=OTHER_CODESTREAM, **sibling
+        )
+        single = await seed.occurrence(ticket, await seed.product())
+
+        for ticket_id in (None, ticket.id):
+            selected = {
+                c.occurrence_id: c.multi_track
+                for c in await load_product_release_candidates(
+                    db_session, ticket_id=ticket_id
+                )
+                if c.ticket_id == ticket.id
+            }
+            released = {} if "released_at" in sibling else {other.id: True}
+            assert selected == {occurrence.id: True, single.id: False, **released}
+
+    async def test_other_scopes_do_not_make_an_occurrence_multi_track(
+        self, db_session: AsyncSession
+    ) -> None:
+        """The same Product below a Git track of the package, below another
+        package, and below another codestream in another Ticket."""
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        product = await seed.product()
+        ibs = await seed.occurrence(ticket, product)
+        await seed.occurrence(ticket, product, workflow=WorkflowType.GIT)
+        package = await seed.occurrence(
+            ticket, product, package_name=SIBLING_PACKAGE, reference=OTHER_CODESTREAM
+        )
+        elsewhere = await seed.occurrence(
+            await seed.ticket(), product, reference=OTHER_CODESTREAM
+        )
+
+        selected = await _selected(db_session, ibs, package, elsewhere)
+
+        assert len(selected) == 3
+        assert not any(c.multi_track for c in selected)
 
     async def test_exclusion_eol_eligibility_affectedness_delivery_never_narrow(
         self, db_session: AsyncSession

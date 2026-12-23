@@ -8,7 +8,10 @@ detector invocation, without any database, Redis, or filesystem access:
   names and validated artifact locations (`ibs_repodata`);
 - Repository Traversal: current associations first, retained historical
   associations only after every current one completed without a match,
-  deterministic order, and the stop rules of the outcome table;
+  deterministic order, and the stop rules of the outcome table; for a
+  multi-track occurrence, the candidate advisories of every repository
+  instead of the first match, which the IBS stage attributes to a
+  codestream (Advisory Attribution);
 - HTTP and Redirect Contract: `Accept-Encoding: identity`, no declared
   content coding, media types, and at most one manually validated 302 of
   the updateinfo artifact to
@@ -81,6 +84,7 @@ class ProductOccurrenceCandidate:
     `current_repositories` are the Product's associations seen in the
     latest complete catalog snapshot; `historical_repositories` the other
     retained associations. Unqualified names are never requested.
+    `multi_track` marks a multi-track occurrence (Advisory Attribution).
     """
 
     occurrence_id: uuid.UUID
@@ -88,6 +92,7 @@ class ProductOccurrenceCandidate:
     package_name: str
     current_repositories: Collection[str]
     historical_repositories: Collection[str]
+    multi_track: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,8 +121,36 @@ class ProductReleaseIncomplete:
     http_status: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CandidateAdvisory:
+    """An advisory that names the CVE and the package of a multi-track
+    occurrence: the `match` it is once attributed, and the source RPM file
+    names of its entries of the package."""
+
+    match: ProductReleaseMatch
+    source_rpms: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class ProductReleaseUnattributed:
+    """The candidate advisories of a multi-track occurrence (Advisory
+    Attribution).
+
+    `candidates`, never empty, are in selection order: by repository in
+    traversal order, then by issued time and advisory ID, so the first
+    attributed one is the occurrence's match. `incomplete` is the
+    repository that stopped the traversal, `None` after a complete one.
+    """
+
+    candidates: tuple[CandidateAdvisory, ...]
+    incomplete: ProductReleaseIncomplete | None = None
+
+
 ProductReleaseObservation = (
-    ProductReleaseMatch | ProductReleaseNoMatch | ProductReleaseIncomplete
+    ProductReleaseMatch
+    | ProductReleaseNoMatch
+    | ProductReleaseIncomplete
+    | ProductReleaseUnattributed
 )
 
 
@@ -224,7 +257,11 @@ class ProductRepositoryDownloads:
     async def observe(self, occurrence_id: uuid.UUID) -> ProductReleaseObservation:
         """Traverse the occurrence's repositories and return its outcome.
 
-        Raises `KeyError` for an occurrence that was not a candidate.
+        A multi-track occurrence never yields `ProductReleaseMatch`: its
+        traversal goes on past matching repositories and yields
+        `ProductReleaseUnattributed` when any of them holds a candidate
+        advisory. Raises `KeyError` for an occurrence that was not a
+        candidate.
         """
         candidate = self._candidates[occurrence_id]
         current = order_tier(candidate.current_repositories)
@@ -234,26 +271,38 @@ class ProductRepositoryDownloads:
             for name in order_tier(candidate.historical_repositories)
             if name not in seen
         ]
+        unattributed: list[CandidateAdvisory] = []
+        incomplete: ProductReleaseIncomplete | None = None
         for repository in (*current, *historical):
             result = await self._result(repository)
             if isinstance(result, _Failed):
                 self._affected.setdefault(repository, set()).add(occurrence_id)
-                return ProductReleaseIncomplete(
+                incomplete = ProductReleaseIncomplete(
                     repository=repository,
                     reason_category=result.category,
                     http_status=result.http_status,
                 )
+                break
             if isinstance(result, _Accepted):
-                advisory = result.snapshot.match(
-                    candidate.cve_id, candidate.package_name
-                )
-                if advisory is not None:
-                    return ProductReleaseMatch(
-                        repository=repository,
-                        issued_at=advisory.issued_at,
-                        advisory_id=advisory.advisory_id,
+                matches = [
+                    CandidateAdvisory(
+                        match=ProductReleaseMatch(
+                            repository=repository,
+                            issued_at=advisory.issued_at,
+                            advisory_id=advisory.advisory_id,
+                        ),
+                        source_rpms=advisory.source_rpms[candidate.package_name],
                     )
-        return ProductReleaseNoMatch()
+                    for advisory in result.snapshot.matches(
+                        candidate.cve_id, candidate.package_name
+                    )
+                ]
+                if matches and not candidate.multi_track:
+                    return matches[0].match
+                unattributed.extend(matches)
+        if unattributed:
+            return ProductReleaseUnattributed(tuple(unattributed), incomplete)
+        return incomplete if incomplete is not None else ProductReleaseNoMatch()
 
     async def _result(self, repository: str) -> _RepositoryResult:
         async with self._lock:

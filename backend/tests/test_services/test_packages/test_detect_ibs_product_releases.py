@@ -1864,6 +1864,7 @@ class TestRunCatchUpSyncWrapper:
             codestream=IBS_REFERENCE,
             current_repositories=(REPOSITORY,),
             historical_repositories=(),
+            multi_track=False,
         )
         selections: list[uuid.UUID | None] = []
 

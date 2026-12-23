@@ -596,7 +596,7 @@ flowchart LR
         PROD_PERIODIC["detect_ibs_product_releases<br/>(daily 04:00 UTC)"]
         REPOS["Current repositories,<br/>then historical fallback"]
         UINFO["Validate repomd + updateinfo<br/>integrity and resource bounds"]
-        MATCH["Stable security advisory<br/>+ exact CVE/source package"]
+        MATCH["Stable security advisory<br/>+ exact CVE/source package<br/>(+ codestream's source RPM when<br/>the Product has several tracks)"]
         TRACK_EV["No advisory: IBS track releases<br/>that reached the Product or<br/>that its pool ships,<br/>then codestream GA project"]
         PKG_SVC["package_service<br/>atomic mutation + audit"]
         PR_REL["Product release_evidence set<br/>(advisory, track_release,<br/>product_ga, codestream_ga)"]

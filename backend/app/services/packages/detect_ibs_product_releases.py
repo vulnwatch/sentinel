@@ -7,9 +7,10 @@ select their occurrences read-only with
 `load_product_release_candidates()`, end that read transaction, and
 delegate to `reconcile_ibs_product_releases()`, which owns the advisory
 stage's repository I/O, the IBS stage's `IBSClient`, IBS I/O, and pool
-examinations (track release, Product GA, and codestream GA evidence), the
-independent per-occurrence transactions, and the Ticket convergence drain.
-Neither method takes a Ticket lock or opens an IBS client itself.
+examinations (advisory attribution, and track release, Product GA, and
+codestream GA evidence), the independent per-occurrence transactions, and
+the Ticket convergence drain. Neither method takes a Ticket lock or opens
+an IBS client itself.
 
 The boundary separates consecutive repository, pool, and IBS requests by
 the request delay (Fetcher: Request Delay): the run's `request_delay` in

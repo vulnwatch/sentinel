@@ -84,6 +84,15 @@
       "repo_name": "SUSE:Updates:SLL:9.4:x86_64",
       "status": 403,
       "content_type": "text/html; charset=utf-8"
+    },
+    "two_versions": {
+      "captured_at": "2026-12-23",
+      "repo_name": "SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security:x86_64",
+      "status": 200,
+      "content_type": "application/xml;name=\"repomd.xml\"",
+      "content_length": [
+        "3144"
+      ]
     }
   },
   "artifacts": {
@@ -237,6 +246,38 @@
         "open_checksum_matches": true,
         "gzip_magic": "1f8b"
       }
+    },
+    "updateinfo_two_versions": {
+      "captured_at": "2026-12-23",
+      "repo_name": "SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security:x86_64",
+      "responses": [
+        {
+          "url_path": "/ibs/SUSE/Updates/SLE-SERVER/12-SP5-LTSS-Extended-Security/x86_64/update/repodata/317b33bf4856dd8dd0c83c2db4e84cd9857fa93b79d58a4ccc346bc3163768e9-updateinfo.xml.gz",
+          "status": 302,
+          "content_type": "application/x-gzip",
+          "content_length": [
+            "0"
+          ],
+          "location": "https://dist.suse.de/ibs/SUSE/Updates/SLE-SERVER/12-SP5-LTSS-Extended-Security/x86_64/update/repodata/317b33bf4856dd8dd0c83c2db4e84cd9857fa93b79d58a4ccc346bc3163768e9-updateinfo.xml.gz"
+        },
+        {
+          "url_path": "/ibs/SUSE/Updates/SLE-SERVER/12-SP5-LTSS-Extended-Security/x86_64/update/repodata/317b33bf4856dd8dd0c83c2db4e84cd9857fa93b79d58a4ccc346bc3163768e9-updateinfo.xml.gz",
+          "status": 200,
+          "content_type": "application/x-gzip",
+          "content_length": [
+            "892576"
+          ]
+        }
+      ],
+      "verification": {
+        "compressed_bytes": 892576,
+        "open_bytes": 6380027,
+        "size_matches": true,
+        "open_size_matches": true,
+        "checksum_matches": true,
+        "open_checksum_matches": true,
+        "gzip_magic": "1f8b"
+      }
     }
   },
   "updateinfo": {
@@ -278,6 +319,14 @@
       "advisories_kept": [
         "slessp4-kernel-20190225-13979",
         "slessp4-firefox38-20150820-12083"
+      ]
+    },
+    "two_versions": {
+      "repo_name": "SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security:x86_64",
+      "advisories_total": 1057,
+      "advisories_kept": [
+        "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2923",
+        "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2924"
       ]
     }
   },

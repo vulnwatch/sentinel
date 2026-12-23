@@ -43,7 +43,7 @@ The detector records exactly one kind of evidence for an occurrence:
 
 | Evidence | `release_evidence` | `released_at` | Defined in |
 |---|---|---|---|
-| A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | [Source Authority](#source-authority) to [Exact Source-Package Match](#exact-source-package-match) |
+| A validated stable security advisory in a repository of the Product names the Ticket CVE and the package; for a [multi-track occurrence](#advisory-attribution), also a source RPM of the package that the track's codestream released | `advisory` | Earliest matching advisory issued time | [Source Authority](#source-authority) to [Advisory Attribution](#advisory-attribution) |
 | A release of the track whose source contains the Ticket CVE reached a repository of the Product, and the Product's last build from the track still carries the CVE | `track_release` | Acceptance time of the first release of the Product's latest unbroken run of such builds | [Track Release Evidence](#track-release-evidence) |
 | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | `product_ga` | `NULL` | [Product GA Evidence](#product-ga-evidence) |
 | The track's GA project contains the Ticket CVE, the Product received no build of the package from the track without it, and the Product has no pool build of the track ([Pool Builds](#pool-builds)) | `codestream_ga` | `NULL` | [Codestream GA Evidence](#codestream-ga-evidence) |
@@ -52,13 +52,17 @@ The advisory evidence is evaluated first. An occurrence reaches the IBS
 evidence only after its advisory evidence completed without a match: every
 current and historical repository produced a complete outcome. An occurrence
 whose advisory evaluation is incomplete fails for the invocation and receives
-no IBS evaluation, because a later IBS result could record a later time than an
-advisory that the incomplete repository holds. An advisory match takes
-precedence and keeps its issued time even when a track release delivered the
-fix earlier. The track release, Product GA, and codestream GA evidence share
-one decision ([Track Release Decision](#track-release-decision)), which records
-`product_ga` or `codestream_ga` rather than `track_release` when the Product
-has carried the fix since its GA build.
+no evaluation of its track and GA evidence, because a later IBS result could
+record a later time than an advisory that the incomplete repository holds. An
+advisory match takes precedence and keeps its issued time even when a track
+release delivered the fix earlier. The advisory evidence of a multi-track
+occurrence that has a candidate advisory completes only with its [Advisory
+Attribution](#advisory-attribution), which needs IBS; every other occurrence
+completes it without an IBS request. The track release, Product GA, and
+codestream GA evidence share one decision ([Track Release
+Decision](#track-release-decision)), which records `product_ga` or
+`codestream_ga` rather than `track_release` when the Product has carried the
+fix since its GA build.
 
 `release_evidence IS NULL` means only that no evidence has been established.
 It never proves that the Product lacks the fix: the Product may have received
@@ -69,12 +73,13 @@ it in a way that none of the four kinds observes
 
 The advisory evidence uses the `ProductRepository` associations retained by
 the Product catalog and the RPM `repomd.xml` and `updateinfo.xml.gz` resources
-they identify. The track and GA evidence use the authenticated IBS API
+they identify; [Advisory Attribution](#advisory-attribution) also uses the
+authenticated IBS API. The track and GA evidence use the authenticated IBS API
 operations of [Track Release Evidence](#track-release-evidence) and the same
 `ProductRepository` associations; the Product GA evidence also uses the RPM
 `repomd.xml` and `primary.xml.gz` resources of the Product's pool repositories
-([Product GA Evidence](#product-ga-evidence)). The detector does not query
-the SMELT maintained-package endpoint during release detection. That endpoint
+([Product GA Evidence](#product-ga-evidence)). The detector does not query the
+SMELT maintained-package endpoint during release detection. That endpoint
 describes current package topology and could exclude a historical repository
 that still contains the authoritative advisory.
 
@@ -88,9 +93,11 @@ conditions hold:
 3. it has a valid advisory ID and issued time;
 4. it contains a structurally valid `reference` with exact
    `type="cve"` and an `id` equal to the existing Ticket CVE;
-5. it has a non-empty package collection; and
+5. it has a non-empty package collection;
 6. it contains an exact validated source-package entry matching the occurrence's
-   `TicketPackage.package_name`.
+   `TicketPackage.package_name`; and
+7. for a multi-track occurrence, it is attributed to the codestream of the
+   occurrence's track ([Advisory Attribution](#advisory-attribution)).
 
 The presence of a CVE reference alone is insufficient. Recommended, optional,
 feature, and other non-security advisories do not establish release. Retracted
@@ -119,11 +126,11 @@ Repository requests use the combined TLS trust store from `networking.md`.
 Product-repository downloads are anonymous. The detector never sends
 `IBS_USERNAME`, `IBS_SSH_PRIVATE_KEY`, a signature derived from it, an IBS API
 session cookie, an `Authorization` header, or another credential to the
-configured base or to a redirect target. The track and GA evidence use a
-separate `IBSClient` instance, which authenticates only to the `IBS_API_URL`
-origin (`../integrations/ibs-integration.md`, Origins and Authentication); the
-download client and the IBS API client share no credential, cookie, or
-connection.
+configured base or to a redirect target. Advisory Attribution and the track
+and GA evidence use a separate `IBSClient` instance, which authenticates only
+to the `IBS_API_URL` origin (`../integrations/ibs-integration.md`, Origins and
+Authentication); the download client and the IBS API client share no
+credential, cookie, or connection.
 
 ### Repository qualification and URL construction
 
@@ -205,6 +212,15 @@ Repository outcomes affect traversal as follows:
 When every current and historical repository completes without a match, the
 advisory evidence of the occurrence is a complete no-match and the occurrence
 continues with [Track Release Evidence](#track-release-evidence).
+
+For a [multi-track occurrence](#advisory-attribution), an advisory that names
+the Ticket CVE and the package is only a **candidate advisory** until it is
+attributed. A repository that holds candidate advisories therefore does not
+stop the traversal: the candidates of every repository are collected, in
+traversal order, up to the end of the traversal or the first incomplete
+repository. An occurrence without a candidate has the outcome that the table
+gives it. The outcome of one with candidates follows from
+[Advisory Attribution](#advisory-attribution).
 
 An absent repository or updateinfo entry is not interpreted as Product
 lifecycle, deprecation, or access-policy evidence.
@@ -400,8 +416,9 @@ later than the updateinfo `timestamp` from the accepted repomd snapshot.
 Malformed or out-of-range issued time invalidates that advisory only.
 
 For one occurrence in the first successfully matching repository, select the
-earliest issued time among all matching authoritative advisories. If more than
-one advisory has that time, use the lexically smallest advisory ID as the audit
+earliest issued time among all matching authoritative advisories; for a
+multi-track occurrence, only an attributed advisory matches. If more than one
+advisory has that time, use the lexically smallest advisory ID as the audit
 context. The selected value is deterministic within the accepted repository
 snapshot. It is not claimed to be the globally earliest publication across
 repositories not scanned after the occurrence matched.
@@ -441,11 +458,64 @@ exact, case-sensitive equality with the occurrence's
 ambiguous source metadata invalidates that advisory and produces no mutation.
 
 One advisory may match multiple represented source-package occurrences, and
-each is evaluated independently. Several NVRs for one source name collapse to
-one source-name match. Title matching, binary-prefix matching, longest-name
-selection, and `primary.xml` fallback are not used. The contract intentionally
-prefers a visible, retryable false negative over an irreversible false-positive
-release mutation.
+each is evaluated independently. Several source entries of one source name are
+one source-name match; [Advisory Attribution](#advisory-attribution) compares
+the file name of each of them. Title matching, binary-prefix matching,
+longest-name selection, and `primary.xml` fallback are not used. The contract
+intentionally prefers a visible, retryable false negative over an irreversible
+false-positive release mutation.
+
+## Advisory Attribution
+
+A Product can ship two versions of one source package at the same time, each
+built from its own IBS codestream and each delivering different RPMs. Its
+repositories then hold separate advisories for the two versions, which can
+name the same CVE at different times, or only one of which names it. The
+source package name does not tell them apart; the source RPM does, because the
+codestream that built it released it.
+
+An occurrence is a **multi-track occurrence** when its `TicketPackage` has
+another track with `workflow_type = ibs` that has an occurrence of the same
+Product. Every such sibling counts, whatever its exclusion, affectedness,
+delivery status, Product lifecycle, or release evidence. A sibling below a Git
+track does not count.
+
+Only the candidate advisories of a multi-track occurrence ([Repository
+Traversal](#repository-traversal)) are attributed. The name match decides
+every other occurrence without an IBS request: with one track there is one
+version to release, and an advisory of an earlier codestream is still the fix
+that the Product received (Accepted Limitations, Moved package).
+
+Each source entry of an advisory whose `name` is the package has a **source RPM
+file name**: its validated `src` value without the `src/` or `nosrc/` prefix. A
+candidate advisory is **attributed** to the codestream `C` of the occurrence's
+track when at least one of these file names is, by exact, case-sensitive
+equality, one of the source RPMs of the release revisions of the package in `C`
+([Release Revisions](#release-revisions)). File names are compared whole; the
+version and release are never parsed or compared separately, and the codestream
+is never inferred from a release number. An advisory that names source RPMs of
+both codestreams is attributed to both.
+
+1. The attribution belongs to the IBS evaluation of the occurrence's track
+   source, at the place that [Track Source](#track-source), steps 3 and 4,
+   gives it: before the test for the Ticket CVE in the current source, because
+   an attributed advisory is evidence even when that source does not reference
+   the CVE.
+2. In the first repository, in traversal order, that holds an attributed
+   candidate advisory, the occurrence records `advisory` evidence from the
+   attributed ones under [Issued time](#issued-time). An incomplete repository
+   later in the traversal order does not matter.
+3. When no candidate is attributed and an incomplete repository stopped the
+   traversal, the occurrence fails with the reason category of that repository,
+   without an evaluation of its track and GA evidence.
+4. When no candidate is attributed and the traversal was complete, the advisory
+   evidence is a complete no-match, and the occurrence continues with
+   [Track Source](#track-source) like any other.
+
+An incomplete IBS result that the attribution requires fails the occurrence
+for this invocation with the reason category of that result, also when an
+incomplete repository stopped its traversal. The package name alone never
+replaces it, because recorded evidence is irreversible.
 
 ## Track Release Evidence
 
@@ -461,11 +531,13 @@ later release.
 
 The track and GA evidence apply only to an occurrence whose advisory evidence
 completed without a match (Release Evidence). The detector groups these
-occurrences by **track source**: the IBS project of the parent
-`TicketPackageTrack.reference` (the codestream, `C` below) and the parent
-`TicketPackage.package_name` (the logical package, `L`). Occurrences of
-several Tickets and Products can share one track source and its IBS evidence;
-each keeps its own Ticket CVE (`X`), Product, and outcome.
+occurrences, and the multi-track occurrences whose candidate advisories are to
+be attributed ([Advisory Attribution](#advisory-attribution)), by **track
+source**: the IBS project of the parent `TicketPackageTrack.reference` (the
+codestream, `C` below) and the parent `TicketPackage.package_name` (the
+logical package, `L`). Occurrences of several Tickets and Products can share
+one track source and its IBS evidence; each keeps its own Ticket CVE (`X`),
+Product, and outcome.
 
 The **Product repositories** of an occurrence are the qualified names
 (Repository qualification and URL construction) of every current and retained
@@ -482,9 +554,9 @@ IBS Evidence). With `orev=0`, every reference of the state is `added`.
 
 ### IBS Operations
 
-The track and GA evidence use these read-only `IBSClient` operations
-(`../integrations/ibs-integration.md`, Key API Operations), each authenticated
-to `IBS_API_URL`:
+Advisory Attribution and the track and GA evidence use these read-only
+`IBSClient` operations (`../integrations/ibs-integration.md`, Key API
+Operations), each authenticated to `IBS_API_URL`:
 
 | Operation | Purpose | Reused within one invocation per |
 |---|---|---|
@@ -495,7 +567,7 @@ to `IBS_API_URL`:
 | Request Point Detail | A request of the history that the collection does not contain | Request number |
 | Project Metadata | The GA project of a codestream, and whether a project is locked | Project |
 | Project Source Info of the GA project | Whether `L` is a self-contained package of the GA project | GA project |
-| Build Result Source Packages of the release packages of `L` in `C` | The source RPMs of every release revision, for [Product GA Evidence](#product-ga-evidence) | Track source |
+| Build Result Source Packages of the release packages of `L` in `C` | The source RPMs of every release revision, for [Product GA Evidence](#product-ga-evidence) and [Advisory Attribution](#advisory-attribution) | Track source |
 
 The implementation may partition the source-info request of a codestream into
 several requests, because IBS rejects an overlong request URL with HTTP 414
@@ -525,14 +597,19 @@ incomplete.
    Structured Logs).
 2. Read the source info of `L` in `C`. A failed package result fails every
    occurrence of the track source.
-3. When the valid result has an origin project, `L` is not a package of `C`: `C`
-   inherits it through its project link and has made no release of it. If the
-   origin project is the GA project of `C` (Codestream GA Evidence), each
-   occurrence is decided by Codestream GA Evidence alone; otherwise each
-   completes without evidence.
-4. Otherwise `L` is a package of `C`. An occurrence whose `X` is not present in
-   the current expanded `srcmd5` of `L` completes without evidence: the track
-   does not contain the fix now.
+3. When the valid result has an origin project, `L` is not a package of `C`:
+   `C` inherits it through its project link and has made no release of it, so
+   no candidate advisory is attributed ([Advisory
+   Attribution](#advisory-attribution), steps 3 and 4). For the occurrences
+   that continue: if the origin project is the GA project of `C` (Codestream
+   GA Evidence), each occurrence is decided by Codestream GA Evidence alone;
+   otherwise each completes without evidence.
+4. Otherwise `L` is a package of `C`. When an occurrence has candidate
+   advisories, read the complete source history of `L` in `C`, the release
+   request collection, and the source RPMs of every release revision, and apply
+   [Advisory Attribution](#advisory-attribution). Of the occurrences that
+   continue, one whose `X` is not present in the current expanded `srcmd5` of
+   `L` completes without evidence: the track does not contain the fix now.
 5. For every other occurrence, read the complete source history of `L` in `C`
    and the release request collection of the track source, determine the
    pool builds of each occurrence whose Product has a pool repository
@@ -560,8 +637,9 @@ revision before the request becomes `accepted`, so the evaluation is
 incomplete and a later run decides. A request with an **unresolved** action
 for `L` in `C` under the same section, or whose point detail is incomplete,
 also makes the evaluation incomplete. Classifying `J` needs every revision
-that carries a request number, so such an incomplete result fails every
-occurrence of the track source that reaches the Track Release Decision.
+that carries a request number, and attributing an advisory every release
+package, so such an incomplete result fails every occurrence of the track
+source that reaches the Track Release Decision or has candidate advisories.
 Several revisions can carry one request number; each is a release revision of
 that request.
 
@@ -585,9 +663,10 @@ Packages): one file per build, named with the build's version and release, for
 example `fictional-package-1.2.3-150400.3.7.1.src.rpm`. Revisions that carry
 one request number share its release package. A release package that IBS no
 longer knows, or whose build results list no source RPM, has no source RPMs,
-so no pool can be matched with its build. A source RPM file name that the
-build results list for two release packages is a source RPM of neither. Only
-[Product GA Evidence](#product-ga-evidence) reads the source RPMs.
+so no pool or advisory can be matched with its build. A source RPM file name
+that the build results list for two release packages is a source RPM of
+neither. Only [Product GA Evidence](#product-ga-evidence) and
+[Advisory Attribution](#advisory-attribution) read the source RPMs.
 
 ### Track Release Decision
 
@@ -775,7 +854,7 @@ pool failure never emits `ibs_product_release_track_source_failed`.
 
 | IBS result | Effect |
 |---|---|
-| Every result that the decision of an occurrence requires is complete | The occurrence records its evidence or completes without evidence as above |
+| Every result that the attribution of its advisories or the decision of an occurrence requires is complete | The occurrence records its evidence or completes without evidence as above |
 | A required result is incomplete: a transport failure, timeout, HTTP error, `IBSResponseDataError`, incomplete `RequestEvidenceResult`, `IBSCredentialsNotConfiguredError`, or `IBSAuthenticationError`, except a build-result HTTP 404, which [IBS Operations](#ibs-operations) resolves per release package | The occurrence fails for this invocation; no other evidence replaces the missing result |
 | A required pool examination fails ([Pool Examination](#pool-examination)) with any repository failure of [Repository Traversal](#repository-traversal) | The occurrence fails for this invocation with the repository's reason category; no other evidence replaces the missing result |
 | The track source is outside the `SUSE:` namespace or not a valid identity (Track Source, step 1) | The occurrence fails for this invocation without an IBS request |
@@ -810,6 +889,16 @@ the scope, while one that fails in step 3 repeats that examination on every
 run until it records evidence. A track source whose occurrences complete
 without evidence repeats only its constant cost on later runs.
 
+A track source with an occurrence that has candidate advisories costs its
+source-history, collection, and build-result requests on every run until that
+occurrence records evidence, also when the current source does not contain the
+Ticket CVE. By the request times of two complete detector runs on 2026-12-23,
+that is about 2 to 4 seconds per track source, most of it for the build
+results. A multi-track occurrence can also need the repositories after the
+first one that names its package, where the traversal of another occurrence
+stops; each is still examined once per invocation. No other occurrence adds a
+request for its advisories.
+
 No IBS response, parsed document, or result is retained across invocations.
 
 ### Accepted Limitations
@@ -828,8 +917,8 @@ No IBS response, parsed document, or result is retained across invocations.
   service pack, the track source has no evidence, although releases of that
   other codestream may reach the Product.
 - **Removed reference.** When the current source of `L` in `C` no longer
-  contains the Ticket CVE, the track source has no evidence, although a
-  Product's last build may still carry the fix.
+  contains the Ticket CVE, the track source has no track or GA evidence,
+  although a Product's last build may still carry the fix.
 - **Package topology.** The track evidence relies on package resolution, which
   placed the Product below `C` (`package-model.md`, SMELT Query for Package
   Resolution): the build of `L` that a release of `C` publishes to the
@@ -882,6 +971,25 @@ No IBS response, parsed document, or result is retained across invocations.
   package are an exception: a release package that IBS no longer knows, or
   whose build results list no source RPM, contributes no source RPM (GA builds
   outside the releases of `C`).
+- **Moved package.** SMELT can move a package of a Product to another
+  codestream, for example with a version bump, so that the Product has one
+  track, of the new codestream, while its repositories keep the advisories of
+  the earlier one. Such an occurrence is not a multi-track occurrence: it
+  records the earlier codestream's advisory and its time, because the Product
+  has had the fix since then. When the Product has occurrences below the
+  tracks of both codestreams, because its package was resolved before and
+  after the move, each records only its own advisories; the occurrence of the
+  new codestream goes on to the IBS evidence and may record a later time or
+  none.
+- **Advisory of neither track.** An advisory whose source RPM no codestream of
+  a multi-track occurrence released, because a third codestream built it, or
+  whose release package has no source RPMs ([Release
+  Revisions](#release-revisions)), is attributed to none of its tracks. The
+  occurrences go on to the IBS evidence and may record a later time or none.
+- **Sibling added later.** Recorded evidence is never reconsidered. An
+  occurrence that recorded an advisory of the other version while it was the
+  only one of its Product, before package resolution added the sibling
+  occurrence, keeps it.
 - **Time.** A `track_release` time is the acceptance time of the release that
   delivered the fix to the Product's own repositories. The Product may have had
   the fix earlier through other repositories. `product_ga` and `codestream_ga`
@@ -930,13 +1038,15 @@ evaluation stages:
 1. **Advisory stage.** The repository I/O, decompression, parsing, and
    candidate selection of every selected occurrence complete before any Ticket
    lock. Each occurrence with an advisory match is then an independent
-   transaction.
+   transaction. A multi-track occurrence with candidate advisories has no
+   match yet and goes on to the IBS stage with them.
 2. **IBS stage.** The occurrences whose advisory evidence completed without a
-   match are evaluated one track source at a time, in ascending code-point
-   order of codestream and then package name. The IBS I/O and pool
-   examinations of one track source complete before the transactions of its
-   occurrences that established evidence, and those transactions complete
-   before the IBS I/O of the next track source begins.
+   match, and the multi-track occurrences with candidate advisories, are
+   evaluated one track source at a time, in ascending code-point order of
+   codestream and then package name. The IBS I/O and pool examinations of one
+   track source, including the attribution of advisories, complete before the
+   transactions of its occurrences that established evidence, and those
+   transactions complete before the IBS I/O of the next track source begins.
 
 The outcomes of one track source therefore persist even when a later track
 source fails or the run ends at its time limit (Fetcher: Algorithm). Each
@@ -947,7 +1057,10 @@ transaction:
 2. verify its Ticket, CVE, package, Product, and IBS workflow scope still match
    the selected evidence;
 3. if `release_evidence` is already non-NULL, return a concurrent/idempotent
-   no-op;
+   no-op; otherwise, for `advisory` evidence that was not attributed, verify
+   that the occurrence is still not a multi-track occurrence: a sibling
+   occurrence below another IBS track added since the selection changes the
+   scope ([Advisory Attribution](#advisory-attribution));
 4. otherwise call `package_service.record_product_release()` with the complete
    semantic locator and the evidence: for `advisory`, the selected UTC issued
    time and advisory ID; for `track_release`, the acceptance time and request
@@ -1055,11 +1168,13 @@ validation.
 3. Advisory stage: reconcile occurrences under the shared repository,
    metadata, advisory, source-match, and per-occurrence transaction contracts
    above, reusing each validated repository result within the invocation.
-   Commit or roll back each matching occurrence independently.
+   Commit or roll back each matching occurrence independently, and collect the
+   candidate advisories of multi-track occurrences.
 4. IBS stage: create one `IBSClient` for the invocation and evaluate the
-   occurrences whose advisory evidence completed without a match, one track
-   source at a time ([Local mutation and
-   concurrency](#local-mutation-and-concurrency)), under
+   occurrences whose advisory evidence completed without a match, and the
+   multi-track occurrences with candidate advisories, one track source at a
+   time ([Local mutation and concurrency](#local-mutation-and-concurrency)),
+   under [Advisory Attribution](#advisory-attribution) and
    [Track Release Evidence](#track-release-evidence). Pool examinations use
    the anonymous repository download boundary of the advisory stage, never the
    `IBSClient`. Commit or roll back each occurrence that established evidence
@@ -1160,15 +1275,20 @@ selected occurrence at most once, regardless of HTTP retry count, validation
 stage, or how many of its repositories or IBS requests were attempted. An
 occurrence that fails because of a pool examination logs
 `ibs_product_release_occurrence_failed` with that pool as its `repository`.
+A failed update repository counts a multi-track occurrence whose traversal it
+stopped even when an attributed advisory of an earlier repository then decides
+that occurrence, because the repository event precedes the attribution.
 
-`IBSCredentialsNotConfiguredError` and `IBSAuthenticationError` are failures of
-the IBS result that raised them: they fail the occurrences whose decision
+`IBSCredentialsNotConfiguredError` and `IBSAuthenticationError` are failures
+of the IBS result that raised them: they fail the occurrences whose decision
 requires that result, with the bounded reason categories `ibs_credentials` and
 the authentication reason (`unsupported_challenge` or `signature_rejected`).
-They never fail an occurrence that its advisory evidence already decided, and
-they are not negative observations. When the IBS API credentials are not
-configured, every occurrence that reaches the IBS stage fails without an HTTP
-request until an operator configures them (`docs/configuration.md`, IBS).
+They never fail an occurrence that the advisory stage already decided, and
+they are not negative observations; a multi-track occurrence with candidate
+advisories is decided only by its attribution. When the IBS API credentials
+are not configured, every occurrence that reaches the IBS stage fails without
+an HTTP request until an operator configures them (`docs/configuration.md`,
+IBS).
 
 If candidate enumeration fails, the fetcher raises `FetcherError` with the
 sanitized public message `"Failed to enumerate IBS Product release candidates"`.
@@ -1201,14 +1321,31 @@ Implementation tests must cover:
 
 - exact active-Ticket, Ticket-CVE, without-release-evidence, and IBS-workflow
   selection, including excluded, EOL, ineligible, and final-track occurrences;
-- the evidence order: an advisory match without IBS requests, IBS evaluation
-  only after a complete advisory no-match, no IBS evaluation after an
-  incomplete repository, and advisory precedence over an earlier track
+- the evidence order: an advisory match of an occurrence that is not a
+  multi-track occurrence without IBS requests, IBS evaluation only after a
+  complete advisory no-match, no evaluation of the track and GA evidence after
+  an incomplete repository, and advisory precedence over an earlier track
   release;
 - current-first and historical-fallback traversal, deterministic suffixless and
   architecture ordering, lexical tiebreakers, and per-occurrence stop behavior;
 - one advisory matching multiple represented source packages without sibling
   suppression;
+- the multi-track condition: a sibling below another IBS track, also an
+  excluded or released one, a sibling below a Git track, another Product, and
+  another package or Ticket;
+- advisory attribution: one repository with advisories of two source RPMs of
+  one package name, in both publication orders, with equal issued times, and
+  with only one of them naming the CVE; one advisory that names both source
+  RPMs; an advisory of neither codestream; a `nosrc` source RPM; attribution in
+  a later or historical repository; the earliest attributed advisory of the
+  first repository that has one; an attributed advisory whose CVE the current
+  source does not contain; a package inherited through the project link; an
+  unattributed occurrence that continues with the track and GA evidence; an
+  incomplete repository before and after an attributed advisory; every
+  incomplete IBS result that the attribution requires failing the occurrence
+  without evidence; and a release package without source RPMs;
+- a Product whose package moved to another codestream, with one track that
+  records the earlier codestream's advisory without an IBS request;
 - 404, no-updateinfo, no-match, 403, transport, timeout, and lower-priority
   suppression after an incomplete higher-priority repository;
 - base URL, repository name, artifact path, and the exact one-redirect policy,
@@ -1276,10 +1413,10 @@ Implementation tests must cover:
   of one request, a source RPM listed for two release packages matching
   neither, `G` emptied by a later release revision without source RPMs or
   that lost one to that rule and kept by an earlier one, Codestream GA
-  Evidence evaluated after `G` is emptied, no pool examination or build-result
-  request for a track source without a pool-bearing Product or without a
-  release revision, and no build-result request for one whose pools ship
-  nothing;
+  Evidence evaluated after `G` is emptied, no pool examination, and no
+  build-result request for pool builds, for a track source without a
+  pool-bearing Product or without a release revision, and no build-result
+  request for the pool builds of one whose pools ship nothing;
 - the build results: more than 100 release packages in several requests, a
   request naming several release packages and answering HTTP 404 repeated
   once per release package as separate delayed requests, a single-package
@@ -1303,7 +1440,8 @@ Implementation tests must cover:
   `IBSClient` per invocation closed on every outcome;
 - one independent transaction per occurrence, mutation/audit/reconciliation
   atomicity, rollback for pre-finalization failures, active-to-inactive races,
-  and concurrent first-write idempotency for every kind of evidence;
+  a sibling occurrence added between selection and the Ticket lock, and
+  concurrent first-write idempotency for every kind of evidence;
 - flush before commit; commit exception/ambiguity as a whole-invocation failure
   with no terminal/effect metric for that occurrence; and post-commit
   convergence publication with broker-operational absorption and
@@ -1456,6 +1594,32 @@ packages, and depth 5, and the largest ratio was about 11.5:1. Contract
 fixtures of the pool `repomd.xml` (gzip with `sha256` or `sha`, and zstd), of
 a reduced pool primary, and of the build results of release packages were
 retained.
+
+Sanitized read-only verification on 2026-12-23, against SMELT, the download
+front door, and the IBS API, established Advisory Attribution:
+
+- **Two versions of one package.** The SMELT maintained-package listing placed
+  3,652 pairs of a package and a Product below two or three IBS codestreams:
+  811 packages and 29 Products, most of them LTSS, SAP, Teradata, and Public
+  Cloud Products. No pair was below an IBS and a Git/SLFO codestream.
+- **Name match.** For 79 of these packages, in one repository of each of 27
+  Products, 3,930 combinations of a CVE, a Product, and a track had an
+  advisory that names the CVE and the package. The earliest one was of the
+  other codestream in 1,947: for 965 the track's codestream had no advisory of
+  its own that names the CVE, for 982 a later one.
+- **Source RPM.** Of 946 pairs of an advisory and a package, the source RPM of
+  937 was one of a release package of exactly one of the Product's
+  codestreams, and none of several. The other 9 were built by a codestream
+  that no longer delivers the package to the Product. The current source of
+  the codestream lacked the CVE that its own advisory names in 138 of 2,925
+  combinations.
+- **Detector.** With live advisories and IBS documents, the detector's code
+  attributed each advisory of three packages, each shipped in two versions by
+  one Product, to the codestream that built the source RPM it names, and
+  recorded nothing for the version whose advisories do not name the CVE.
+  Contract fixtures of the two advisories of one such Product and of the build
+  results of the two release packages were retained. The dedicated IBS account
+  was not used in this verification.
 
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a

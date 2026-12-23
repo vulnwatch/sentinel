@@ -659,8 +659,10 @@ Product-level release is confirmed independently by
 that records `track_release`, `product_ga`, or `codestream_ga`:
 
 - `advisory`: a validated stable security advisory in one of the Product's
-  repositories names the Ticket CVE and the occurrence's source package;
-  `released_at` is its issued time.
+  repositories names the Ticket CVE and the occurrence's source package, and,
+  when the Product has the package below several IBS tracks of the Ticket, a
+  source RPM that the occurrence's codestream released; `released_at` is its
+  issued time.
 - `track_release`: a release of the occurrence's IBS track that carries the
   Ticket CVE reached one of the Product's repositories; `released_at` is the
   acceptance time of the delivering release request.

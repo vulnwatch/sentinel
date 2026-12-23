@@ -1,0 +1,137 @@
+<resultlist state="6623a4929d5e47af2695f042da606e33">
+  <result project="SUSE:SLE-12-SP3:Update" repository="standard" arch="i586" code="published" state="published">
+    <binarylist package="gnutls.83202">
+      <binary filename="_buildenv" size="73481" mtime="1783594942" />
+      <binary filename="_statistics" size="1399" mtime="1783594942" />
+      <binary filename="gnutls-3.3.27-3.21.1.i586.rpm" size="600848" mtime="1783965072" />
+      <binary filename="gnutls-3.3.27-3.21.1.src.rpm" size="6625162" mtime="1783965072" />
+      <binary filename="gnutls-debuginfo-3.3.27-3.21.1.i586.rpm" size="621269" mtime="1783965072" />
+      <binary filename="gnutls-debugsource-3.3.27-3.21.1.i586.rpm" size="932557" mtime="1783965072" />
+      <binary filename="libgnutls-devel-3.3.27-3.21.1.i586.rpm" size="3750235" mtime="1783965073" />
+      <binary filename="libgnutls-devel-32bit-3.3.27-3.21.1.x86_64.rpm" size="104488" mtime="1783965073" />
+      <binary filename="libgnutls-openssl-devel-3.3.27-3.21.1.i586.rpm" size="106799" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-3.3.27-3.21.1.i586.rpm" size="118641" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-debuginfo-3.3.27-3.21.1.i586.rpm" size="139605" mtime="1783965073" />
+      <binary filename="libgnutls28-3.3.27-3.21.1.i586.rpm" size="496794" mtime="1783965073" />
+      <binary filename="libgnutls28-32bit-3.3.27-3.21.1.x86_64.rpm" size="496988" mtime="1783965073" />
+      <binary filename="libgnutls28-debuginfo-3.3.27-3.21.1.i586.rpm" size="1085539" mtime="1783965074" />
+      <binary filename="libgnutls28-debuginfo-32bit-3.3.27-3.21.1.x86_64.rpm" size="1086483" mtime="1783965074" />
+      <binary filename="libgnutlsxx-devel-3.3.27-3.21.1.i586.rpm" size="106826" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-3.3.27-3.21.1.i586.rpm" size="118882" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-debuginfo-3.3.27-3.21.1.i586.rpm" size="137502" mtime="1783965074" />
+      <binary filename="rpmlint.log" size="180" mtime="1783594940" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-12-SP3:Update" repository="standard" arch="x86_64" code="published" state="published">
+    <binarylist package="gnutls.83202">
+      <binary filename="::import::i586::libgnutls-devel-32bit-3.3.27-3.21.1.x86_64.rpm" size="104488" mtime="1783965073" />
+      <binary filename="::import::i586::libgnutls28-32bit-3.3.27-3.21.1.x86_64.rpm" size="496988" mtime="1783965073" />
+      <binary filename="::import::i586::libgnutls28-debuginfo-32bit-3.3.27-3.21.1.x86_64.rpm" size="1086483" mtime="1783965074" />
+      <binary filename="_buildenv" size="74117" mtime="1783595064" />
+      <binary filename="_statistics" size="1399" mtime="1783595064" />
+      <binary filename="gnutls-3.3.27-3.21.1.src.rpm" size="6625166" mtime="1783965072" />
+      <binary filename="gnutls-3.3.27-3.21.1.x86_64.rpm" size="614381" mtime="1783965072" />
+      <binary filename="gnutls-debuginfo-3.3.27-3.21.1.x86_64.rpm" size="642104" mtime="1783965072" />
+      <binary filename="gnutls-debugsource-3.3.27-3.21.1.x86_64.rpm" size="940009" mtime="1783965072" />
+      <binary filename="libgnutls-devel-3.3.27-3.21.1.x86_64.rpm" size="3751547" mtime="1783965073" />
+      <binary filename="libgnutls-openssl-devel-3.3.27-3.21.1.x86_64.rpm" size="106791" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-3.3.27-3.21.1.x86_64.rpm" size="118527" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-debuginfo-3.3.27-3.21.1.x86_64.rpm" size="141146" mtime="1783965073" />
+      <binary filename="libgnutls28-3.3.27-3.21.1.x86_64.rpm" size="535376" mtime="1783965073" />
+      <binary filename="libgnutls28-debuginfo-3.3.27-3.21.1.x86_64.rpm" size="1218550" mtime="1783965073" />
+      <binary filename="libgnutlsxx-devel-3.3.27-3.21.1.x86_64.rpm" size="106811" mtime="1783965073" />
+      <binary filename="libgnutlsxx28-3.3.27-3.21.1.x86_64.rpm" size="118398" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-debuginfo-3.3.27-3.21.1.x86_64.rpm" size="140391" mtime="1783965074" />
+      <binary filename="rpmlint.log" size="182" mtime="1783595063" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-12-SP3:Update" repository="standard" arch="s390" code="published" state="published">
+    <binarylist package="gnutls.83202">
+      <binary filename="_buildenv" size="72113" mtime="1783595062" />
+      <binary filename="_statistics" size="1459" mtime="1783595062" />
+      <binary filename="gnutls-3.3.27-3.21.1.s390.rpm" size="601165" mtime="1783965072" />
+      <binary filename="gnutls-3.3.27-3.21.1.src.rpm" size="6625146" mtime="1783965072" />
+      <binary filename="gnutls-debuginfo-3.3.27-3.21.1.s390.rpm" size="565553" mtime="1783965072" />
+      <binary filename="gnutls-debugsource-3.3.27-3.21.1.s390.rpm" size="898096" mtime="1783965073" />
+      <binary filename="libgnutls-devel-3.3.27-3.21.1.s390.rpm" size="3749918" mtime="1783965073" />
+      <binary filename="libgnutls-devel-32bit-3.3.27-3.21.1.s390x.rpm" size="104468" mtime="1783965073" />
+      <binary filename="libgnutls-openssl-devel-3.3.27-3.21.1.s390.rpm" size="106782" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-3.3.27-3.21.1.s390.rpm" size="117816" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-debuginfo-3.3.27-3.21.1.s390.rpm" size="138611" mtime="1783965073" />
+      <binary filename="libgnutls28-3.3.27-3.21.1.s390.rpm" size="465091" mtime="1783965073" />
+      <binary filename="libgnutls28-32bit-3.3.27-3.21.1.s390x.rpm" size="465242" mtime="1783965074" />
+      <binary filename="libgnutls28-debuginfo-3.3.27-3.21.1.s390.rpm" size="1023371" mtime="1783965074" />
+      <binary filename="libgnutls28-debuginfo-32bit-3.3.27-3.21.1.s390x.rpm" size="1024154" mtime="1783965074" />
+      <binary filename="libgnutlsxx-devel-3.3.27-3.21.1.s390.rpm" size="106808" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-3.3.27-3.21.1.s390.rpm" size="117966" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-debuginfo-3.3.27-3.21.1.s390.rpm" size="136071" mtime="1783965074" />
+      <binary filename="rpmlint.log" size="180" mtime="1783595058" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-12-SP3:Update" repository="standard" arch="s390x" code="published" state="published">
+    <binarylist package="gnutls.83202">
+      <binary filename="::import::s390::libgnutls-devel-32bit-3.3.27-3.21.1.s390x.rpm" size="104468" mtime="1783965073" />
+      <binary filename="::import::s390::libgnutls28-32bit-3.3.27-3.21.1.s390x.rpm" size="465242" mtime="1783965074" />
+      <binary filename="::import::s390::libgnutls28-debuginfo-32bit-3.3.27-3.21.1.s390x.rpm" size="1024154" mtime="1783965074" />
+      <binary filename="_buildenv" size="73459" mtime="1783595354" />
+      <binary filename="_statistics" size="1462" mtime="1783595354" />
+      <binary filename="gnutls-3.3.27-3.21.1.s390x.rpm" size="603825" mtime="1783965072" />
+      <binary filename="gnutls-3.3.27-3.21.1.src.rpm" size="6625162" mtime="1783965072" />
+      <binary filename="gnutls-debuginfo-3.3.27-3.21.1.s390x.rpm" size="585400" mtime="1783965072" />
+      <binary filename="gnutls-debugsource-3.3.27-3.21.1.s390x.rpm" size="898142" mtime="1783965073" />
+      <binary filename="libgnutls-devel-3.3.27-3.21.1.s390x.rpm" size="3750160" mtime="1783965073" />
+      <binary filename="libgnutls-openssl-devel-3.3.27-3.21.1.s390x.rpm" size="106791" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-3.3.27-3.21.1.s390x.rpm" size="118146" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-debuginfo-3.3.27-3.21.1.s390x.rpm" size="139627" mtime="1783965073" />
+      <binary filename="libgnutls28-3.3.27-3.21.1.s390x.rpm" size="470716" mtime="1783965073" />
+      <binary filename="libgnutls28-debuginfo-3.3.27-3.21.1.s390x.rpm" size="1056239" mtime="1783965073" />
+      <binary filename="libgnutlsxx-devel-3.3.27-3.21.1.s390x.rpm" size="106813" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-3.3.27-3.21.1.s390x.rpm" size="118238" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-debuginfo-3.3.27-3.21.1.s390x.rpm" size="136891" mtime="1783965074" />
+      <binary filename="rpmlint.log" size="181" mtime="1783595354" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-12-SP3:Update" repository="standard" arch="ppc64le" code="published" state="published">
+    <binarylist package="gnutls.83202">
+      <binary filename="_buildenv" size="73583" mtime="1783595589" />
+      <binary filename="_statistics" size="1350" mtime="1783595589" />
+      <binary filename="gnutls-3.3.27-3.21.1.ppc64le.rpm" size="610465" mtime="1783965072" />
+      <binary filename="gnutls-3.3.27-3.21.1.src.rpm" size="6625178" mtime="1783965072" />
+      <binary filename="gnutls-debuginfo-3.3.27-3.21.1.ppc64le.rpm" size="657026" mtime="1783965073" />
+      <binary filename="gnutls-debugsource-3.3.27-3.21.1.ppc64le.rpm" size="908002" mtime="1783965073" />
+      <binary filename="libgnutls-devel-3.3.27-3.21.1.ppc64le.rpm" size="3751415" mtime="1783965073" />
+      <binary filename="libgnutls-openssl-devel-3.3.27-3.21.1.ppc64le.rpm" size="106803" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-3.3.27-3.21.1.ppc64le.rpm" size="118792" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-debuginfo-3.3.27-3.21.1.ppc64le.rpm" size="142270" mtime="1783965073" />
+      <binary filename="libgnutls28-3.3.27-3.21.1.ppc64le.rpm" size="477220" mtime="1783965074" />
+      <binary filename="libgnutls28-debuginfo-3.3.27-3.21.1.ppc64le.rpm" size="1155470" mtime="1783965074" />
+      <binary filename="libgnutlsxx-devel-3.3.27-3.21.1.ppc64le.rpm" size="106826" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-3.3.27-3.21.1.ppc64le.rpm" size="118803" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-debuginfo-3.3.27-3.21.1.ppc64le.rpm" size="142476" mtime="1783965074" />
+      <binary filename="rpmlint.log" size="183" mtime="1783595588" />
+    </binarylist>
+  </result>
+  <result project="SUSE:SLE-12-SP3:Update" repository="standard" arch="aarch64" code="published" state="published">
+    <binarylist package="gnutls.83202">
+      <binary filename="_buildenv" size="71685" mtime="1783595194" />
+      <binary filename="_statistics" size="1396" mtime="1783595194" />
+      <binary filename="gnutls-3.3.27-3.21.1.aarch64.rpm" size="598377" mtime="1783965072" />
+      <binary filename="gnutls-3.3.27-3.21.1.src.rpm" size="6625173" mtime="1783965073" />
+      <binary filename="gnutls-debuginfo-3.3.27-3.21.1.aarch64.rpm" size="722357" mtime="1783965073" />
+      <binary filename="gnutls-debugsource-3.3.27-3.21.1.aarch64.rpm" size="906374" mtime="1783965073" />
+      <binary filename="libgnutls-devel-3.3.27-3.21.1.aarch64.rpm" size="3750381" mtime="1783965073" />
+      <binary filename="libgnutls-devel-64bit-3.3.27-3.21.1.aarch64_ilp32.rpm" size="104494" mtime="1783965073" />
+      <binary filename="libgnutls-openssl-devel-3.3.27-3.21.1.aarch64.rpm" size="106798" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-3.3.27-3.21.1.aarch64.rpm" size="117261" mtime="1783965073" />
+      <binary filename="libgnutls-openssl27-debuginfo-3.3.27-3.21.1.aarch64.rpm" size="142747" mtime="1783965074" />
+      <binary filename="libgnutls28-3.3.27-3.21.1.aarch64.rpm" size="445576" mtime="1783965074" />
+      <binary filename="libgnutls28-64bit-3.3.27-3.21.1.aarch64_ilp32.rpm" size="445406" mtime="1783965074" />
+      <binary filename="libgnutls28-debuginfo-3.3.27-3.21.1.aarch64.rpm" size="1222201" mtime="1783965074" />
+      <binary filename="libgnutls28-debuginfo-64bit-3.3.27-3.21.1.aarch64_ilp32.rpm" size="1222673" mtime="1783965074" />
+      <binary filename="libgnutlsxx-devel-3.3.27-3.21.1.aarch64.rpm" size="106821" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-3.3.27-3.21.1.aarch64.rpm" size="117193" mtime="1783965074" />
+      <binary filename="libgnutlsxx28-debuginfo-3.3.27-3.21.1.aarch64.rpm" size="141187" mtime="1783965075" />
+      <binary filename="rpmlint.log" size="183" mtime="1783595191" />
+    </binarylist>
+  </result>
+</resultlist>

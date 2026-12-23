@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<updates>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2923</id>
+    <title>Fictional title of SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2923</title>
+    <severity>moderate</severity>
+    <release>SUSE Updates SLE-SERVER 12-SP5-LTSS-Extended-Security x86 64</release>
+    <issued date="1783964980" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1263707" id="1263707" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1263710" id="1263710" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-5260" id="CVE-2026-5260" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-42011" id="CVE-2026-42011" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-42013" id="CVE-2026-42013" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="gnutls" epoch="0" version="3.4.17" release="8.26.1" arch="src" src="src/gnutls-3.4.17-8.26.1.src.rpm">
+          <filename>gnutls-3.4.17-8.26.1.src.rpm</filename>
+        </package>
+        <package name="libgnutls30" epoch="0" version="3.4.17" release="8.26.1" arch="x86_64" src="x86_64/libgnutls30-3.4.17-8.26.1.x86_64.rpm">
+          <filename>libgnutls30-3.4.17-8.26.1.x86_64.rpm</filename>
+        </package>
+        <package name="libgnutls30-32bit" epoch="0" version="3.4.17" release="8.26.1" arch="x86_64" src="x86_64/libgnutls30-32bit-3.4.17-8.26.1.x86_64.rpm">
+          <filename>libgnutls30-32bit-3.4.17-8.26.1.x86_64.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2924</id>
+    <title>Fictional title of SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2924</title>
+    <severity>moderate</severity>
+    <release>SUSE Updates SLE-SERVER 12-SP5-LTSS-Extended-Security x86 64</release>
+    <issued date="1783965079" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1263707" id="1263707" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1263710" id="1263710" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-5260" id="CVE-2026-5260" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-42011" id="CVE-2026-42011" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-42013" id="CVE-2026-42013" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="gnutls" epoch="0" version="3.3.27" release="3.21.1" arch="src" src="src/gnutls-3.3.27-3.21.1.src.rpm">
+          <filename>gnutls-3.3.27-3.21.1.src.rpm</filename>
+        </package>
+        <package name="gnutls" epoch="0" version="3.3.27" release="3.21.1" arch="x86_64" src="x86_64/gnutls-3.3.27-3.21.1.x86_64.rpm">
+          <filename>gnutls-3.3.27-3.21.1.x86_64.rpm</filename>
+        </package>
+        <package name="libgnutls-devel" epoch="0" version="3.3.27" release="3.21.1" arch="x86_64" src="x86_64/libgnutls-devel-3.3.27-3.21.1.x86_64.rpm">
+          <filename>libgnutls-devel-3.3.27-3.21.1.x86_64.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+</updates>

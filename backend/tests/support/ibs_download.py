@@ -29,7 +29,12 @@ Verification Status):
   `title` were replaced with fictional text; every advisory keeps at most
   three CVE and two other references and at most two binary packages per
   collection. IDs, issued times, references' type/id/href, and package
-  entries are retained: they are consumed public data. Because they are
+  entries are retained: they are consumed public data. `two_versions`
+  (`SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security:x86_64`, captured
+  on 2026-12-23) keeps the two advisories of the two `gnutls` versions that
+  the Product ships, from two codestreams, which name the same CVEs; its
+  source RPMs are those of `buildresult_two_versions_*` in
+  `tests/support/ibs_product_release_api.py`. Because they are
   trimmed, these documents do not match the checksums in the repomd
   fixtures; the fake server below builds consistent repomd documents.
 - `responses.json` records, per request, the status, media type,
@@ -94,6 +99,7 @@ REPOMD_FIXTURES: Final = (
     "espos_no_updateinfo",
     "source_no_updateinfo",
     "legacy_sha1",
+    "two_versions",
 )
 REPOMD_WITH_UPDATEINFO: Final = (
     "current",
@@ -102,8 +108,15 @@ REPOMD_WITH_UPDATEINFO: Final = (
     "architecture",
     "ltss",
     "legacy_sha1",
+    "two_versions",
 )
-UPDATEINFO_FIXTURES: Final = ("current", "suffixless", "ltss", "legacy_sha1")
+UPDATEINFO_FIXTURES: Final = (
+    "current",
+    "suffixless",
+    "ltss",
+    "legacy_sha1",
+    "two_versions",
+)
 
 TEST_BASE_URL: Final = "https://download.example.test/ibs"
 """A fictional, validated `IBS_DOWNLOAD_BASE_URL`."""
@@ -467,6 +480,7 @@ def candidate(
     historical: Iterable[str] = (),
     package_name: str = DEFAULT_PACKAGE,
     cve_id: str = DEFAULT_CVE,
+    multi_track: bool = False,
 ) -> ProductOccurrenceCandidate:
     """One Product occurrence with a fresh occurrence ID."""
     return ProductOccurrenceCandidate(
@@ -475,6 +489,7 @@ def candidate(
         package_name=package_name,
         current_repositories=tuple(current),
         historical_repositories=tuple(historical),
+        multi_track=multi_track,
     )
 
 
