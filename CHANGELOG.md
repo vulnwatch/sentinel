@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.35.1](https://github.com/vulnwatch/sentinel/compare/v0.35.0...v0.35.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* attribute advisories to the codestream that built them ([#1527](https://github.com/vulnwatch/sentinel/issues/1527)) ([4b0cee0](https://github.com/vulnwatch/sentinel/commit/4b0cee035e16f580baa77abd3375f5c905c96f34)), closes [#1526](https://github.com/vulnwatch/sentinel/issues/1526)
+* record consumer_ready before captured messages ([#1525](https://github.com/vulnwatch/sentinel/issues/1525)) ([3efe837](https://github.com/vulnwatch/sentinel/commit/3efe8371d9bcdb67203068cf44f4ced952339740)), closes [#1524](https://github.com/vulnwatch/sentinel/issues/1524)
+
+
+### Dependencies
+
+* **deps:** Lock file maintenance ([#1518](https://github.com/vulnwatch/sentinel/issues/1518)) ([b8f5d29](https://github.com/vulnwatch/sentinel/commit/b8f5d2916d692f87d27f002fc9a0e5243615f3cb))
+* **deps:** Update python minor and patch dependencies ([#1494](https://github.com/vulnwatch/sentinel/issues/1494)) ([3025eda](https://github.com/vulnwatch/sentinel/commit/3025eda67e839ac564a4f6f5df40a1a599fa54c3))
+* **deps:** Update python minor and patch dependencies ([#1511](https://github.com/vulnwatch/sentinel/issues/1511)) ([6b2e3a9](https://github.com/vulnwatch/sentinel/commit/6b2e3a9f7b977bf2af090fd1413b8b873597463e))
+* **deps:** Update python minor and patch dependencies ([#1516](https://github.com/vulnwatch/sentinel/issues/1516)) ([22e337d](https://github.com/vulnwatch/sentinel/commit/22e337d0dbef404e0ac20b3371ea99c9b2c97271))
+* **deps:** Update python:3.15-slim Docker digest to 614f360 ([#1514](https://github.com/vulnwatch/sentinel/issues/1514)) ([cdc4970](https://github.com/vulnwatch/sentinel/commit/cdc4970a5b863f90c1a46f5053857efe9cd42af5))
+
 ## [0.35.0](https://github.com/vulnwatch/sentinel/compare/v0.34.0...v0.35.0) (2026-12-16)
 
 
