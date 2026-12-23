@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<repomd xmlns="http://linux.duke.edu/metadata/repo" xmlns:rpm="http://linux.duke.edu/metadata/rpm">
+  <revision>1797947779</revision>
+  <tags>
+    <repo>obsrepository://build.suse.de/SUSE:Updates:SLE-SERVER:12-SP5-LTSS-Extended-Security:x86_64/update</repo>
+    <repo>obsbuildid:1724847837</repo>
+  </tags>
+  <data type="primary">
+    <checksum type="sha256">96bd48e35ac34e1488251024beaff475f8fd28bc6a98d03d24f2b9fb0222e3f4</checksum>
+    <open-checksum type="sha256">7035d59860ee2b92881881ad4b76478d2d3f30ea036f9651511693f3532f2157</open-checksum>
+    <location href="repodata/96bd48e35ac34e1488251024beaff475f8fd28bc6a98d03d24f2b9fb0222e3f4-primary.xml.gz"/>
+    <timestamp>1797947779</timestamp>
+    <size>13508814</size>
+    <open-size>103705656</open-size>
+  </data>
+  <data type="filelists">
+    <checksum type="sha256">579479b70bd14bd6354f9669bbab8c95539b2d870a4aed34f57fa35603efe311</checksum>
+    <open-checksum type="sha256">1e3487ba315b81c25974cba9a4d9a6f5e5a67d8ea4fbfb7fcb68ae0f309c4697</open-checksum>
+    <location href="repodata/579479b70bd14bd6354f9669bbab8c95539b2d870a4aed34f57fa35603efe311-filelists.xml.gz"/>
+    <timestamp>1797947779</timestamp>
+    <size>18777585</size>
+    <open-size>272487500</open-size>
+  </data>
+  <data type="other">
+    <checksum type="sha256">e2278cedbfaaad724fb9e2a6c08c9a969a3bcdc60ad9ff62ec1f012f585d45a7</checksum>
+    <open-checksum type="sha256">692837d9c1dfdbbdb27e59a7cceb0e2c8f140c60f36f383d8ace689e0b2e557f</open-checksum>
+    <location href="repodata/e2278cedbfaaad724fb9e2a6c08c9a969a3bcdc60ad9ff62ec1f012f585d45a7-other.xml.gz"/>
+    <timestamp>1797947779</timestamp>
+    <size>12096740</size>
+    <open-size>87799992</open-size>
+  </data>
+  <data type="deltainfo">
+    <checksum type="sha256">16c5caa4731e82f35f7a6ed12f0c28686251db19a088efbe7ae828b47b290bba</checksum>
+    <open-checksum type="sha256">957884916dba6ff8e54de49a5858ff2e81bc5e34d3aadd405b805fdbdc017140</open-checksum>
+    <location href="repodata/16c5caa4731e82f35f7a6ed12f0c28686251db19a088efbe7ae828b47b290bba-deltainfo.xml.gz"/>
+    <timestamp>1797947785</timestamp>
+    <size>156679</size>
+    <open-size>785360</open-size>
+  </data>
+  <data type="susedata">
+    <checksum type="sha256">535a8da3a6dcf32352a8301fd6c1cce9b1429c94292664b1457f093574b0fd1a</checksum>
+    <open-checksum type="sha256">fc5c781a36be831593694b140529088ec105ce8a32d17d06c9dca269ecc1fbef</open-checksum>
+    <location href="repodata/535a8da3a6dcf32352a8301fd6c1cce9b1429c94292664b1457f093574b0fd1a-susedata.xml.gz"/>
+    <timestamp>1797947787</timestamp>
+    <size>965921</size>
+    <open-size>3725416</open-size>
+  </data>
+  <data type="updateinfo">
+    <checksum type="sha256">317b33bf4856dd8dd0c83c2db4e84cd9857fa93b79d58a4ccc346bc3163768e9</checksum>
+    <open-checksum type="sha256">348f2b6e861cbdcbda01b7b7b4099e97489a3845972348f555a2e7e438a59c57</open-checksum>
+    <location href="repodata/317b33bf4856dd8dd0c83c2db4e84cd9857fa93b79d58a4ccc346bc3163768e9-updateinfo.xml.gz"/>
+    <timestamp>1797947780</timestamp>
+    <size>892576</size>
+    <open-size>6380027</open-size>
+  </data>
+</repomd>

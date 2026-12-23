@@ -536,7 +536,8 @@ that a Product's GA pool ships, or the codestream's GA project.
   fields, and the source RPM file names of the `primary.xml.gz` of Product pool
   repositories, and, through the API, project metadata, codestream source
   history, the accepted release requests of a package into a codestream, and
-  the source RPMs of their release packages' builds
+  the source RPMs of their release packages' builds, which also attribute an
+  advisory to a codestream when a Product ships a package from several
 - **Product channel projects**:
   - `SUSE:Channels` contains the current declarative IBS delivery mapping.
     Each `_channel` file associates source packages and binaries from one or
@@ -596,7 +597,7 @@ that a Product's GA pool ships, or the codestream's GA project.
   - `GET /build/{project}/_result?view=binarylist&repository=standard&multibuild=1&package={package}...`
     — the source RPM file names of the builds of release packages, used by
     Product release detection to identify the build that a Product's pool
-    ships
+    ships and the codestream whose build an advisory names
 - **Integration status**: **Active**. Codestream-level release detection
   uses two complementary mechanisms: the `IBSEventConsumer` (real-time
   via IBS RabbitMQ, see `docs/features/integrations/ibs-rabbitmq-integration.md`) and
@@ -652,8 +653,8 @@ that a Product's GA pool ships, or the codestream's GA project.
     context, release request collection search, and historical issue sets
     used by Product release detection, with sanitized contract fixtures
     retained on 2026-12-15; and
-  - on 2026-12-16, the build result source packages used by Product release
-    detection, with sanitized contract fixtures retained.
+  - on 2026-12-16 and 2026-12-23, the build result source packages used by
+    Product release detection, with sanitized contract fixtures retained.
 
   Verified shapes, fields verified only through OBS source inspection, and
   the remaining unverified details of the track-release, authentication,

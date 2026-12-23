@@ -41,6 +41,7 @@ def _candidate(
         codestream="SUSE:SLE-Example-15-SP7:Update",
         current_repositories=current,
         historical_repositories=historical,
+        multi_track=False,
     )
 
 

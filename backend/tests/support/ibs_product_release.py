@@ -183,6 +183,7 @@ class Occurrence:
         *,
         current: Iterable[str] = (REPOSITORY,),
         historical: Iterable[str] = (),
+        multi_track: bool = False,
     ) -> ProductReleaseCandidate:
         assert self.cve_id is not None
         return ProductReleaseCandidate(
@@ -196,6 +197,7 @@ class Occurrence:
             codestream=self.reference,
             current_repositories=tuple(current),
             historical_repositories=tuple(historical),
+            multi_track=multi_track,
         )
 
     def released_event(

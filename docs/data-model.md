@@ -1578,7 +1578,7 @@ that CHECK in an Alembic migration.
 
 | Value | Meaning | `released_at` |
 |---|---|---|
-| advisory | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | Advisory issued time |
+| advisory | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package, and, when the Product has the package below several IBS tracks of the Ticket, a source RPM that the track's codestream released | Advisory issued time |
 | track_release | A release of the track whose source contains the Ticket CVE reached a repository of the Product | Release request acceptance time |
 | product_ga | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | NULL |
 | codestream_ga | The track's GA project contains the Ticket CVE, the Product received no build of the package without it, and the Product has no pool build of the track | NULL |

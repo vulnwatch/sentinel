@@ -1,14 +1,15 @@
 """The IBS track release, Product GA, and codestream GA evidence of Product
-release detection.
+release detection, and the attribution of advisories to a codestream.
 
-Implements docs/features/packages/ibs-product-release-detection.md (Track
-Release Evidence: Applicability, IBS Operations, Track Source, Release
-Revisions, Track Release Decision, Codestream GA Evidence, Product GA
-Evidence: Pool Builds, IBS Evidence Outcomes, Reuse and Cost) for the IBS
-stage of `app.services.packages.ibs_product_release`, which groups the
-occurrences whose advisory evidence completed without a match by track
-source and applies the outcomes under the Ticket lock. Nothing here touches
-the database.
+Implements docs/features/packages/ibs-product-release-detection.md
+(Advisory Attribution; Track Release Evidence: Applicability, IBS
+Operations, Track Source, Release Revisions, Track Release Decision,
+Codestream GA Evidence, Product GA Evidence: Pool Builds, IBS Evidence
+Outcomes, Reuse and Cost) for the IBS stage of
+`app.services.packages.ibs_product_release`, which groups the occurrences
+whose advisory evidence completed without a match, and the multi-track
+occurrences with candidate advisories, by track source and applies the
+outcomes under the Ticket lock. Nothing here touches the database.
 
 - `IBSTrackEvidence` evaluates one track source (codestream `C`, logical
   package `L`) at a time through the caller's open `IBSClient` and pool
@@ -25,6 +26,11 @@ the database.
   details, and the GA project's source info and issue sets are kept for
   the invocation. An issue set is kept only as the Ticket CVEs of the
   invocation that it contains.
+- `attributed_match()` is Advisory Attribution over the source RPMs that the
+  codestream released. `evaluate()` applies it to the occurrences with
+  candidate advisories before it tests the current source for the CVE; an
+  occurrence without an attributed advisory goes on with the track and GA
+  evidence, or fails when an incomplete repository stopped its traversal.
 - `decide_track_release()` is the Track Release Decision over `B`, the
   release revisions that reached the occurrence's Product (`J`) and its
   pool builds (`G`), a presence oracle, and a lazy Codestream GA
@@ -41,7 +47,9 @@ response-data reason, the source-info failure, the incomplete-evidence
 reason, `release_in_progress`, `unresolved_action`,
 `outside_suse_namespace`, or `invalid_identity`. A failed pool examination
 fails the occurrences that need it with the pool's repository failure
-category, and the failure names the pool (`EvidenceFailure.repository`).
+category, and the failure names the pool (`EvidenceFailure.repository`), as
+it names the update repository that stopped the traversal of an occurrence
+without an attributed advisory.
 Every other exception, including `SoftTimeLimitExceeded`, `MemoryError`,
 and cancellation, propagates. A `cve` issue whose label is not a Ticket CVE
 of the invocation, including an invalid label, is ignored without a log.
@@ -71,7 +79,12 @@ from app.services.ibs_client import (
     RequestEvidenceResult,
     SourceInfo,
 )
-from app.services.packages.ibs_product_download import RequestSpacer
+from app.services.packages.ibs_product_download import (
+    CandidateAdvisory,
+    ProductReleaseMatch,
+    ProductReleaseUnattributed,
+    RequestSpacer,
+)
 from app.services.packages.ibs_product_pool import PoolContents, PoolFailure
 from app.services.packages.ibs_request_identity import (
     ActionMatch,
@@ -111,14 +124,16 @@ _NOT_FOUND: Final = "not_found"
 class TrackSourceOccurrence:
     """One occurrence of a track source: its Ticket CVE (`X`), its Product
     repositories, the qualified current and historical repository names of
-    its Product, and its pool repositories, the qualified pool names of its
+    its Product, its pool repositories, the qualified pool names of its
     Product in traversal order (Product GA Evidence, Pool Repositories and
-    Pool Builds, step 1)."""
+    Pool Builds, step 1), and, for a multi-track occurrence that has any,
+    its candidate advisories (Advisory Attribution)."""
 
     occurrence_id: uuid.UUID
     cve_id: str
     repositories: frozenset[str]
     pools: tuple[str, ...] = ()
+    advisories: ProductReleaseUnattributed | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,15 +187,20 @@ NO_EVIDENCE: Final = NoEvidence()
 
 @dataclass(frozen=True, slots=True)
 class EvidenceFailure:
-    """A required IBS result or pool examination failed or was incomplete;
-    `repository` is the failed pool, `None` for an IBS result."""
+    """A required IBS result, pool examination, or update repository failed
+    or was incomplete; `repository` is the failed pool or update repository,
+    `None` for an IBS result."""
 
     reason_category: str
     repository: str | None = None
 
 
 TrackEvidence = TrackReleaseEvidence | ProductGAEvidence | CodestreamGAEvidence
-TrackEvidenceOutcome = TrackEvidence | NoEvidence | EvidenceFailure
+TrackEvidenceOutcome = (
+    TrackEvidence | ProductReleaseMatch | NoEvidence | EvidenceFailure
+)
+"""`ProductReleaseMatch` is the attributed advisory of an occurrence with
+candidate advisories."""
 
 
 class EvidenceUnavailable(Exception):  # noqa: N818 — an outcome, not an error
@@ -211,6 +231,24 @@ def identity_failure(codestream: str, package: str) -> str | None:
         return INVALID_IDENTITY_CATEGORY
     if not codestream.startswith(SUSE_NAMESPACE):
         return OUTSIDE_SUSE_NAMESPACE_CATEGORY
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Advisory Attribution
+# ---------------------------------------------------------------------------
+
+
+def attributed_match(
+    candidates: Iterable[CandidateAdvisory], released: Collection[str]
+) -> ProductReleaseMatch | None:
+    """The match of the first of `candidates`, given in selection order, that
+    names one of `released`, the source RPM file names of the codestream's
+    release revisions, by exact whole-name equality; `None` when none does.
+    Pure."""
+    for candidate in candidates:
+        if not candidate.source_rpms.isdisjoint(released):
+            return candidate.match
     return None
 
 
@@ -300,6 +338,12 @@ class _SourceRpms:
         return empty.union(
             *(self.by_package.get(name, empty) for name in revision.release_packages)
         )
+
+    @property
+    def released(self) -> frozenset[str]:
+        """Every source RPM of the track source."""
+        empty: frozenset[str] = frozenset()
+        return empty.union(*self.by_package.values())
 
     def lacks(self, revision: ReleaseRevision) -> bool:
         """Whether `revision` has no source RPMs or lost one (Pool Builds,
@@ -401,6 +445,18 @@ class IBSTrackEvidence:
             fail_all(exc.reason_category, occurrences)
             return outcomes
 
+        # Advisory Attribution: C released nothing of a package that it
+        # inherits.
+        occurrences = await self._attribute(
+            codestream,
+            package,
+            occurrences,
+            outcomes,
+            inherited=info.origin_project is not None,
+        )
+        if not occurrences:
+            return outcomes
+
         # Step 3: a package that C inherits through its project link.
         if info.origin_project is not None:
             origin = info.origin_project
@@ -436,6 +492,52 @@ class IBSTrackEvidence:
                 self._decide(codestream, package, occurrence, revisions)
             )
         return outcomes
+
+    async def _attribute(
+        self,
+        codestream: str,
+        package: str,
+        occurrences: Sequence[TrackSourceOccurrence],
+        outcomes: dict[uuid.UUID, TrackEvidenceOutcome],
+        *,
+        inherited: bool,
+    ) -> list[TrackSourceOccurrence]:
+        """Advisory Attribution of the occurrences with candidate advisories.
+
+        Adds to `outcomes` the attributed match of each, the failure of the
+        repository that stopped the traversal of one without a match, or the
+        IBS failure when the source RPMs of the track source are incomplete.
+        Returns the occurrences that go on with the track and GA evidence.
+        Requests nothing when `inherited` or when no occurrence has a
+        candidate advisory.
+        """
+        remaining = []
+        for occurrence in occurrences:
+            advisories = occurrence.advisories
+            if advisories is None:
+                remaining.append(occurrence)
+                continue
+            match = None
+            if not inherited:
+                try:
+                    revisions = await self._release_revisions(codestream, package)
+                    rpms = await self._track_source_rpms(codestream, revisions)
+                except EvidenceUnavailable as exc:
+                    outcomes[occurrence.occurrence_id] = EvidenceFailure(
+                        exc.reason_category
+                    )
+                    continue
+                match = attributed_match(advisories.candidates, rpms.released)
+            if match is not None:
+                outcomes[occurrence.occurrence_id] = match
+            elif advisories.incomplete is not None:
+                outcomes[occurrence.occurrence_id] = EvidenceFailure(
+                    advisories.incomplete.reason_category,
+                    repository=advisories.incomplete.repository,
+                )
+            else:
+                remaining.append(occurrence)
+        return remaining
 
     async def _inherited(
         self, codestream: str, package: str, origin: str, cve_id: str

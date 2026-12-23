@@ -4,7 +4,8 @@ Implements docs/features/packages/ibs-product-release-detection.md:
 
 - Source Authority conditions 2-6;
 - Updateinfo and Advisory Validation (with Issued time);
-- Exact Source-Package Match;
+- Exact Source-Package Match, and the source RPM file names that Advisory
+  Attribution compares;
 - the updateinfo rows of Resource and XML Safety (depth, total elements,
   `update` and `package` element counts).
 
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Final
@@ -71,13 +72,20 @@ class SecurityAdvisory:
     """One valid authoritative stable security advisory.
 
     `cve_ids` are the `id` values of exact `type="cve"` references;
-    `source_names` are the validated `src`/`nosrc` package names.
+    `source_rpms` maps each validated `src`/`nosrc` package name to the
+    source RPM file names of its entries, for example
+    `example-1.2.3-150400.3.7.1.src.rpm`.
     """
 
     advisory_id: str
     issued: int
     cve_ids: frozenset[str]
-    source_names: frozenset[str]
+    source_rpms: Mapping[str, frozenset[str]]
+
+    @property
+    def source_names(self) -> frozenset[str]:
+        """The validated `src`/`nosrc` package names."""
+        return frozenset(self.source_rpms)
 
     @property
     def issued_at(self) -> datetime:
@@ -104,21 +112,25 @@ class UpdateinfoSnapshot:
                 by_cve.setdefault(cve_id, []).append(advisory)
         self._by_cve = by_cve
 
-    def match(self, cve_id: str, package_name: str) -> SecurityAdvisory | None:
-        """The matching advisory with the earliest issued time, or `None`.
+    def matches(self, cve_id: str, package_name: str) -> list[SecurityAdvisory]:
+        """Every matching advisory in selection order (Issued time).
 
         Matching requires the exact CVE and an exact, case-sensitive
-        source-package name. Equal issued times are resolved by the
-        lexically smallest advisory ID.
+        source-package name. The earliest issued time comes first; equal
+        times are ordered by advisory ID.
         """
-        matches = [
-            advisory
-            for advisory in self._by_cve.get(cve_id, ())
-            if package_name in advisory.source_names
-        ]
-        if not matches:
-            return None
-        return min(matches, key=lambda item: (item.issued, item.advisory_id))
+        return sorted(
+            (
+                advisory
+                for advisory in self._by_cve.get(cve_id, ())
+                if package_name in advisory.source_rpms
+            ),
+            key=lambda item: (item.issued, item.advisory_id),
+        )
+
+    def match(self, cve_id: str, package_name: str) -> SecurityAdvisory | None:
+        """The first of `matches()`, or `None`."""
+        return next(iter(self.matches(cve_id, package_name)), None)
 
 
 @dataclass(slots=True)
@@ -318,19 +330,20 @@ def _validate(
             return None
         if reference_type == "cve":
             cve_ids.add(reference_id)
-    source_names: set[str] = set()
+    source_rpms: dict[str, set[str]] = {}
     for package in update.packages:
         if package[4] not in _SOURCE_ARCHITECTURES:
             continue
-        name = _source_name(package)
-        if name is None:
+        source = _source_rpm(package)
+        if source is None:
             return None
-        source_names.add(name)
+        name, file_name = source
+        source_rpms.setdefault(name, set()).add(file_name)
     return SecurityAdvisory(
         advisory_id=advisory_id,
         issued=issued,
         cve_ids=frozenset(cve_ids),
-        source_names=frozenset(source_names),
+        source_rpms={name: frozenset(files) for name, files in source_rpms.items()},
     )
 
 
@@ -353,8 +366,9 @@ def _is_safe_identity(value: str) -> bool:
     )
 
 
-def _source_name(package: _PackageEntry) -> str | None:
-    """The validated source name of a `src`/`nosrc` entry, or `None`."""
+def _source_rpm(package: _PackageEntry) -> tuple[str, str] | None:
+    """The validated source name and source RPM file name of a `src`/`nosrc`
+    entry, or `None`."""
     name, epoch, version, release, arch, src = package
     if not (name and epoch and version and release and arch and src):
         return None
@@ -364,9 +378,10 @@ def _source_name(package: _PackageEntry) -> str | None:
         return None
     if not _SOURCE_NAME.fullmatch(name):
         return None
-    if src != f"{arch}/{name}-{version}-{release}.{arch}.rpm":
+    file_name = f"{name}-{version}-{release}.{arch}.rpm"
+    if src != f"{arch}/{file_name}":
         return None
-    return name
+    return name, file_name
 
 
 class UpdateinfoParser:

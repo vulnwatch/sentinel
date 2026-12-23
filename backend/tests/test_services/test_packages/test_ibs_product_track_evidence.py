@@ -1,15 +1,16 @@
 """Unit tests for the IBS track release, Product GA, and codestream GA
 evidence of Product release detection
 (backend/app/services/packages/ibs_product_track_evidence.py):
-`decide_track_release()`, `reaching()`, `identity_failure()`, and
-`IBSTrackEvidence.evaluate()`.
+`attributed_match()`, `decide_track_release()`, `reaching()`,
+`identity_failure()`, and `IBSTrackEvidence.evaluate()`.
 
 Owning specifications:
 
 - docs/features/packages/ibs-product-release-detection.md (Release Evidence;
-  Track Release Evidence > Applicability, IBS Operations, Track Source,
-  Release Revisions, Track Release Decision, Codestream GA Evidence, Product
-  GA Evidence > Pool Builds, IBS Evidence Outcomes, Reuse and Cost,
+  Advisory Attribution; Track Release Evidence > Applicability, IBS
+  Operations, Track Source, Release Revisions, Track Release Decision,
+  Codestream GA Evidence, Product GA Evidence > Pool Builds, IBS Evidence
+  Outcomes, Reuse and Cost,
   Accepted Limitations; Irreversibility, Audit, and Observability >
   `reason_category`; Fetcher > Request Delay and Error Handling; Testing
   Requirements).
@@ -68,7 +69,13 @@ from app.services.ibs_client import (
     IBSCredentialsNotConfiguredError,
 )
 from app.services.packages import ibs_product_download
-from app.services.packages.ibs_product_download import RequestSpacer
+from app.services.packages.ibs_product_download import (
+    CandidateAdvisory,
+    ProductReleaseIncomplete,
+    ProductReleaseMatch,
+    ProductReleaseUnattributed,
+    RequestSpacer,
+)
 from app.services.packages.ibs_product_pool import (
     PoolContents,
     PoolFailure,
@@ -86,6 +93,7 @@ from app.services.packages.ibs_product_track_evidence import (
     TrackEvidenceOutcome,
     TrackReleaseEvidence,
     TrackSourceOccurrence,
+    attributed_match,
     decide_track_release,
     identity_failure,
     reaching,
@@ -2914,3 +2922,241 @@ class TestProductGADecision:
             EvidenceFailure("transport", repository=POOL),
             released(first),
         ]
+
+
+# ---------------------------------------------------------------------------
+# Advisory Attribution
+# ---------------------------------------------------------------------------
+
+
+def named(
+    label: str | int, *source_rpms: str, repository: str = REPOSITORY
+) -> CandidateAdvisory:
+    """A candidate advisory distinct per `label` that names `source_rpms`."""
+    return CandidateAdvisory(
+        match=ProductReleaseMatch(
+            repository=repository,
+            issued_at=datetime(2026, 4, 1, tzinfo=UTC),
+            advisory_id=f"SUSE-SU-2099:{label}-1",
+        ),
+        source_rpms=frozenset(source_rpms),
+    )
+
+
+INCOMPLETE: Final = ProductReleaseIncomplete(
+    repository=OTHER_REPOSITORY, reason_category="http_status", http_status=403
+)
+
+
+def multi_track(
+    *candidates: CandidateAdvisory,
+    incomplete: ProductReleaseIncomplete | None = None,
+    cve: str = CVE,
+    repositories: Iterable[str] = (REPOSITORY,),
+) -> TrackSourceOccurrence:
+    """A multi-track occurrence with `candidates`."""
+    return TrackSourceOccurrence(
+        uuid.uuid4(),
+        cve,
+        frozenset(repositories),
+        advisories=ProductReleaseUnattributed(candidates, incomplete),
+    )
+
+
+class TestAttributedMatch:
+    """`attributed_match()`: the first candidate in selection order that names
+    a released source RPM, by whole-name equality."""
+
+    def test_first_attributed_candidate_in_order(self) -> None:
+        candidates = [named(1, srpm("b")), named(2, srpm("a")), named(3, srpm("a"))]
+
+        assert attributed_match(candidates, {srpm("a")}) == candidates[1].match
+
+    def test_any_source_rpm_of_an_advisory_attributes_it(self) -> None:
+        both = named(1, srpm("a"), srpm("b"))
+
+        assert attributed_match([both], {srpm("a")}) == both.match
+        assert attributed_match([both], {srpm("b")}) == both.match
+
+    @pytest.mark.parametrize(
+        "released",
+        [
+            (),
+            (srpm("b"),),
+            (srpm("a").upper(),),
+            (srpm("a").replace(".src.rpm", ".nosrc.rpm"),),
+            (f"x{srpm('a')}",),
+        ],
+        ids=["none", "other", "case", "nosrc", "suffix"],
+    )
+    def test_no_match(self, released: tuple[str, ...]) -> None:
+        assert attributed_match([named(1, srpm("a"))], released) is None
+
+    def test_nosrc_file_name(self) -> None:
+        name = srpm("a").replace(".src.rpm", ".nosrc.rpm")
+
+        assert attributed_match([named(1, name)], {name}) == named(1, name).match
+
+
+class TestAdvisoryAttribution:
+    """`evaluate()` of occurrences with candidate advisories."""
+
+    async def test_own_advisory_is_recorded_not_the_earlier_one(
+        self, fake: ProductIBS
+    ) -> None:
+        """The release history and build results are read once for every
+        occurrence, and an occurrence decided by its advisory reads no issue
+        set of a release."""
+        first, second = rr(1, REPOSITORY), rr(2, REPOSITORY)
+        script_track(fake, [(first, ()), (second, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]), (second, [srpm(2)]))
+        other, own, later = named(1, srpm("x")), named(2, srpm(2)), named(3, srpm(1))
+
+        outcomes = await evaluate(multi_track(other, own, later), multi_track(later))
+
+        assert outcomes == [own.match, later.match]
+        assert kinds(fake) == Counter(
+            {"source": 1, "history": 1, "collection": 1, "build": 1}
+        )
+
+    async def test_cve_absent_from_the_current_source_is_still_attributed(
+        self, fake: ProductIBS
+    ) -> None:
+        """The attribution precedes step 4: the advisory is evidence of its
+        own. A sibling without an own advisory completes without evidence."""
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, ())], current=())
+        script_builds(fake, (first, [srpm(1)]))
+        own = named(1, srpm(1))
+
+        outcomes = await evaluate(
+            multi_track(own), multi_track(named(2, srpm("x"))), occurrence()
+        )
+
+        assert outcomes == [own.match, NO_EVIDENCE, NO_EVIDENCE]
+
+    async def test_unattributed_occurrence_continues_with_the_track_evidence(
+        self, fake: ProductIBS
+    ) -> None:
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+
+        outcomes = await evaluate(multi_track(named(1, srpm("x"))))
+
+        assert outcomes == [released(first)]
+
+    @pytest.mark.parametrize("own", [True, False], ids=["own", "none"])
+    async def test_incomplete_traversal(self, fake: ProductIBS, own: bool) -> None:
+        """An attributed advisory of an earlier repository decides; without
+        one, the incomplete repository fails the occurrence although the
+        track evidence would release it."""
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        item = named(1, srpm(1) if own else srpm("x"))
+
+        outcomes = await evaluate(multi_track(item, incomplete=INCOMPLETE))
+
+        assert outcomes == [
+            item.match
+            if own
+            else EvidenceFailure("http_status", repository=OTHER_REPOSITORY)
+        ]
+
+    @pytest.mark.parametrize("incomplete", [None, INCOMPLETE], ids=["done", "stopped"])
+    async def test_inherited_package_attributes_nothing_without_a_request(
+        self, fake: ProductIBS, incomplete: ProductReleaseIncomplete | None
+    ) -> None:
+        fake.inherited(C, PACKAGE, OTHER_CODESTREAM)
+        fake.meta(C, GA_PROJECT)
+
+        outcomes = await evaluate(multi_track(named(1, srpm(1)), incomplete=incomplete))
+
+        assert outcomes == [
+            NO_EVIDENCE
+            if incomplete is None
+            else EvidenceFailure("http_status", repository=OTHER_REPOSITORY)
+        ]
+        assert not {"history", "collection", "build"} & set(kinds(fake))
+
+    async def test_codestream_without_a_release_attributes_nothing(
+        self, fake: ProductIBS
+    ) -> None:
+        script_track(fake, [(None, (CVE,))])
+
+        assert await evaluate(multi_track(named(1, srpm(1)))) == [NO_EVIDENCE]
+        assert fake.build_paths() == []
+
+    async def test_release_package_that_ibs_no_longer_knows(
+        self, fake: ProductIBS
+    ) -> None:
+        """Its build has no source RPM, so its advisory is not attributed;
+        the builds of the other release packages still are."""
+        gone, known = rr(1, OTHER_REPOSITORY), rr(2, OTHER_REPOSITORY)
+        script_track(fake, [(gone, ()), (known, ())], current=())
+        script_builds(fake, (known, [srpm(2)]))
+        lost, own = named(1, srpm(1)), named(2, srpm(2))
+
+        outcomes = await evaluate(multi_track(lost), multi_track(lost, own))
+
+        assert outcomes == [NO_EVIDENCE, own.match]
+
+    @pytest.mark.parametrize(
+        ("failing", "reason"),
+        [
+            ("history", "not_found"),
+            ("collection", "not_found"),
+            ("build", "http_status"),
+            ("in-progress", "release_in_progress"),
+        ],
+    )
+    async def test_incomplete_ibs_result_fails_without_a_name_fallback(
+        self, fake: ProductIBS, failing: str, reason: str
+    ) -> None:
+        """Only the occurrences with candidate advisories need the result
+        here: the other one has no Ticket CVE in the current source."""
+        first = rr(1, REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        if failing == "history":
+            fake.history_responder(C, PACKAGE, status_response(404))
+        elif failing == "collection":
+            fake.collection_responder(PACKAGE, status_response(404))
+        elif failing == "build":
+            fake.build_responder(C, [first.release_package], status_response(403))
+        else:
+            pending = rr(2, REPOSITORY, state=IBSRequestState.REVIEW)
+            fake.history(
+                C,
+                PACKAGE,
+                [(1, build(1), first.number), (2, build(2), pending.number)],
+            )
+            fake.request(pending.number, pending.document())
+
+        outcomes = await evaluate(
+            multi_track(named(1, srpm(1))),
+            multi_track(named(1, srpm(1)), incomplete=INCOMPLETE),
+            occurrence(OTHER_CVE),
+        )
+
+        assert outcomes == [EvidenceFailure(reason)] * 2 + [NO_EVIDENCE]
+
+    async def test_source_rpms_are_shared_with_the_pool_builds(
+        self, fake: ProductIBS
+    ) -> None:
+        """One build-result request serves the attribution and the Product GA
+        evidence of the same track source."""
+        first = rr(1, OTHER_REPOSITORY)
+        script_track(fake, [(first, (CVE,))])
+        script_builds(fake, (first, [srpm(1)]))
+        pools = FakePools()
+        pools.ships(POOL, srpm(1))
+        own = named(1, srpm(1))
+
+        outcomes = await evaluate(
+            multi_track(own), occurrence(pools=(POOL,)), pools=pools
+        )
+
+        assert outcomes == [own.match, ProductGAEvidence(first.number)]
+        assert len(fake.builds()) == 1

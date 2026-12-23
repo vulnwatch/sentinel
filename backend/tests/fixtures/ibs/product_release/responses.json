@@ -49,6 +49,36 @@
       "content_length": 13709,
       "body": "allow-listed rebuild, untrimmed: every result, binarylist, and binary as served"
     },
+    "buildresult_two_versions_newer.xml": {
+      "captured_at": "2026-12-23",
+      "method": "GET",
+      "path": "/build/SUSE:SLE-12-SP5:Update/_result",
+      "query": [
+        ["view", "binarylist"],
+        ["repository", "standard"],
+        ["multibuild", "1"],
+        ["package", "gnutls.83201"]
+      ],
+      "status": 200,
+      "content_type": "text/xml",
+      "content_length": 12174,
+      "body": "allow-listed rebuild, untrimmed: every result, binarylist, and binary as served"
+    },
+    "buildresult_two_versions_older.xml": {
+      "captured_at": "2026-12-23",
+      "method": "GET",
+      "path": "/build/SUSE:SLE-12-SP3:Update/_result",
+      "query": [
+        ["view", "binarylist"],
+        ["repository", "standard"],
+        ["multibuild", "1"],
+        ["package", "gnutls.83202"]
+      ],
+      "status": 200,
+      "content_type": "text/xml",
+      "content_length": 12128,
+      "body": "allow-listed rebuild, untrimmed: every result, binarylist, and binary as served"
+    },
     "collection_release.xml": {
       "method": "GET",
       "path": "/search/request",

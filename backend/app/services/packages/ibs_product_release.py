@@ -1,7 +1,8 @@
 """The IBS Product release reconciliation boundary.
 
 Implements docs/features/packages/ibs-product-release-detection.md
-(Scope; Release Evidence; Product GA Evidence: Pool Repositories and the
+(Scope; Release Evidence; Advisory Attribution: the multi-track
+occurrence; Product GA Evidence: Pool Repositories and the
 pool failure log of Pool Builds; Reconciliation Boundary and its Local
 mutation and concurrency; Irreversibility, Audit, and Observability: the
 pool repository, track source, occurrence, and run events; Fetcher:
@@ -11,30 +12,35 @@ the per-Ticket catch-up of `detect_ibs_product_releases`:
 - `load_product_release_candidates()` is the read-only candidate selection:
   occurrences without release evidence below an IBS track of an active
   Ticket with a CVE, each with its semantic locator, the Ticket CVE, the
-  package name, the track's codestream, and the current and historical
-  repository names of its Product. VA exclusion, lifecycle, EOL,
+  package name, the track's codestream, the current and historical
+  repository names of its Product, and whether it is a multi-track
+  occurrence (Advisory Attribution). VA exclusion, lifecycle, EOL,
   eligibility, affectedness, and delivery never narrow the scope.
 - `reconcile_ibs_product_releases()` is the I/O orchestration and never
   takes a lock. The advisory stage observes every selected occurrence
   through one `ProductRepositoryDownloads` context (repository reuse per
   invocation), closes it, and runs each match as one independent
-  caller-owned transaction. The IBS stage then opens one `IBSClient` and
+  caller-owned transaction; a multi-track occurrence with candidate
+  advisories has no match yet. The IBS stage then opens one `IBSClient` and
   one `ProductPoolExaminations` (pool reuse per invocation, over the same
   anonymous download client) and evaluates the occurrences whose advisory
-  evidence completed without a match one track source at a time, in
-  code-point order of codestream and package, through `IBSTrackEvidence`;
-  the transactions of a track source complete before the next track
-  source's IBS I/O and pool examinations, so no Ticket lock is ever held
-  during external I/O and the outcomes of a track source persist when a
+  evidence completed without a match, and those with candidate advisories
+  to attribute, one track source at a time, in code-point order of
+  codestream and package, through `IBSTrackEvidence`; the transactions of
+  a track source complete before the next track source's IBS I/O
+  and pool examinations, so no Ticket lock is ever held during external I/O
+  and the outcomes of a track source persist when a
   later one fails or the run ends. One `RequestSpacer` spaces every
   repository, pool, and IBS request of the invocation.
 - `_release_occurrence()` is the only function that takes the Ticket row
   lock: it reloads the occurrence under the lock, revalidates the selected
-  scope, treats already-recorded release evidence as a concurrent no-op,
-  and otherwise delegates to `package_service.record_product_release()`
-  with the `advisory`, `track_release`, `product_ga`, or `codestream_ga`
-  evidence, the sole owner of the mutation, its `product_released` event,
-  and Ticket reconciliation.
+  scope, which a sibling track added since the selection changes for a
+  match that was not attributed, treats already-recorded release evidence
+  as a concurrent no-op, and otherwise delegates to
+  `package_service.record_product_release()` with the `advisory`,
+  `track_release`, `product_ga`, or `codestream_ga` evidence, the sole
+  owner of the mutation, its `product_released` event, and Ticket
+  reconciliation.
 
 After a committed unit, the per-outcome hook (periodic metrics) runs
 before the session's Ticket convergence effects are drained; a broker
@@ -84,6 +90,7 @@ from app.services.packages.ibs_product_download import (
     ProductReleaseIncomplete,
     ProductReleaseMatch,
     ProductReleaseObservation,
+    ProductReleaseUnattributed,
     ProductRepositoryDownloads,
     RequestSpacer,
 )
@@ -136,7 +143,9 @@ class ProductReleaseCandidate:
     semantic locator; `product_id` is the catalog Product, and `codestream`
     the IBS project of the parent track (`TicketPackageTrack.reference`).
     The repository tiers are raw retained names; `ProductRepositoryDownloads`
-    qualifies and orders them.
+    qualifies and orders them. `multi_track` marks a multi-track occurrence:
+    the same Product also has an occurrence below another IBS track of the
+    package (Advisory Attribution).
     """
 
     occurrence_id: uuid.UUID
@@ -149,6 +158,7 @@ class ProductReleaseCandidate:
     codestream: str
     current_repositories: tuple[str, ...]
     historical_repositories: tuple[str, ...]
+    multi_track: bool
 
     @property
     def product_repositories(self) -> frozenset[str]:
@@ -201,6 +211,8 @@ async def load_product_release_candidates(
     inactive, or CVE-less Ticket). A repository association is current
     when its `catalog_last_seen_at` equals the latest complete catalog
     snapshot (`MAX(Product.catalog_last_seen_at)`), otherwise historical.
+    An occurrence is multi-track when its Product has any occurrence, also
+    an excluded or released one, below another IBS track of its package.
     Database exceptions propagate.
     """
     statement = (
@@ -235,6 +247,30 @@ async def load_product_release_candidates(
     if not rows:
         return []
 
+    # One Product has at most one occurrence below a track, so several
+    # occurrences are below several tracks.
+    siblings = (
+        select(TicketPackageTrack.ticket_package_id, TicketPackageProduct.product_id)
+        .join(
+            TicketPackageProduct,
+            TicketPackageProduct.ticket_package_track_id == TicketPackageTrack.id,
+        )
+        .join(TicketPackage, TicketPackage.id == TicketPackageTrack.ticket_package_id)
+        .join(Ticket, Ticket.id == TicketPackage.ticket_id)
+        .where(
+            TicketPackageTrack.workflow_type == WorkflowType.IBS.value,
+            Ticket.status.in_(ACTIVE_TICKET_STATUSES),
+        )
+        .group_by(TicketPackageTrack.ticket_package_id, TicketPackageProduct.product_id)
+        .having(func.count() > 1)
+    )
+    if ticket_id is not None:
+        siblings = siblings.where(Ticket.id == ticket_id)
+    multi_track = {
+        (package_id, product_id)
+        for package_id, product_id in (await db.execute(siblings)).all()
+    }
+
     product_ids = {row[4] for row in rows}
     snapshot = select(func.max(Product.catalog_last_seen_at)).scalar_subquery()
     repositories = (
@@ -266,6 +302,7 @@ async def load_product_release_candidates(
             codestream=codestream,
             current_repositories=tuple(current.get(product_id, ())),
             historical_repositories=tuple(historical.get(product_id, ())),
+            multi_track=(package_id, product_id) in multi_track,
         )
         for (
             occurrence_id,
@@ -310,11 +347,13 @@ async def reconcile_ibs_product_releases(
     stage observes every occurrence and closes the download context; an
     incomplete observation is `failed` (one
     `ibs_product_release_occurrence_failed` naming its repository) and gets
-    no IBS evaluation; each match runs as one unit. The IBS stage then opens
-    one `IBSClient` and one `ProductPoolExaminations` over `client`, both
-    closed on every outcome, and evaluates the occurrences without a match
-    per track source in ascending code-point order of codestream and
-    package: an occurrence without evidence is `no_op`; one whose required
+    no IBS evaluation; each match runs as one unit; the candidate advisories
+    of a multi-track occurrence go on to the IBS stage. The IBS stage then
+    opens one `IBSClient` and one `ProductPoolExaminations` over `client`,
+    both closed on every outcome, and evaluates the occurrences without a
+    match and those with candidate advisories per track source in ascending
+    code-point order of codestream and package: an occurrence without
+    evidence is `no_op`; one whose required
     IBS result failed is `failed`, with one
     `ibs_product_release_track_source_failed` per track source and reason
     category and one `ibs_product_release_occurrence_failed` with a `null`
@@ -323,10 +362,12 @@ async def reconcile_ibs_product_releases(
     track source whose evaluation examined it (counting that track
     source's occurrences that the failure fails) and one
     `ibs_product_release_occurrence_failed` naming the pool, also in later
-    track sources; each `track_release`, `product_ga`, or `codestream_ga`
-    evidence runs as one unit before the next track source's IBS I/O. In a
-    unit, an
-    effective release commits and is `updated`; an already-released or
+    track sources; one without an attributed advisory whose traversal an
+    incomplete repository stopped is `failed` like an incomplete
+    observation; each attributed `advisory`, `track_release`, `product_ga`,
+    or `codestream_ga` evidence runs as one unit before the next track
+    source's IBS I/O. In a unit, an effective release
+    commits and is `updated`; an already-released or
     stale outcome rolls back and is `no_op` (a stale one emits one
     `ibs_product_release_occurrence_stale`); a `SQLAlchemyError` before
     commit rolls back and is `failed`. The hook runs immediately after the
@@ -425,6 +466,7 @@ async def reconcile_ibs_product_releases(
                 )
 
     matches: list[tuple[ProductReleaseCandidate, ProductReleaseMatch]] = []
+    unattributed: dict[uuid.UUID, ProductReleaseUnattributed] = {}
     track_sources: dict[tuple[str, str], list[ProductReleaseCandidate]] = {}
     for candidate in ordered:
         observation = observations[candidate.occurrence_id]
@@ -439,6 +481,8 @@ async def reconcile_ibs_product_releases(
             )
             finish(candidate, "failed")
         else:
+            if isinstance(observation, ProductReleaseUnattributed):
+                unattributed[candidate.occurrence_id] = observation
             key = (candidate.codestream, candidate.package_name)
             track_sources.setdefault(key, []).append(candidate)
 
@@ -469,6 +513,7 @@ async def reconcile_ibs_product_releases(
                             cve_id=c.cve_id,
                             repositories=c.product_repositories,
                             pools=c.pool_repositories,
+                            advisories=unattributed.get(c.occurrence_id),
                         )
                         for c in members
                     ],
@@ -491,7 +536,13 @@ async def reconcile_ibs_product_releases(
                     else:
                         established.append((candidate, outcome))
                 for candidate, found in established:
-                    await settle(candidate, found, repository=None)
+                    await settle(
+                        candidate,
+                        found,
+                        repository=found.repository
+                        if isinstance(found, ProductReleaseMatch)
+                        else None,
+                    )
 
     summary = ProductReleaseSummary(
         selected=len(ordered), updated=updated, no_op=no_op, failed=failed
@@ -519,8 +570,9 @@ async def _release_occurrence(
 
     Returns `stale` when the Ticket, occurrence, track, codestream,
     package, Product, CVE, or IBS workflow no longer matches the selected
-    evidence; `no_op` when release evidence is already recorded or the
-    package service observes a concurrent winner; `updated` for an
+    evidence, or when an advisory matched by name alone is now of a
+    multi-track occurrence; `no_op` when release evidence is already
+    recorded or the package service observes a concurrent winner; `updated` for an
     effective release, recorded as `advisory` (issued time and advisory
     ID), `track_release` (acceptance time and release request number),
     `product_ga` (release request number, no time), or `codestream_ga` (GA
@@ -576,6 +628,12 @@ async def _release_occurrence(
         return "stale"
     if row.release_evidence is not None:
         return "no_op"
+    if (
+        isinstance(evidence, ProductReleaseMatch)
+        and not candidate.multi_track
+        and await _has_sibling_track(db, candidate)
+    ):
+        return "stale"
 
     advisory_id: str | None = None
     release_request_number: int | None = None
@@ -614,6 +672,33 @@ async def _release_occurrence(
     return "no_op"
 
 
+async def _has_sibling_track(
+    db: AsyncSession, candidate: ProductReleaseCandidate
+) -> bool:
+    """Whether the Product of `candidate` has an occurrence below another IBS
+    track of its package (Advisory Attribution). Read-only; stable while the
+    caller holds the Ticket lock, under which every track is created."""
+    return bool(
+        await db.scalar(
+            select(
+                select(TicketPackageProduct.id)
+                .join(
+                    TicketPackageTrack,
+                    TicketPackageTrack.id
+                    == TicketPackageProduct.ticket_package_track_id,
+                )
+                .where(
+                    TicketPackageTrack.ticket_package_id == candidate.package_id,
+                    TicketPackageTrack.id != candidate.track_id,
+                    TicketPackageTrack.workflow_type == WorkflowType.IBS.value,
+                    TicketPackageProduct.product_id == candidate.product_id,
+                )
+                .exists()
+            )
+        )
+    )
+
+
 def _download_candidate(
     candidate: ProductReleaseCandidate,
 ) -> ProductOccurrenceCandidate:
@@ -623,6 +708,7 @@ def _download_candidate(
         package_name=candidate.package_name,
         current_repositories=candidate.current_repositories,
         historical_repositories=candidate.historical_repositories,
+        multi_track=candidate.multi_track,
     )
 
 

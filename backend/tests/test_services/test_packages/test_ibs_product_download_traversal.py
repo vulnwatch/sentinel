@@ -48,11 +48,13 @@ from app.services.packages import ibs_product_download, ibs_repodata, ibs_update
 from app.services.packages.ibs_product_download import (
     ADVISORIES_IGNORED_EVENT,
     REPOSITORY_FAILED_EVENT,
+    CandidateAdvisory,
     ProductOccurrenceCandidate,
     ProductReleaseIncomplete,
     ProductReleaseMatch,
     ProductReleaseNoMatch,
     ProductReleaseObservation,
+    ProductReleaseUnattributed,
     ProductRepositoryDownloads,
 )
 from app.services.packages.ibs_repodata import RepositoryFailureCategory
@@ -600,6 +602,129 @@ class TestMatchSemantics:
 
 
 # ---------------------------------------------------------------------------
+# Multi-track occurrences (Repository Traversal; Advisory Attribution)
+# ---------------------------------------------------------------------------
+
+
+def _version(advisory_id: str, version: str, *, issued: str = "1700000100") -> str:
+    """An advisory of one version of the default package."""
+    return advisory(
+        advisory_id,
+        cves=[DEFAULT_CVE],
+        issued=issued,
+        packages=[
+            source_package(DEFAULT_PACKAGE, version=version),
+            source_package("other", version=version),
+            binary_package(DEFAULT_PACKAGE),
+        ],
+    )
+
+
+def _candidate_advisory(
+    repository: str, advisory_id: str, version: str, issued: int = 1700000100
+) -> CandidateAdvisory:
+    return CandidateAdvisory(
+        match=_match(repository, advisory_id, issued),
+        source_rpms=frozenset({f"{DEFAULT_PACKAGE}-{version}-150600.1.1.src.rpm"}),
+    )
+
+
+class TestMultiTrackOccurrence:
+    async def test_collects_every_candidate_in_selection_order(self) -> None:
+        """Traversal does not stop at a repository that names the package: the
+        candidates of all repositories come in traversal order, those of one
+        repository by issued time and advisory ID, each with the source RPMs
+        of its entries of the package only."""
+        server = DownloadServer()
+        server.add(
+            SUFFIXLESS,
+            _repository(
+                _version("SUSE-2024-3", "3.0", issued="1700000900"),
+                _version("SUSE-2024-2", "2.0"),
+                _version("SUSE-2024-10", "1.0"),
+            ),
+        )
+        server.add(X86, _repository(_matching(cves=["CVE-2024-0002"])))
+        server.add(HISTORICAL, _repository(_version("SUSE-2020-1", "0.9", issued="1")))
+
+        outcomes = await _observe_all(
+            server,
+            candidate(
+                current=[X86, SUFFIXLESS], historical=[HISTORICAL], multi_track=True
+            ),
+        )
+
+        assert outcomes == [
+            ProductReleaseUnattributed(
+                (
+                    _candidate_advisory(SUFFIXLESS, "SUSE-2024-10", "1.0"),
+                    _candidate_advisory(SUFFIXLESS, "SUSE-2024-2", "2.0"),
+                    _candidate_advisory(SUFFIXLESS, "SUSE-2024-3", "3.0", 1700000900),
+                    _candidate_advisory(HISTORICAL, "SUSE-2020-1", "0.9", 1),
+                )
+            )
+        ]
+
+    async def test_incomplete_repository_ends_the_traversal_and_is_kept(self) -> None:
+        server = DownloadServer()
+        server.add(SUFFIXLESS, _repository(_version("SUSE-2024-1", "1.0")))
+        server.add(HISTORICAL, _repository(_version("SUSE-2020-1", "0.9")))
+        server.script(server.repomd_url(X86), _status(403))
+        item = candidate(
+            current=[SUFFIXLESS, X86], historical=[HISTORICAL], multi_track=True
+        )
+
+        with capture_logs() as logs:
+            outcomes = await _observe_all(server, item)
+
+        assert outcomes == [
+            ProductReleaseUnattributed(
+                (_candidate_advisory(SUFFIXLESS, "SUSE-2024-1", "1.0"),),
+                ProductReleaseIncomplete(
+                    repository=X86, reason_category="http_status", http_status=403
+                ),
+            )
+        ]
+        assert _requests_for(server, HISTORICAL) == 0
+        # The repository event counts the occurrence before its attribution.
+        [failed] = _events(logs, REPOSITORY_FAILED_EVENT)
+        assert (failed["repository"], failed["affected_occurrence_count"]) == (X86, 1)
+
+    async def test_without_a_candidate_the_outcome_is_the_ordinary_one(self) -> None:
+        server = DownloadServer()
+        server.add(SUFFIXLESS, _repository(_matching(sources=["other"])))
+        server.script(server.repomd_url(X86), _status(403))
+
+        outcomes = await _observe_all(
+            server,
+            candidate(current=[SUFFIXLESS], multi_track=True),
+            candidate(current=[SUFFIXLESS, X86], multi_track=True),
+        )
+
+        assert outcomes == [
+            ProductReleaseNoMatch(),
+            ProductReleaseIncomplete(
+                repository=X86, reason_category="http_status", http_status=403
+            ),
+        ]
+
+    async def test_other_occurrences_of_the_invocation_still_match_by_name(
+        self,
+    ) -> None:
+        server = DownloadServer()
+        server.add(X86, _repository(_version("SUSE-2024-1", "1.0")))
+
+        outcomes = await _observe_all(
+            server,
+            candidate(current=[X86], multi_track=True),
+            candidate(current=[X86]),
+        )
+
+        found = _candidate_advisory(X86, "SUSE-2024-1", "1.0")
+        assert outcomes == [ProductReleaseUnattributed((found,)), found.match]
+
+
+# ---------------------------------------------------------------------------
 # Reuse and statelessness
 # ---------------------------------------------------------------------------
 
@@ -1083,6 +1208,7 @@ class TestConstruction:
             package_name="other",
             current_repositories=(),
             historical_repositories=(),
+            multi_track=False,
         )
 
         with pytest.raises(ValueError, match="duplicate occurrence ID"):

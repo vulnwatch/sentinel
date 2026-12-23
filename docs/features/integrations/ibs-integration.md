@@ -219,11 +219,12 @@ The following credentialed IBS API endpoints are used by Sentinel for
 codestream-level release detection (see
 `docs/features/packages/ibs-track-release-detection.md`), submission request
 tracking (see `docs/features/packages/ibs-submission-tracking.md`), and the
-track release, Product GA, and codestream GA evidence of Product-level release
-detection (see `docs/features/packages/ibs-product-release-detection.md`,
-Track Release Evidence). Product-level advisory evidence and the pool
-repositories of the Product GA evidence use the separate anonymous
-repository-download boundary below, not these API endpoints.
+advisory attribution and the track release, Product GA, and codestream GA
+evidence of Product-level release detection (see
+`docs/features/packages/ibs-product-release-detection.md`, Advisory Attribution
+and Track Release Evidence). The advisories themselves and the pool
+repositories of the Product GA evidence come from the separate anonymous
+repository-download boundary below, not from these API endpoints.
 
 #### Project Source Info
 
@@ -985,15 +986,16 @@ GET /build/{project}/_result?view=binarylist&repository=standard&multibuild=1&pa
 ```
 
 Product release detection reads the source RPM file names of the builds of
-release packages, to identify the build that a Product's pool ships
-(`docs/features/packages/ibs-product-release-detection.md`, Release Revisions
-and Product GA Evidence). `project` is a `SUSE:` project and every `package`
-an IBS name (see [Request Point Detail](#request-point-detail)). The `package`
-parameter is repeatable, and one request names 1 to 100 distinct packages,
-because IBS rejects an overlong request URL with HTTP 414. `repository=standard`
-selects the codestream's `standard` repository, and `multibuild=1` adds the
-build results of the packages' multibuild flavors, which IBS names
-`{package}:{flavor}`.
+release packages, to identify the build that a Product's pool ships and the
+codestream whose build an advisory names
+(`docs/features/packages/ibs-product-release-detection.md`, Release Revisions,
+Product GA Evidence, and Advisory Attribution). `project` is a `SUSE:` project
+and every `package` an IBS name (see [Request Point
+Detail](#request-point-detail)). The `package` parameter is repeatable, and
+one request names 1 to 100 distinct packages, because IBS rejects an overlong
+request URL with HTTP 414. `repository=standard` selects the codestream's
+`standard` repository, and `multibuild=1` adds the build results of the
+packages' multibuild flavors, which IBS names `{package}:{flavor}`.
 
 The response is one completely consumed `<resultlist>` document with zero or
 more `<result>` children, one per architecture. Sentinel consumes:
@@ -1373,6 +1375,12 @@ Sanitized read-only verification on 2026-12-16 established the
   had a `{package}:{flavor}` binary list in every architecture, each list with
   its own source RPM, so the release package had two source RPM file names.
 
+A sanitized read-only check of the same operation on 2026-12-23, for 189 pairs
+of a package and a codestream from SLE 12 to SLE 15 SP7, returned the source
+RPMs of their release packages in the same shape, and retained contract
+fixtures of the release packages with which two codestreams released two
+versions of one package.
+
 Documentation-only, not verified: HTTP 403 responses of the release request
 collection search, of project metadata, and of the build result; the `orev=0`
 issue set of a history revision whose release package IBS deleted; the build
@@ -1625,10 +1633,10 @@ the following overrides:
 #### Product Repository Download Boundary
 
 `detect_ibs_product_releases` uses the shared `BaseFetcher` HTTP client for
-anonymous GET requests rooted at `IBS_DOWNLOAD_BASE_URL`; these downloads never
-use `IBSClient`. For its track release, Product GA, and codestream GA
-evidence, the detector uses a separate `IBSClient` instance and the API
-operations above. It requests and validates:
+anonymous GET requests rooted at `IBS_DOWNLOAD_BASE_URL`; these downloads
+never use `IBSClient`. For its advisory attribution and its track release,
+Product GA, and codestream GA evidence, the detector uses a separate
+`IBSClient` instance and the API operations above. It requests and validates:
 
 - `repodata/repomd.xml` of an update repository: exact repomd namespace, one
   optional updateinfo data entry, artifact location, compressed/open checksums
@@ -1691,10 +1699,10 @@ path use this same boundary. Full behavior is documented in
   discovery Celery task. See
   `docs/features/packages/ibs-submission-tracking.md`.
 - `detect_ibs_product_releases`: periodic `BaseFetcher` task (daily at 04:00
-  UTC) that reconciles Product occurrences without release evidence through the
-  anonymous Product repository download boundary and, for its track release,
-  Product GA, and codestream GA evidence, the IBS API. See
-  `docs/features/packages/ibs-product-release-detection.md`.
+  UTC) that reconciles Product occurrences without release evidence through
+  the anonymous Product repository download boundary and, for its advisory
+  attribution and its track release, Product GA, and codestream GA evidence,
+  the IBS API. See `docs/features/packages/ibs-product-release-detection.md`.
 
 ### Business Rules
 

@@ -1146,9 +1146,72 @@ def test_match_several_nvrs_of_one_source_name_collapse() -> None:
     snapshot = _assert_valid(update)
 
     assert _advisory(snapshot, _TARGET_ID).source_names == {"example"}
+    assert _advisory(snapshot, _TARGET_ID).source_rpms == {
+        "example": {
+            "example-1.0-150600.1.1.src.rpm",
+            "example-2.0-150600.1.1.src.rpm",
+            "example-1.0-2.1.src.rpm",
+            "example-1.0-150600.1.1.nosrc.rpm",
+        }
+    }
     match = snapshot.match(_TARGET_CVE, "example")
     assert match is not None
     assert match.advisory_id == _TARGET_ID
+
+
+def test_source_rpms_are_kept_per_source_name_without_binary_entries() -> None:
+    update = _target_with(
+        packages=[
+            source_package("alpha"),
+            source_package("alpha-tools", version="3.0"),
+            binary_package("alpha"),
+        ]
+    )
+
+    assert _advisory(_assert_valid(update), _TARGET_ID).source_rpms == {
+        "alpha": {"alpha-1.0-150600.1.1.src.rpm"},
+        "alpha-tools": {"alpha-tools-3.0-150600.1.1.src.rpm"},
+    }
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_matches_are_in_selection_order(reverse: bool) -> None:
+    updates = [
+        advisory(advisory_id, cves=[_TARGET_CVE], sources=["example"], issued=issued)
+        for advisory_id, issued in (
+            ("SUSE-2024-1", "1700000200"),
+            ("SUSE-2024-9", "1700000100"),
+            ("SUSE-2024-10", "1700000100"),
+        )
+    ]
+    if reverse:
+        updates.reverse()
+
+    matches = _parse(updateinfo_document(*updates)).matches(_TARGET_CVE, "example")
+
+    assert [item.advisory_id for item in matches] == [
+        "SUSE-2024-10",
+        "SUSE-2024-9",
+        "SUSE-2024-1",
+    ]
+
+
+def test_matches_live_fixture_of_two_shipped_versions() -> None:
+    """Both `gnutls` advisories name the CVE; only their source RPMs differ."""
+    matches = _fixture_snapshot("two_versions").matches("CVE-2026-42011", "gnutls")
+
+    assert [(m.advisory_id, m.issued, m.source_rpms["gnutls"]) for m in matches] == [
+        (
+            "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2923",
+            1783964980,
+            frozenset({"gnutls-3.4.17-8.26.1.src.rpm"}),
+        ),
+        (
+            "SUSE-SLE-SERVER-12-SP5-LTSS-EXTENDED-SECURITY-2026-2924",
+            1783965079,
+            frozenset({"gnutls-3.3.27-3.21.1.src.rpm"}),
+        ),
+    ]
 
 
 def test_match_one_advisory_matches_several_source_names() -> None:
