@@ -121,12 +121,18 @@ class ServerConnection:
         routing_key: str,
         content_type: str | None,
         exchange: str = "pubsub",
+        preceded_by: tuple[base.Frame, ...] = (),
     ) -> int:
-        """Push one delivery to the consumer; returns its delivery tag."""
+        """Push one delivery to the consumer; returns its delivery tag.
+
+        The frames of `preceded_by` go out in the same write, ahead of the
+        delivery, so that the client reads them together.
+        """
         assert self.consumer_tag is not None, "no consumer started"
         self._delivery_tag += 1
         self.send(
             self.consumer_channel,
+            *preceded_by,
             commands.Basic.Deliver(
                 self.consumer_tag, self._delivery_tag, False, exchange, routing_key
             ),
