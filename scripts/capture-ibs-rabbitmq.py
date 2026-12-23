@@ -265,8 +265,15 @@ async def capture(args: argparse.Namespace) -> int:
         }
     )
 
+    # Set while the consumer_ready record of the current connection exists.
+    # The first delivery can arrive together with the broker's reply to
+    # basic.consume, and its callback can then run before consume() returns.
+    # A callback that still waits when its channel closes is cancelled.
+    ready_recorded = asyncio.Event()
+
     async def on_message(message: IncomingMessage) -> None:
         nonlocal message_count
+        await ready_recorded.wait()
         rk = message.routing_key or "<none>"
         key_counts[rk] += 1
 
@@ -329,6 +336,7 @@ async def capture(args: argparse.Namespace) -> int:
             # client closes it, so a broker-side loss is observed through
             # the close callbacks and the broker's `basic.cancel`.
             lost: asyncio.Future[str] = loop.create_future()
+            ready_recorded.clear()
             try:
                 connection = await aio_pika.connect(
                     args.broker_url,
@@ -384,6 +392,7 @@ async def capture(args: argparse.Namespace) -> int:
                         ),
                     }
                 )
+                ready_recorded.set()
                 reconnect_attempt = 0
 
                 stop_task = asyncio.create_task(stop_event.wait())
