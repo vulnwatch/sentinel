@@ -112,18 +112,27 @@ async def test_capture_after_broker_side_loss_records_it_and_reconnects(
     tmp_path: Path, lose: Callable[[ServerConnection], None], reason: str
 ) -> None:
     output = tmp_path / "events.jsonl"
-    async with FakeAmqpServer() as broker, _capture(broker, output) as process:
+    # The broker withholds ConsumeOk, so that the test sends it together with
+    # the delivery on the new connection.
+    async with (
+        FakeAmqpServer(replies={commands.Basic.Consume: None}) as broker,
+        _capture(broker, output) as process,
+    ):
         first = await broker.connection(0)
-        await first.wait_for(commands.Basic.Consume)
+        consume = await first.wait_for(commands.Basic.Consume)
+        first.send(
+            first.consumer_channel, commands.Basic.ConsumeOk(consume.consumer_tag)
+        )
         lose(first)
         # The lost connection is closed before the reconnection.
         await first.wait_closed()
         second = await broker.connection(1)
-        await second.wait_for(commands.Basic.Consume)
+        consume = await second.wait_for(commands.Basic.Consume)
         tag = second.deliver(
             _BODY,
             routing_key=_ROUTING_KEY,
             content_type="application/octet-stream",
+            preceded_by=(commands.Basic.ConsumeOk(consume.consumer_tag),),
         )
         ack = await second.wait_for(commands.Basic.Ack)
         stderr = await _stop(process)
