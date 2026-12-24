@@ -240,7 +240,9 @@ Two provisioning modes, selected automatically:
 
    Prerequisite: Docker Engine or Docker Desktop must be available locally.
    Testcontainers uses the Docker daemon; Podman compatibility endpoints are
-   not a supported test-provisioning path.
+   not a supported test-provisioning path. On Linux, the local process
+   system suite needs a rootful Docker Engine (see Broker Connection Loss
+   Recovery).
 
 ### Schema Setup
 

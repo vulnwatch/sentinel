@@ -40,7 +40,8 @@ Please report unacceptable behavior to security@suse.com.
 - **Python 3.15** (managed via [uv](https://docs.astral.sh/uv/))
 - **Docker Engine or Docker Desktop with Docker Compose 2.32.2+** (for local
   PostgreSQL and Redis, automatic test provisioning, the image-smoke suite,
-  and the shell lint of the pre-commit hook)
+  and the shell lint of the pre-commit hook). On Linux, the system test suite,
+  which the pre-push hook runs, needs a rootful Docker Engine
 
 ### Quick Start
 

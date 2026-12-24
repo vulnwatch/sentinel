@@ -3509,10 +3509,11 @@ for the record schema.
    [Kubernetes Workloads](#kubernetes-workloads), Worker recovery and probes).
    Take a stack dump of the worker's main process (see
    [Slow or Hung Process](#slow-or-hung-process)), restart the worker, and
-   report the dump and the deployed version. After the restart, the worker discards the scheduled runs that expired in
-   the meantime and logs `scheduled_run_expired` for each. Runs that a version
-   without scheduled run expiry published never expire; to drop such a backlog,
-   empty the queues, which
+   report the dump and the deployed version. After the restart, the worker
+   discards the scheduled runs that expired in the meantime and logs
+   `scheduled_run_expired` for each. Runs that a version without scheduled run
+   expiry published never expire; to drop such a backlog, empty the queues,
+   which
    [Task queue loss is acceptable](#redis-durability-memory-and-persistence)
    permits
 
