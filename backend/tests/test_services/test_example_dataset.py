@@ -2625,7 +2625,7 @@ class TestTickets:
 
         async def reader(
             db: AsyncSession,
-        ) -> list[tuple[int, str, str | None, str | None, str | None, Any, Any]]:
+        ) -> list[tuple[Any, ...]]:
             actor = aliased(User)
             rows = await db.execute(
                 select(
@@ -3401,7 +3401,7 @@ class TestPackages:
             db: AsyncSession,
         ) -> tuple[
             list[tuple[str, bool, str | None, datetime | None]],
-            list[tuple[str | None, Any, Any, Any, datetime]],
+            list[tuple[Any, ...]],
         ]:
             packages = await package_service.get_ticket_packages(
                 db,

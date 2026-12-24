@@ -1522,7 +1522,9 @@ class _DurableSourceProjection:
     kev_run_finished_at: datetime | None
 
 
-def _durable_source_status_statement(cve_id: str, caller: TicketCaller) -> Select[Any]:
+def _durable_source_status_statement(
+    cve_id: str, caller: TicketCaller
+) -> Select[*tuple[Any, ...]]:
     """One statement: the accessible CVE with one row per `CVESource` row
     (or one row without a source), each carrying the same scalar
     `FetcherConfig`, `CVEKEVEntry`, and KEV-run inputs."""

@@ -97,12 +97,12 @@ class BaseAuditLog:
         await session.flush()
 
     @classmethod
-    def apply_date_filters(
+    def apply_date_filters[*Ts](
         cls,
-        query: Select[Any],
+        query: Select[*Ts],
         from_date: date | datetime | None = None,
         to_date: date | datetime | None = None,
-    ) -> Select[Any]:
+    ) -> Select[*Ts]:
         """Apply inclusive `created_at` date range filters to a query.
 
         - `from_date` only: `WHERE created_at >= from_date`
@@ -129,11 +129,11 @@ class BaseAuditLog:
         return query
 
     @classmethod
-    def filter_by_actor(
+    def filter_by_actor[*Ts](
         cls,
-        query: Select[Any],
+        query: Select[*Ts],
         actor: str | None = None,
-    ) -> Select[Any]:
+    ) -> Select[*Ts]:
         """Filter audit events by actor (the `user_id` column).
 
         - `actor` is `None`: no filter applied
