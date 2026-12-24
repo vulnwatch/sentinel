@@ -164,6 +164,17 @@ factory then refuses to start with an error that names these settings
 but never their value — see
 `docs/features/platform/fetcher-infrastructure.md` (Startup Validation).
 
+### Broker Connection Loss
+
+`broker_transport_options` is a fixed application-level setting (not an
+environment variable) that enables TCP keepalive (10 seconds idle, 3 probes
+at 5-second intervals) and a `TCP_USER_TIMEOUT` of 15 seconds on every
+broker connection of the Celery application. It bounds how long a worker or a
+publication waits on a connection whose network path failed silently, so that
+the worker reconnects instead of no longer consuming. See
+`docs/features/platform/fetcher-infrastructure.md` (Celery Integration,
+Broker connection loss).
+
 ### Redbeat Scheduler
 
 `celery-redbeat` (the dynamic Beat scheduler) uses the same Redis

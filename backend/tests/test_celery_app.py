@@ -20,6 +20,8 @@ RedBeat schedule reconciliation itself
 from __future__ import annotations
 
 import logging
+import socket
+import sys
 import warnings
 from collections.abc import Iterator
 from datetime import timedelta
@@ -226,6 +228,66 @@ class TestRedbeatRedisOptions:
         app = create_celery_app(_settings())
         redis_options = app.conf.get("redbeat_redis_options")
         assert not redis_options or "retry_period" not in redis_options
+
+
+class TestBrokerConnectionLoss:
+    """Every broker connection gives up a silent peer after 15 seconds (see
+    docs/features/platform/fetcher-infrastructure.md, Celery Integration,
+    Broker connection loss)."""
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize("pool_name", ["pool", "async_pool"])
+    @pytest.mark.skipif(
+        sys.platform != "linux", reason="other systems lack some of the options"
+    )
+    def test_broker_sockets_bound_silent_connection_loss(
+        self, celery_test_app: Celery, pool_name: str
+    ) -> None:
+        # `pool` serves publications and synchronous commands, `async_pool`
+        # the connections that a worker's event loop consumes from.
+        with celery_test_app.connection_for_write() as connection:
+            pool = getattr(connection.default_channel, pool_name)
+            broker_connection = pool.get_connection()
+            try:
+                sock = broker_connection._sock
+                keepalive = sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+                options = {
+                    name: sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, name))
+                    for name in (
+                        "TCP_KEEPIDLE",
+                        "TCP_KEEPINTVL",
+                        "TCP_KEEPCNT",
+                        "TCP_USER_TIMEOUT",
+                    )
+                }
+            finally:
+                pool.release(broker_connection)
+
+        assert keepalive == 1
+        assert options == {
+            "TCP_KEEPIDLE": 10,
+            "TCP_KEEPINTVL": 5,
+            "TCP_KEEPCNT": 3,
+            "TCP_USER_TIMEOUT": 15_000,
+        }
+
+    @pytest.mark.unit
+    def test_missing_socket_constants_are_left_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # macOS, a supported development host, has neither constant.
+        monkeypatch.delattr(socket, "TCP_KEEPIDLE", raising=False)
+        monkeypatch.delattr(socket, "TCP_USER_TIMEOUT", raising=False)
+
+        app = create_celery_app(_settings())
+
+        assert app.conf.broker_transport_options == {
+            "socket_keepalive": True,
+            "socket_keepalive_options": {
+                socket.TCP_KEEPINTVL: 5,
+                socket.TCP_KEEPCNT: 3,
+            },
+        }
 
 
 @pytest.mark.unit

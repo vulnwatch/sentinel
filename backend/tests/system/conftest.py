@@ -12,9 +12,10 @@ a side effect) happens exclusively inside `_fetcher_harness`, so a
 `pytest -m 'not system'` collection of this directory never registers
 the test-only fetcher in the collecting process.
 
-Two fixtures share that harness: `fetcher_pipeline_harness` on the pytest
-worker's Redis logical database, and `broker_restart_harness` on a Redis
-container dedicated to the test (testing-strategy.md, Broker Restart
+Three fixtures share that harness: `fetcher_pipeline_harness` on the pytest
+worker's Redis logical database, and `broker_restart_harness` and
+`broker_connection_loss_harness` on a Redis container dedicated to the test
+(testing-strategy.md, Broker Restart Recovery and Broker Connection Loss
 Recovery).
 """
 
@@ -55,7 +56,12 @@ from app.services.base_fetcher import FETCHER_REGISTRY
 from app.services.fetcher_schedule import _build_entry, delete_fetcher_entry
 from app.services.session_service import create_session
 from tests.support.celery_apps import create_celery_test_app
-from tests.support.redis import DedicatedRedisContainer, dedicated_redis_container
+from tests.support.redis import (
+    DedicatedRedisContainer,
+    DetachableRedisContainer,
+    dedicated_redis_container,
+    detachable_redis_container,
+)
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -1099,6 +1105,47 @@ async def _count_dedicated_redis_keys(url: str) -> int:
         return size
 
 
+@contextlib.asynccontextmanager
+async def _dedicated_broker_harness(
+    broker_url: str,
+    *,
+    run_dir: Path,
+    engine: AsyncEngine,
+    session_factory: async_sessionmaker[AsyncSession],
+    broker: DedicatedRedisContainer | None = None,
+) -> AsyncIterator[FetcherPipelineHarness]:
+    """`_fetcher_harness` on a Redis container dedicated to the test: the
+    spawned processes' broker and application Redis. PostgreSQL remains
+    the pytest worker's database.
+
+    The pytest-host Celery app publishes to the container, so the caller
+    removes `CELERY_BROKER_URL` from the environment as in
+    `celery_test_app`. The harness cleanup stops the worker before the
+    caller removes the container.
+    """
+    celery_app = create_celery_test_app(broker_url)
+    ensure_conf(celery_app)
+    env = build_system_process_env(
+        database_url=engine.url.render_as_string(hide_password=False),
+        redis_url=broker_url,
+        jwt_secret_key=_SYSTEM_TEST_JWT_SECRET_KEY,
+        home_dir=run_dir,
+    )
+    try:
+        async with _fetcher_harness(
+            run_dir=run_dir,
+            celery_app=celery_app,
+            session_factory=session_factory,
+            env=env,
+            flush_redis=lambda: _flush_dedicated_redis(broker_url),
+            count_redis_keys=lambda: _count_dedicated_redis_keys(broker_url),
+            broker=broker,
+        ) as harness:
+            yield harness
+    finally:
+        celery_app.close()
+
+
 @pytest_asyncio.fixture
 async def broker_restart_harness(
     tmp_path: Path,
@@ -1106,37 +1153,40 @@ async def broker_restart_harness(
     real_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[FetcherPipelineHarness]:
-    """`_fetcher_harness` on a Redis 8 container dedicated to the test,
-    with persistence disabled: the spawned processes' broker and
-    application Redis, which the test may stop and start
-    (testing-strategy.md, Broker Restart Recovery). PostgreSQL remains
-    the pytest worker's database.
-
-    The pytest-host Celery app publishes to the container, so
-    `CELERY_BROKER_URL` is removed from the environment as in
-    `celery_test_app`. The harness cleanup stops the worker before the
-    container is removed.
-    """
+    """`_dedicated_broker_harness` on a Redis 8 container that the test may
+    stop and start, with persistence disabled (testing-strategy.md, Broker
+    Restart Recovery)."""
     monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
     with dedicated_redis_container() as broker:
-        celery_app = create_celery_test_app(broker.url)
-        ensure_conf(celery_app)
-        env = build_system_process_env(
-            database_url=_engine.url.render_as_string(hide_password=False),
-            redis_url=broker.url,
-            jwt_secret_key=_SYSTEM_TEST_JWT_SECRET_KEY,
-            home_dir=tmp_path,
-        )
-        try:
-            async with _fetcher_harness(
-                run_dir=tmp_path,
-                celery_app=celery_app,
-                session_factory=real_session_factory,
-                env=env,
-                flush_redis=lambda: _flush_dedicated_redis(broker.url),
-                count_redis_keys=lambda: _count_dedicated_redis_keys(broker.url),
-                broker=broker,
-            ) as harness:
-                yield harness
-        finally:
-            celery_app.close()
+        async with _dedicated_broker_harness(
+            broker.url,
+            run_dir=tmp_path,
+            engine=_engine,
+            session_factory=real_session_factory,
+            broker=broker,
+        ) as harness:
+            yield harness
+
+
+@pytest_asyncio.fixture
+async def broker_connection_loss_harness(
+    tmp_path: Path,
+    _engine: AsyncEngine,
+    real_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[tuple[FetcherPipelineHarness, DetachableRedisContainer]]:
+    """`_dedicated_broker_harness` on a Redis 8 container that the test may
+    detach from its network, and that container (testing-strategy.md,
+    Broker Connection Loss Recovery)."""
+    monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
+    with detachable_redis_container() as broker:
+        async with _dedicated_broker_harness(
+            broker.url,
+            run_dir=tmp_path,
+            engine=_engine,
+            session_factory=real_session_factory,
+        ) as harness:
+            yield harness, broker
+            # The harness cleanup needs the broker, also after a test that
+            # failed while it was detached.
+            broker.attach()

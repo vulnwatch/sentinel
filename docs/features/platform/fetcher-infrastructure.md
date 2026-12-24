@@ -2106,6 +2106,43 @@ domain-state and structured-log observability. `celery-redbeat` stores
 its dynamic schedule under the broker URL (`redbeat:` key prefix) and has
 no dependency on a result backend.
 
+**Broker connection loss**: a network path can fail without closing its
+connections: no FIN or RST arrives, and a read on such a connection waits
+until the kernel gives up, about 15 minutes with Linux defaults. A worker
+reads from the broker on its event loop, for example after each heartbeat, so
+one such read stops all consumption, and the worker can then block on its next
+dead connection in the same way. The Celery application therefore sets
+fixed TCP options in `broker_transport_options`, which apply to every broker
+connection of the workers and of the processes that publish tasks (API server
+and Beat):
+
+| Socket option | Value | Effect |
+|---------------|-------|--------|
+| `SO_KEEPALIVE` | on | Probe an idle connection |
+| `TCP_KEEPIDLE` | 10 seconds | Idle time before the first probe |
+| `TCP_KEEPINTVL` | 5 seconds | Interval between probes |
+| `TCP_KEEPCNT` | 3 | Unanswered probes before the connection closes; without effect where `TCP_USER_TIMEOUT` applies |
+| `TCP_USER_TIMEOUT` | 15000 milliseconds | Time that sent data or probes may stay unacknowledged before the connection closes; it also bounds connecting |
+
+The kernel then closes a dead connection after about 15 to 20 seconds. The
+read fails, and the worker reconnects as after a broker restart. The bound
+MUST stay below 26 seconds, the earliest time at which kombu's own health
+checks replace a silent connection: that replacement skips the worker's
+reconnection and can block the event loop permanently once the pool has
+replaced a child process (celery/kombu#2957). For the same reason,
+`socket_timeout` is not set: it bounds single reads but leaves the dead
+connections to those health checks. A broker whose process hangs while its
+host still acknowledges packets is outside this bound; the worker waits and
+continues when the broker does.
+
+The bound is that of Linux, the system of the image. On a development host
+whose system lacks one of the options, such as `TCP_USER_TIMEOUT` on macOS,
+the application leaves that option out.
+
+These values MUST NOT be configurable via environment variables: they depend
+on kombu's timing, not on the deployment. RedBeat's own Redis client does not
+use them (see "Redbeat Configuration").
+
 The Celery application imports task modules explicitly after constructing the
 singleton app so decorators register against that instance. The
 `resolve_ticket_packages` and `fetch_single_cve` sub-operations are registered

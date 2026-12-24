@@ -240,7 +240,9 @@ Two provisioning modes, selected automatically:
 
    Prerequisite: Docker Engine or Docker Desktop must be available locally.
    Testcontainers uses the Docker daemon; Podman compatibility endpoints are
-   not a supported test-provisioning path.
+   not a supported test-provisioning path. On Linux, the local process
+   system suite needs a rootful Docker Engine (see Broker Connection Loss
+   Recovery).
 
 ### Schema Setup
 
@@ -2024,6 +2026,39 @@ scenario and is not a wait for a condition. Cleanup follows Deterministic
 Cleanup on the dedicated container, which is removed last, after the
 worker has stopped.
 
+### Broker Connection Loss Recovery
+
+A system test proves that a worker does not keep waiting on broker
+connections that died without a FIN or RST
+(`docs/features/platform/fetcher-infrastructure.md`, Celery Integration,
+Broker connection loss). The spawned worker uses a Redis 8 container
+dedicated to the test, as in Broker Restart Recovery, on a Docker network
+dedicated to it, and connects to the container's own address: behind a
+published port, Docker's proxy on the host would keep the connections alive.
+A host reaches that address with a rootful Docker Engine on Linux, as in CI,
+but not with Docker Desktop or a rootless daemon. The bound under test is also
+that of the Linux kernel, so the test is skipped on any other operating
+system; on Linux, an unreachable container fails it. The test MUST prove:
+
+1. A real worker started with `--pool=prefork` executes a scheduled
+   `run_fetcher` message, as in Broker Restart Recovery, point 2.
+2. The container is detached from its network for longer than the bound on a
+   dead connection and attached again under the same address, while the
+   server keeps running. The worker's log then shows a new connection to the
+   broker. Without the TCP options, the worker still waits on its old
+   connections and logs none.
+3. A scheduled message published afterwards is executed and finalizes a new
+   `FetcherRun`, and the worker is the same process throughout.
+
+The time without network constructs the scenario and is not a wait for a
+condition; the other waits use the bounded polls of Bounded Waiting and
+Diagnostics. Before cleanup, the container is attached again if the test
+failed while it was detached.
+
+An integration test reads the socket options of Broker connection loss from
+an open broker connection, both of the pool that publishes and of the pool
+that a worker consumes from. It is skipped on other systems than Linux.
+
 ### Scheduled Run Expiry
 
 A system test proves, on the pytest worker's Redis logical database,
@@ -2074,8 +2109,9 @@ assertion already failed.
 
 - Uses the worker-specific Redis logical database and PostgreSQL
   database (same isolation as the ordinary suite). The broker restart
-  test uses its dedicated Redis container instead of the logical
-  database (see Broker Restart Recovery).
+  and broker connection loss tests use their dedicated Redis containers
+  instead of the logical database (see Broker Restart Recovery and Broker
+  Connection Loss Recovery).
 - Leaves the pytest process's fetcher registry exactly as it found it,
   so later tests on the same worker never observe the test-only fetcher
   (see Registration Boundary); cleanup verification fails the test
