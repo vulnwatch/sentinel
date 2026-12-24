@@ -585,14 +585,14 @@ def _accessible_parent(sequence_id: int, caller: TicketCaller) -> CTE:
     )
 
 
-def _apply_event_filters(
-    events: Select[Any],
+def _apply_event_filters[*Ts](
+    events: Select[*Ts],
     *,
     event_types: Collection[TicketAuditEventType] | None,
     search: str | None,
     from_date: date | datetime | None,
     to_date: date | datetime | None,
-) -> Select[Any]:
+) -> Select[*Ts]:
     """Apply the client filters that every Ticket audit list shares
     (ticket-audit-log.md, `list_ticket_events()` steps 2, 4, and 5).
 

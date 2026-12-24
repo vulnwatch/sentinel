@@ -403,7 +403,7 @@ def global_list_statement(
     sort_order: SortOrder,
     page: int,
     per_page: int,
-) -> Select[Any]:
+) -> Select[*tuple[Any, ...]]:
     """Build the one statement of a workbench global list.
 
     A CTE chain over one candidate set: the caller-visible, owner-owned,
@@ -480,7 +480,7 @@ def ticket_work_statement(
     caller: TicketCaller,
     evaluation_date: date,
     evaluation_instant: datetime,
-) -> Select[Any]:
+) -> Select[*tuple[Any, ...]]:
     """Build the one statement of the per-Ticket workbench aggregate.
 
     Selects the Ticket by `sequence_id` under the canonical visibility

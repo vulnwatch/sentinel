@@ -296,7 +296,7 @@ def _json_rows(*columns: Any) -> ColumnElement[Any]:
 
 def _page_statement(
     evaluation_date: date, mark: uuid.UUID, last_id: uuid.UUID | None
-) -> Select[Any]:
+) -> Select[*tuple[Any, ...]]:
     """One keyset page of CVEs with every unit input.
 
     Each row carries the CVE identity and persisted severity, the complete

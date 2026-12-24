@@ -488,7 +488,7 @@ class TestSourceCache:
         assert build_source_cache(content).names == {CNA_SOURCE: CNA_NAME}
 
     def test_unconsumed_entry_and_envelope_members_are_ignored(self) -> None:
-        entry = _source(CNA_NAME, CNA_SOURCE) | {
+        entry: dict[str, Any] = _source(CNA_NAME, CNA_SOURCE) | {
             "contactEmail": 1,
             "lastModified": None,
             "created": [],
