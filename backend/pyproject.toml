@@ -26,7 +26,10 @@ dependencies = [
     # directly instead of through the uvicorn[standard] extra, which also
     # installs websockets, PyYAML, and watchfiles that the runtime never
     # uses (watchfiles backs `uvicorn --reload` and is a dev dependency).
-    "uvicorn>=0.52.3",
+    # 0.57.0: adds the lame duck period that docs/deployment.md (Kubernetes
+    # Workloads, API server restarts) recommends; an earlier version ignores
+    # UVICORN_TIMEOUT_LAME_DUCK silently.
+    "uvicorn>=0.57.0",
     "uvloop>=0.23.0; sys_platform != 'win32' and sys_platform != 'cygwin' and platform_python_implementation != 'PyPy'",
     "httptools>=0.9.0",
     # 2.1.10: the asyncpg dialect raises the PEP 249 subclass of each
