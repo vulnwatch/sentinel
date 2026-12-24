@@ -2584,11 +2584,16 @@ states the limits for `--concurrency=1`.
 the broker is reachable again after a restart or an outage, without a process
 restart: the worker reconnects with its own retries and executes the tasks
 published after the reconnection. Celery's Redis transport, kombu, provides
-this; releases before 5.7.0 could leave a worker connected but idle after a
-reconnection (celery/celery#8030, celery/kombu#2629). The local process
-system suite verifies the requirement with a real worker and repeated
-restarts of a real broker
-(`docs/features/platform/testing-strategy.md`, Broker Restart Recovery).
+this when the broker closes its connections; releases before 5.7.0 could
+leave a worker connected but idle after a reconnection (celery/celery#8030,
+celery/kombu#2629). When a network path fails without closing the
+connections, the Celery application's fixed TCP options close them within
+about 20 seconds, and the worker then reconnects in the same way
+(`docs/features/platform/fetcher-infrastructure.md`, Celery Integration,
+Broker connection loss). The local process system suite verifies both cases
+with a real worker and a real broker
+(`docs/features/platform/testing-strategy.md`, Broker Restart Recovery and
+Broker Connection Loss Recovery).
 The scheduled runs that Beat published while no worker consumed expire,
 except the most recent of each fetcher (see
 [Redis Durability, Memory, and Persistence](#redis-durability-memory-and-persistence),
@@ -3498,11 +3503,13 @@ for the record schema.
    Celery worker does not consume it
 8. If a worker runs but receives no task while its queue grows (`LLEN celery`
    or `LLEN git` in the broker database), and its log ends after a reconnection
-   to the broker (`Connected to redis://…`, then a `mingle:` line), the worker
-   is connected but does not consume, which should not occur with the locked
-   dependencies (see [Kubernetes Workloads](#kubernetes-workloads), Worker
-   recovery and probes). Restart the worker and report the deployed version.
-   After the restart, the worker discards the scheduled runs that expired in
+   to the broker (`Connected to redis://…`, then a `mingle:` line) or with
+   `dropping stale connection`, the worker is connected but does not consume,
+   which should not occur with the locked dependencies (see
+   [Kubernetes Workloads](#kubernetes-workloads), Worker recovery and probes).
+   Take a stack dump of the worker's main process (see
+   [Slow or Hung Process](#slow-or-hung-process)), restart the worker, and
+   report the dump and the deployed version. After the restart, the worker discards the scheduled runs that expired in
    the meantime and logs `scheduled_run_expired` for each. Runs that a version
    without scheduled run expiry published never expire; to drop such a backlog,
    empty the queues, which

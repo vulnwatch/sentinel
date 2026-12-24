@@ -42,7 +42,8 @@ PostgreSQL-backed, admin-configurable schedules. No `FETCHER_REGISTRY`,
 
 from __future__ import annotations
 
-from typing import Any
+import socket
+from typing import Any, Final
 
 import structlog
 from celery import Celery
@@ -68,6 +69,23 @@ _REDBEAT_LOCK_TIMEOUT = _BEAT_MAX_LOOP_INTERVAL * 5
 # docs/features/platform/fetcher-infrastructure.md (Redbeat
 # Configuration).
 _REDBEAT_SOCKET_TIMEOUT = 2
+# Bound how long a broker connection that died without a FIN or RST stays
+# open: the kernel closes it once the broker has acknowledged nothing for
+# `TCP_USER_TIMEOUT` milliseconds, and probes an idle connection so that this
+# also happens without pending data. The bound stays below the 26 seconds
+# after which kombu replaces such a connection on its own, which can block
+# the worker for good (celery/kombu#2957) — see
+# docs/features/platform/fetcher-infrastructure.md (Celery Integration,
+# Broker connection loss). Keyed by the name of the `socket` constant,
+# because a development host other than Linux lacks some of them.
+_BROKER_TCP_OPTIONS: Final[frozendict[str, int]] = frozendict(
+    {
+        "TCP_KEEPIDLE": 10,
+        "TCP_KEEPINTVL": 5,
+        "TCP_KEEPCNT": 3,
+        "TCP_USER_TIMEOUT": 15_000,
+    }
+)
 
 # Static Beat schedule for non-fetcher periodic tasks (see
 # docs/features/platform/fetcher-infrastructure.md, Non-Fetcher
@@ -158,6 +176,14 @@ def create_celery_app(app_settings: Settings) -> Celery:
         # same env var), so passing it explicitly keeps this value as the
         # effective source of truth in every real invocation.
         broker_url=app_settings.celery_broker_url,
+        broker_transport_options={
+            "socket_keepalive": True,
+            "socket_keepalive_options": {
+                getattr(socket, name): value
+                for name, value in _BROKER_TCP_OPTIONS.items()
+                if hasattr(socket, name)
+            },
+        },
         result_backend=None,
         task_ignore_result=True,
         # With a result expiry set and no auto-expiring backend, Celery Beat

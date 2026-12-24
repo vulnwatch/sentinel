@@ -4,7 +4,8 @@ See docs/features/platform/testing-strategy.md (Redis Strategy) for the
 fixture contract these helpers support: `redis_url_from_client()` serves
 the shared worker database, and `dedicated_redis_container()` serves the
 server-global scenarios (restart, flush, unavailability) that must never
-run against the shared server.
+run against the shared server. `detachable_redis_container()` is the
+variant whose network the test can cut without closing a connection.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from tests.support.container_images import REDIS_IMAGE
 
 if TYPE_CHECKING:
     from testcontainers.community.redis import RedisContainer
+    from testcontainers.core.network import Network
 
 _REDIS_PORT = 6379
 
@@ -186,3 +188,85 @@ def dedicated_redis_container() -> Iterator[DedicatedRedisContainer]:
         yield dedicated
     finally:
         container.stop()
+
+
+class DetachableRedisContainer:
+    """A running Redis 8 container that belongs to one test and that the
+    test can detach from its network.
+
+    `url` addresses the container itself, not a published port: behind a
+    published port, Docker's proxy on the host would keep answering for a
+    detached container. Created and removed by
+    `detachable_redis_container()`.
+    """
+
+    def __init__(self, container: RedisContainer, network: Network) -> None:
+        wrapped = container.get_wrapped_container()
+        wrapped.reload()
+        self._container = wrapped
+        self._network = wrapped.client.networks.get(network.id)
+        self._address: str = wrapped.attrs["NetworkSettings"]["Networks"][network.name][
+            "IPAddress"
+        ]
+        self._attached = True
+
+    @property
+    def url(self) -> str:
+        """URL of logical database 0 of the container."""
+        return f"redis://{self._address}:{_REDIS_PORT}/0"
+
+    def detach(self) -> None:
+        """Cut the container's network. Neither side of an established
+        connection receives a FIN or RST, as when a network path fails."""
+        self._network.disconnect(self._container)
+        self._attached = False
+
+    def attach(self) -> None:
+        """Restore the network under the same address and wait until the
+        server answers `PING`. Does nothing while attached."""
+        if self._attached:
+            return
+        self._network.connect(self._container, ipv4_address=self._address)
+        self._attached = True
+        wait_until_redis_ready(self.url)
+
+
+def _free_subnet() -> str:
+    """The subnet that Docker assigns to a new bridge network."""
+    from testcontainers.core.docker_client import DockerClient
+    from testcontainers.core.network import Network
+
+    with Network() as network:
+        attributes = DockerClient().client.networks.get(network.id).attrs
+        subnet: str = attributes["IPAM"]["Config"][0]["Subnet"]
+    return subnet
+
+
+@contextmanager
+def detachable_redis_container() -> Iterator[DetachableRedisContainer]:
+    """Run a Redis 8 container dedicated to the calling test on a network
+    dedicated to it (docs/features/platform/testing-strategy.md, Broker
+    Connection Loss Recovery).
+
+    The test connects to the container's own address, which the host
+    reaches with a rootful Docker Engine on Linux, but not with Docker
+    Desktop or a rootless daemon. The server runs as
+    `redis_server_container()` describes, but without protected mode, which
+    would refuse every client outside the container. The container and the
+    network are always removed on exit.
+    """
+    from testcontainers.core.network import Network
+
+    # Docker lets a container choose its address, as `attach()` does, only
+    # in a network with a configured subnet.
+    ipam = {"Driver": "default", "Config": [{"Subnet": _free_subnet()}]}
+    with Network(docker_network_kw={"ipam": ipam}) as network:
+        container = redis_server_container().with_network(network)
+        container.with_command([*_SERVER_ARGUMENTS, "--protected-mode", "no"])
+        try:
+            container.start()
+            detachable = DetachableRedisContainer(container, network)
+            wait_until_redis_ready(detachable.url)
+            yield detachable
+        finally:
+            container.stop()
