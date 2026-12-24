@@ -360,6 +360,7 @@ database that holds data, including a partially loaded dataset.
 | `IBS_RABBITMQ_URL` | Credential-bearing AMQPS URL | Supply through the environment or secret store; never log it |
 | `SLACK_BOT_TOKEN` | Bot token of SUSE's internal Slack app | Supply to the Celery worker through the environment or secret store; never log it. Empty or unset disables user pictures; the next run of `sync_slack_avatars` clears the stored ones (`docs/features/identity/user-avatars.md`) |
 | `BUGZILLA_API_KEY` | API key of Sentinel's SUSE Bugzilla account | Supply to the API server through the environment or secret store; never log it. Empty or unset makes the needinfo count anonymous, so it counts only public bugs (`docs/features/integrations/bugzilla-needinfo-count.md`) |
+| `UVICORN_TIMEOUT_LAME_DUCK` | `5` | API server only (see [Kubernetes Workloads](#kubernetes-workloads), API server restarts) |
 
 #### Deployment Steps
 
@@ -2571,6 +2572,28 @@ needs an explicit rerun (see
 [CVSS Recalculation Recovery](#cvss-recalculation-recovery)). Before scaling
 the workers to zero, wait until no fetcher run is `running`
 (`GET /api/v1/fetchers`), or accept the delay.
+
+**API server restarts.** On `SIGTERM`, uvicorn stops accepting connections at
+once and then finishes the requests in progress. Kubernetes removes the
+stopping pod from its Service at the same time, not before, so during a
+rolling update a proxy in front of the API can still open a connection to that
+pod, which refuses it, and answer `502` to its client. A deployment with a
+proxy or load balancer in front of the API should therefore set the
+environment variable `UVICORN_TIMEOUT_LAME_DUCK` of the API server to `5`. For
+that many seconds after `SIGTERM`, uvicorn still accepts connections and
+serves requests, and closes each HTTP/1.1 connection after its next response,
+so that the proxy opens a new one, to another pod once the removal is
+complete; the usual shutdown follows. Connections were refused for up to 0.3
+seconds after `SIGTERM` in a measurement on a small cluster; 5 seconds leave a
+margin for a slower removal. The image does not set the variable, so that a
+stop without a proxy, such as that of the image smoke stack, stays immediate.
+
+The API server's stop grace period must cover these seconds plus the longest
+request in progress, which uvicorn waits for without a limit of its own;
+Kubernetes' default of 30 seconds leaves 25 seconds for it. The setting does
+not cover the eviction of the only replica, because no other pod is ready to
+take its requests: an eviction without failed requests needs at least two
+replicas.
 
 **Worker concurrency.** When `--concurrency` is omitted, Celery's prefork pool
 starts one child process per CPU reported by `os.cpu_count()`. In a container
