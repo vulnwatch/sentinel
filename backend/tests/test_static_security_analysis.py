@@ -11,6 +11,9 @@ The behavior tests run the locked ruff with the backend configuration on a
 source passed on its standard input, under the name of a file of `app/` or
 `tests/`; ruff writes no cache and changes no file. The configuration tests
 read the ruff configuration and the files that `ruff check .` analyzes.
+
+One behavior test covers general lint rules instead: the `PLE` rules that
+report a raw invisible character in a string literal, next to `PLE2502`.
 """
 
 from __future__ import annotations
@@ -129,6 +132,26 @@ def test_app_source_with_a_finding_fails_the_analysis(
 )
 def test_accepted_source_passes_the_analysis(source: str, filename: str) -> None:
     assert _check(source, filename) == (0, set())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("filename", ["app/example.py", "tests/test_example.py"])
+@pytest.mark.parametrize(
+    ("character", "code"),
+    [
+        pytest.param("\b", "PLE2510", id="backspace"),
+        pytest.param("\x1a", "PLE2512", id="substitute"),
+        pytest.param("\x1b", "PLE2513", id="escape"),
+        pytest.param("\0", "PLE2514", id="null"),
+        pytest.param("\u200b", "PLE2515", id="zero-width-space"),
+    ],
+)
+def test_raw_invisible_character_in_a_string_fails_the_lint_run(
+    character: str, code: str, filename: str
+) -> None:
+    # General lint rules of the `PLE` family, not rules of the security
+    # analysis: they apply to tests/ too (issue #1540).
+    assert _check(f'TEXT = "left{character}right"\n', filename) == (1, {code})
 
 
 def _security_rules() -> frozenset[str]:

@@ -129,6 +129,7 @@ select = [
     "RUF",   # ruff-specific rules
     "C4",    # flake8-comprehensions
     "LOG",   # flake8-logging
+    "PLE",   # pylint errors
     # Static security analysis (docs/conventions.md, Static Security
     # Analysis): flake8-bandit, bidirectional Unicode control characters,
     # and noqa comments that name no rule code.
