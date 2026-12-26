@@ -109,6 +109,18 @@ def test_release_please_config_creates_a_tagged_draft_release() -> None:
 
 
 @pytest.mark.unit
+def test_release_please_config_ignores_pull_request_overrides() -> None:
+    # docs/deployment.md (Squash Merge): the description of a merged pull
+    # request changes neither the version nor the changelog. release-please
+    # reads the option only at the root of its config, not in a package.
+    config = json.loads(
+        (REPO_ROOT / "release-please-config.json").read_text(encoding="utf-8")
+    )
+
+    assert config.get("ignore-pull-request-overrides") is True
+
+
+@pytest.mark.unit
 def test_release_please_config_pins_the_uv_lock_updater() -> None:
     package_config = _release_package_config()
 

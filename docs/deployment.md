@@ -1528,19 +1528,23 @@ limit; CI validates only the PR title, so the maintainer checks the
 subject before confirming the merge. A manually opened PR carries that
 subject in its title instead.
 
-A commit already on `master` whose subject lacks the release signal of its
-change, such as an update of the image merged as `chore:`, is corrected in the
-body of its merged PR rather than by rewriting history. Release-please reads a
-commit override there in place of the commit message:
+The version and the changelog derive only from the commits on `master`, never
+from the description of a merged PR. By default, release-please replaces the
+message of a squash commit with the `BEGIN_COMMIT_OVERRIDE` section of its
+PR's description; `ignore-pull-request-overrides` in
+`release-please-config.json` makes it ignore every override section. Without
+that setting, a description that only mentions the marker could drop its
+commit from the release, and a section in the upstream release notes that a
+Renovate PR quotes could change the version or the changelog.
 
-```
-BEGIN_COMMIT_OVERRIDE
-chore(deps): <description> (#<number>)
-END_COMMIT_OVERRIDE
-```
-
-The override takes effect from the next release-please run until a release
-contains the commit, and follows the same format and length limit.
+The subject of a commit already on `master` can therefore not be corrected,
+so the merging maintainer checks its release signal before confirming the
+merge. A change merged without its signal, such as an update of the image
+merged as `chore:`, ships with the next release, but proposes none on its own
+and is missing from the changelog. When the missing signal would have raised
+the version further, as the `!` of a breaking change does, a later commit
+requests the correct version with a `Release-As` footer (see Creating a
+Release).
 
 ### Changelog
 
