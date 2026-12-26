@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.35.2](https://github.com/vulnwatch/sentinel/compare/v0.35.1...v0.35.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* recover workers from a silent broker connection loss ([#1534](https://github.com/vulnwatch/sentinel/issues/1534)) ([c2173a3](https://github.com/vulnwatch/sentinel/commit/c2173a333e7111436ade41c7be89fc6af270887e))
+
+
+### Dependencies
+
+* **deps:** Update dependency fastapi to v0.168.3 ([#1536](https://github.com/vulnwatch/sentinel/issues/1536)) ([f5d57e8](https://github.com/vulnwatch/sentinel/commit/f5d57e8a88a3c2ef0cf8f31801ae1408246c34b9))
+* **deps:** Update python:3.15-slim Docker digest to 0f67aa5 ([#1528](https://github.com/vulnwatch/sentinel/issues/1528)) ([994534a](https://github.com/vulnwatch/sentinel/commit/994534a70d236129cbcbd6c27dbdc5afe27414d9))
+
 ## [0.35.1](https://github.com/vulnwatch/sentinel/compare/v0.35.0...v0.35.1) (2026-12-23)
 
 
