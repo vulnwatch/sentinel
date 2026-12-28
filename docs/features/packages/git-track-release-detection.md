@@ -187,9 +187,10 @@ sources together:
    merged or closed, its state is updated. When it no longer exists, or when it
    is still open, its row is deleted: it no longer addresses the CVE, has
    another base branch, or belongs to a codestream that is no longer a source of
-   the track. One case is excepted: when the track has an unknown source, a pull
-   request that is still open, and whose repository and base branch belong to no
-   observed source, can belong to the unknown one, and its row is kept.
+   the track. In two cases the row of an open pull request is kept: when the
+   comparison is not possible (below); and when the track has an unknown source,
+   and the repository and base branch of the pull request belong to no observed
+   source, because it can then belong to the unknown one.
 4. **Codestream pull requests.** Only for a package that is a submodule: the
    pull requests of the codestream repository that have the codestream branch as
    base branch and name an open or merged package pull request of the track on a
@@ -201,8 +202,8 @@ Steps 1 to 3 find package pull requests. When the package is a directory, they
 find codestream pull requests, and step 4 does not apply.
 
 When `src.suse.de` no longer serves the head commit or the merge base of an open
-pull request (HTTP 404), the comparison is not possible. An existing row is then
-kept as it is, and no new row is created.
+pull request (HTTP 404), the comparison is not possible, and no new row is
+created for it.
 
 ## Data Model
 
