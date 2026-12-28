@@ -1810,12 +1810,13 @@ codestream namespace as the other.
 External release and delivery monitoring, by polling or by events, considers
 active Tickets only (`New`, `Analysis`, `Analyzed`). `Resolved`, `Ignored`, and
 `Duplicated` Tickets do not contribute monitored tracks or Product occurrences.
-Within an active Ticket, manual exclusion, lifecycle actionability, and EOL do
-not narrow factual release or delivery observation. A consumer may omit records
-that are already in a conclusive state of every dimension that it reconciles,
-such as `release_evidence IS NOT NULL`, or track affectedness statuses that
-automatic release detection cannot change. A consumer that reconciles both
-delivery and affectedness therefore omits a track only when both are conclusive.
+Within an active Ticket, manual exclusion, eligibility, lifecycle
+actionability, and EOL do not narrow factual release or delivery observation. A
+consumer may omit records that are already in a conclusive state of every
+dimension that it reconciles, such as `release_evidence IS NOT NULL`, or track
+affectedness statuses that automatic release detection cannot change. A
+consumer that reconciles both delivery and affectedness therefore omits a track
+only when both are conclusive.
 
 ### Acceleration and permanent recovery ownership
 
