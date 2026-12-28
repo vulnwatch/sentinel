@@ -1,0 +1,24 @@
+{
+  "name": "curl",
+  "path": "curl",
+  "sha": "a341dbb67bfb1502b5fbefddbc61c9bab9a04a59745e6ac6f7dc40047dd8085f",
+  "last_commit_sha": "d2a6ecabafcf4d45f4f322ef25fc96457edbece858d0cc0979a43af9d371c0f2",
+  "last_committer_date": "2026-10-28T10:59:25+01:00",
+  "last_author_date": "2026-10-28T10:59:25+01:00",
+  "type": "submodule",
+  "mode": "160000",
+  "size": 0,
+  "encoding": null,
+  "content": null,
+  "target": null,
+  "url": "https://src.suse.de/api/v1/repos/products/SLFO/contents/curl?ref=7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+  "html_url": null,
+  "git_url": null,
+  "download_url": null,
+  "submodule_git_url": "../../pool/curl",
+  "_links": {
+    "self": "https://src.suse.de/api/v1/repos/products/SLFO/contents/curl?ref=7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+    "git": null,
+    "html": null
+  }
+}

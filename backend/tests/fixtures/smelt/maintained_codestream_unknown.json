@@ -1,0 +1,10 @@
+{
+  "status": "success",
+  "data": {
+    "results": [],
+    "page": 1,
+    "page_size": 1,
+    "has_next": false,
+    "has_previous": false
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "captured_at": "2026-12-28",
+  "origin": "https://src.suse.de/api/v1",
+  "responses": {
+    "branch_sha256": {
+      "path": "/repos/products/SLFO/branches/slfo-1.2",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "branch_sha1": {
+      "path": "/repos/products/SUSE_ALP_Standard/branches/1.0",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "entry_submodule": {
+      "path": "/repos/products/SLFO/contents/curl?ref=7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "entry_submodule_renamed": {
+      "path": "/repos/products/SLFO/contents/libxml%2B%2B?ref=7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "entry_submodule_sha1": {
+      "path": "/repos/products/SUSE_ALP_Standard/contents/curl?ref=b2607f32df28da8e684f5d6df0d68eb4635f65b6",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "entry_directory": {
+      "path": "/repos/products/MultiLinuxManagerTools-SL-Micro/contents/golang-github-prometheus-node_exporter?ref=b7fbb3ed6dc6fd2973cb981d0a283f36082a3c83da3c76fbde1be44a2d43e47a",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "entry_absent": {
+      "path": "/repos/products/SLFO/contents/{absent package}?ref={commit}",
+      "status": 404,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "files_submodule": {
+      "path": "/repos/pool/curl/contents?ref=a341dbb67bfb1502b5fbefddbc61c9bab9a04a59745e6ac6f7dc40047dd8085f",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "files_kernel_source": {
+      "path": "/repos/pool/kernel-source/contents?ref=86fc06db44ea02b3752230fdc2f789f02927a2d6c5f52ce36fc96455f6b9911c",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "raw_changelog": {
+      "path": "/repos/pool/curl/raw/curl.changes?ref={commit}",
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "live_bytes": 337307
+    },
+    "pulls_closed": {
+      "path": "/repos/pool/curl/pulls?state=closed&base_branch=slfo-1.2&sort=recentupdate&limit=50&page=1",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8",
+      "x_total_count": "14"
+    },
+    "pulls_open_empty": {
+      "path": "/repos/pool/curl/pulls?state=open&base_branch=slfo-1.2&sort=recentupdate&limit=50&page=1",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8",
+      "x_total_count": "0"
+    },
+    "pulls_open": {
+      "path": "/repos/products/MultiLinuxManagerTools-SL-Micro/pulls?state=open&base_branch=6&sort=recentupdate&limit=50&page=1",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8",
+      "x_total_count": "2"
+    },
+    "pull_merged": {
+      "path": "/repos/pool/curl/pulls/27",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "pull_absent": {
+      "path": "/repos/pool/curl/pulls/{absent number}",
+      "status": 404,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "search": {
+      "path": "/repos/issues/search?type=pulls&owner=products&state=all&q=pool%2Fcurl%2127&limit=50&page=1",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8",
+      "x_total_count": "3"
+    },
+    "unauthorized": {
+      "path": "/repos/products/SLFO/branches/slfo-1.2 (invalid token)",
+      "status": 401,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "anonymous": {
+      "path": "/repos/products/SLFO/branches/slfo-1.2 (no token)",
+      "status": 403,
+      "content_type": "application/json;charset=utf-8"
+    },
+    "pull_closed_empty_merge_base": {
+      "path": "/repos/pool/kernel-source/pulls/83",
+      "status": 200,
+      "content_type": "application/json;charset=utf-8"
+    }
+  },
+  "gitea_version": "28.5.0",
+  "changelog_format": {
+    "separator_lengths": [
+      67
+    ],
+    "entries": 316,
+    "starts_with_separator": true
+  },
+  "search_line": "PR: pool/curl!27"
+}

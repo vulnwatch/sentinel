@@ -1,0 +1,36 @@
+{
+  "name": "slfo-1.2",
+  "commit": {
+    "id": "7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+    "message": "Fictional commit message\n",
+    "url": "https://src.suse.de/products/SLFO/commit/7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+    "author": {
+      "name": "fictional-user-1",
+      "email": "fictional-user-1",
+      "username": ""
+    },
+    "committer": {
+      "name": "fictional-user-3",
+      "email": "fictional-user-3",
+      "username": ""
+    },
+    "verification": {
+      "verified": false,
+      "reason": "gpg.error.not_signed_commit",
+      "signature": "",
+      "signer": null,
+      "payload": ""
+    },
+    "timestamp": "2026-12-28T12:35:13Z",
+    "added": null,
+    "removed": null,
+    "modified": null
+  },
+  "protected": true,
+  "required_approvals": 0,
+  "enable_status_check": false,
+  "status_check_contexts": null,
+  "user_can_push": false,
+  "user_can_merge": false,
+  "effective_branch_protection_name": ""
+}

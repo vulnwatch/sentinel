@@ -91,6 +91,7 @@ _HEADER_SECRET_FIELDS = (
     "github_token",
     "slack_bot_token",
     "bugzilla_api_key",
+    "suse_git_token",
 )
 """Secret settings that must be printable ASCII without whitespace: those
 sent verbatim as an HTTP header value (docs/conventions.md, Secret Field
@@ -179,6 +180,11 @@ class Settings(BaseSettings):
     # makes the read anonymous
     # (docs/features/integrations/bugzilla-needinfo-count.md, Authentication)
     bugzilla_api_key: SecretStr = SecretStr("")
+
+    # src.suse.de access token of detect_git_track_releases; empty makes the
+    # fetcher refuse to run
+    # (docs/features/packages/git-track-release-detection.md, Fetcher)
+    suse_git_token: SecretStr = SecretStr("")
 
     # Git-based fetchers
     git_clone_base_dir: str = "/var/lib/sentinel/git"

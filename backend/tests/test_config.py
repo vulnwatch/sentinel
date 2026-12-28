@@ -1187,6 +1187,43 @@ class TestSlackBotToken:
         assert "SLACK_BOT_TOKEN" not in env_example.read_text(encoding="utf-8")
 
 
+@pytest.mark.unit
+class TestSuseGitToken:
+    """`SUSE_GIT_TOKEN` (docs/configuration.md, SUSE Git (src.suse.de);
+    docs/features/packages/git-track-release-detection.md, Fetcher): a
+    `SecretStr` whose empty default means "not configured". Every test sets
+    or removes the variable explicitly, independent of the developer
+    environment. The header-value rule is tested in
+    `TestHeaderSecretValidation`."""
+
+    def test_default_when_unset_is_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+        monkeypatch.delenv("SUSE_GIT_TOKEN", raising=False)
+        s = Settings(_env_file=None)
+        assert isinstance(s.suse_git_token, SecretStr)
+        assert s.suse_git_token.get_secret_value() == ""
+
+    def test_empty_value_is_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+        monkeypatch.setenv("SUSE_GIT_TOKEN", "")
+        s = Settings(_env_file=None)
+        assert s.suse_git_token.get_secret_value() == ""
+
+    def test_value_is_masked_in_the_representation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+        monkeypatch.setenv("SUSE_GIT_TOKEN", "Fictional-Suse-Git-Token")
+        s = Settings(_env_file=None)
+        assert s.suse_git_token.get_secret_value() == "Fictional-Suse-Git-Token"
+        assert "Fictional-Suse-Git-Token" not in repr(s)
+        assert "Fictional-Suse-Git-Token" not in str(s.suse_git_token)
+
+    def test_not_listed_in_env_example(self) -> None:
+        env_example = Path(__file__).resolve().parents[1] / ".env.example"
+        assert "SUSE_GIT_TOKEN" not in env_example.read_text(encoding="utf-8")
+
+
 def _rendered(error: ValidationError) -> str:
     """Every rendering a process may print or log for `error`: its message,
     its repr, and the traceback an uncaught startup failure prints."""
@@ -1201,9 +1238,10 @@ _HEADER_SECRET_MARKER = "Fictional-Header-Secret"
 
 @pytest.mark.unit
 class TestHeaderSecretValidation:
-    """`NVD_API_KEY`, `GITHUB_TOKEN`, and `SLACK_BOT_TOKEN` are sent verbatim
-    as HTTP header values (`docs/conventions.md`, Secret Field Typing;
-    docs/configuration.md, External APIs), and `BUGZILLA_API_KEY`, sent in a
+    """`NVD_API_KEY`, `GITHUB_TOKEN`, `SLACK_BOT_TOKEN`, and `SUSE_GIT_TOKEN`
+    are sent verbatim as HTTP header values (`docs/conventions.md`, Secret
+    Field Typing; docs/configuration.md, External APIs and SUSE Git
+    (src.suse.de)), and `BUGZILLA_API_KEY`, sent in a
     JSON request body, follows the same rule
     (docs/features/integrations/bugzilla-needinfo-count.md, Authentication):
     a non-empty value must be printable ASCII without whitespace, otherwise
@@ -1216,8 +1254,9 @@ class TestHeaderSecretValidation:
             ("GITHUB_TOKEN", "github_token"),
             ("SLACK_BOT_TOKEN", "slack_bot_token"),
             ("BUGZILLA_API_KEY", "bugzilla_api_key"),
+            ("SUSE_GIT_TOKEN", "suse_git_token"),
         ],
-        ids=["nvd", "github", "slack", "bugzilla"],
+        ids=["nvd", "github", "slack", "bugzilla", "suse_git"],
     )
     def setting(self, request: pytest.FixtureRequest) -> tuple[str, str]:
         """`(environment variable, Settings attribute)`."""
@@ -1338,13 +1377,23 @@ _CONFIGURED_SECRETS: dict[str, str] = {
     "NVD_API_KEY": _fictional("nvd"),
     "GITHUB_TOKEN": _fictional("github"),
     "BUGZILLA_API_KEY": _fictional("bugzilla"),
+    "SUSE_GIT_TOKEN": _fictional("suse-git"),
 }
 _SHORT_JWT_SECRET_KEY = _fictional("jwt")
 """Shorter than the 32-character minimum."""
 _SECRET_FRAGMENTS = (
     *(
         _fictional(name)
-        for name in ("db", "redis", "broker", "nvd", "github", "bugzilla", "jwt")
+        for name in (
+            "db",
+            "redis",
+            "broker",
+            "nvd",
+            "github",
+            "bugzilla",
+            "suse-git",
+            "jwt",
+        )
     ),
     _CONFIGURED_SECRETS["IBS_SSH_PRIVATE_KEY"][:24],
     _CONFIGURED_SECRETS["IBS_SSH_PRIVATE_KEY"][-24:],
@@ -1659,6 +1708,10 @@ class TestSecretValues:
     def test_slack_bot_token_is_collected(self) -> None:
         settings = _secret_settings(slack_bot_token="fictional-slack-bot-token")
         assert "fictional-slack-bot-token" in settings.secret_values()
+
+    def test_suse_git_token_is_collected(self) -> None:
+        settings = _secret_settings(suse_git_token="fictional-suse-git-token")
+        assert "fictional-suse-git-token" in settings.secret_values()
 
     def test_empty_values_and_urls_without_password_are_skipped(self) -> None:
         settings = _secret_settings(

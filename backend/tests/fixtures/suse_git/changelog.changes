@@ -1,0 +1,24 @@
+-------------------------------------------------------------------
+Mon Dec  7 10:00:00 UTC 2026 - Fictional Maintainer <fictional-maintainer@example.invalid>
+
+- Update to version 9.9.9 [jsc#FICT-00001]
+  * CVE-2026-0001: fictional buffer overflow in the parser (bsc#1000001)
+  * CVE-2026-0002: fictional use after free (bsc#1000002)
+
+-------------------------------------------------------------------
+Tue Nov 10 09:30:00 UTC 2026 - Fictional Maintainer <fictional-maintainer@example.invalid>
+
+- Add fictional-fix.patch: fix a second issue of CVE-2026-0001
+  (bsc#1000003)
+
+-------------------------------------------------------------------
+Wed Oct 14 08:00:00 UTC 2026 - Fictional Packager <fictional-packager@example.invalid>
+
+- Mention CVE-2026-00011, an unrelated fictional identifier
+-----------------------------------------------------------
+
+-------------------------------------------------------------------
+Thu Jan  1 12:00:00 UTC 2015 - Fictional Packager <fictional-packager@example.invalid>
+
+- Old entry in another encoding: café
+

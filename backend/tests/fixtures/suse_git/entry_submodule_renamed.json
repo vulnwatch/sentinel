@@ -1,0 +1,24 @@
+{
+  "name": "libxml++",
+  "path": "libxml++",
+  "sha": "5228002133c3b43ad87a9bdc159a1e6842619b790b6d6f33e69627122c728ddc",
+  "last_commit_sha": "34fda1b060e29e9c177a9d5442c026aa12fc9f6412c09a53bd47195ab74f2ee8",
+  "last_committer_date": "2025-08-20T19:26:32+02:00",
+  "last_author_date": "2025-08-20T14:36:27+02:00",
+  "type": "submodule",
+  "mode": "160000",
+  "size": 0,
+  "encoding": null,
+  "content": null,
+  "target": null,
+  "url": "https://src.suse.de/api/v1/repos/products/SLFO/contents/libxml++?ref=7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+  "html_url": null,
+  "git_url": null,
+  "download_url": null,
+  "submodule_git_url": "../../pool/libxml__",
+  "_links": {
+    "self": "https://src.suse.de/api/v1/repos/products/SLFO/contents/libxml++?ref=7b2b3bad613834d2e0fd430619dac8b4a907e5ea5ca83ced64707522680dfce9",
+    "git": null,
+    "html": null
+  }
+}

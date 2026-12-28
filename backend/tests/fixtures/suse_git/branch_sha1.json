@@ -1,0 +1,36 @@
+{
+  "name": "1.0",
+  "commit": {
+    "id": "b2607f32df28da8e684f5d6df0d68eb4635f65b6",
+    "message": "Fictional commit message\n",
+    "url": "https://src.suse.de/products/SUSE_ALP_Standard/commit/b2607f32df28da8e684f5d6df0d68eb4635f65b6",
+    "author": {
+      "name": "fictional-user-1",
+      "email": "fictional-user-1@example.invalid",
+      "username": "fictional-user-1"
+    },
+    "committer": {
+      "name": "fictional-user-4",
+      "email": "fictional-user-4",
+      "username": ""
+    },
+    "verification": {
+      "verified": false,
+      "reason": "gpg.error.not_signed_commit",
+      "signature": "",
+      "signer": null,
+      "payload": ""
+    },
+    "timestamp": "2026-10-06T06:46:18Z",
+    "added": null,
+    "removed": null,
+    "modified": null
+  },
+  "protected": true,
+  "required_approvals": 0,
+  "enable_status_check": false,
+  "status_check_contexts": null,
+  "user_can_push": false,
+  "user_can_merge": false,
+  "effective_branch_protection_name": ""
+}
