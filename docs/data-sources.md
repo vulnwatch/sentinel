@@ -1103,10 +1103,11 @@ attribute it exposes.
     `include_reactive_ltss=true`, only to synchronize the names of the
     maintained source packages (`sync_smelt_packages`, see
     `docs/features/packages/maintained-package-names.md`); it consumes only
-    `results[].package`. With `codestream_name` and a page size of 1,
-    `detect_git_track_releases` reads the location of one Git codestream from
-    `results[].codestream.url`. The filter matches the complete name with its
-    letter case (verified live on 2026-12-28)
+    `results[].package`. `detect_git_track_releases` reads the location of
+    one Git codestream with `codestream_name`, `include_reactive_ltss=true`,
+    `include_eol=true`, and a page size of 1; it consumes `name`, `type`, and
+    `url` of `results[].codestream`. The filter matches the complete name with
+    its letter case (verified live on 2026-12-28)
   - `experimental/v2/packages/search` relative to the API prefix — partial,
     case-insensitive name search over every package name that SMELT knows.
     Not used: it searches beyond the maintained set, including maintenance
@@ -1120,7 +1121,8 @@ attribute it exposes.
     collective group email, and codestream for persistence and identity
 - **Integration status**: **Active**. Sentinel periodically syncs the product
   catalog (`sync_smelt_products` fetcher) and the names of the maintained
-  source packages (`sync_smelt_packages` fetcher), and queries package
+  source packages (`sync_smelt_packages` fetcher), reads the location of
+  each Git codestream (`detect_git_track_releases` fetcher), and queries package
   maintenance information on demand when adding packages to tickets. CPE
   identifiers from SMELT are the primary join key between Sentinel's product
   records and AIMAAS lifecycle data

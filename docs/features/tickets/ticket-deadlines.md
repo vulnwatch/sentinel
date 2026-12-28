@@ -23,7 +23,7 @@ up to the CRD ([Coordinated Release Window](#coordinated-release-window)).
 | Phase | Actor | Work completed in the phase |
 |---|---|---|
 | `triage` | VA (Vulnerability Analyst) | Decides the affectedness of the track |
-| `submission` | Maintainer | Prepares the fix and submits it: a submission request (SR) in IBS, or a pull request to the package repository for a Git track |
+| `submission` | Maintainer | Prepares the fix and submits it: a submission request (SR) in IBS, or a pull request that carries the fix for a Git track |
 | `um` | UM (the SUSE maintenance update team) | Prepares the maintenance update: a release request (RR) in IBS, or a pull request to the codestream repository for a Git track |
 | `qa` | QA (quality assurance) | Tests the maintenance update; the update is then published to the Products |
 
@@ -281,14 +281,14 @@ release detection for Git tracks; adding one changes only this observability
 rule, not the persisted fields or the API schema. A `null` status therefore
 never reports as overdue a phase that Sentinel cannot observe.
 
-The `current_phase` of a Git track is consequently `null` once its `um` phase
-is done or not applicable.
+The `current_phase` of an actionable Git track is consequently `null` once its
+`um` phase is done or not applicable.
 
-One exception is accepted: when no codestream of a Git track contains the
-package, Sentinel cannot observe the track, but no persisted value shows it
-(`docs/features/packages/git-track-release-detection.md`, Known Limitations).
-Its `submission` and `um` phases are reported like those of a track without a
-submission.
+One exception is accepted. When every source of a Git track is unobservable
+(`docs/features/packages/git-track-release-detection.md`, Source Results), or
+while `detect_git_track_releases` is disabled or fails, no persisted value shows
+that Sentinel does not observe the track. Its `submission` and `um` phases are
+then reported like those of a track without a submission.
 
 ### Applicability of Later Phases
 
@@ -734,15 +734,15 @@ Tests MUST cover:
    every member `not_applicable`; `null` later phases for CVE-less Tickets, and
    a `null` `qa` with observable `submission` and `um` for Git tracks;
    applicability for `ANALYSIS`, `AFFECTED`, and `FIXED` with and without an
-   actionable eligible Product; `not_applicable` for
-   `NOT_AFFECTED` and `WONT_FIX`; each completion evidence, including every RR
-   state (`new`, `review`, `accepted` versus `declined`, `revoked`,
-   `superseded`, `deleted`), an uncorrelated RR, SR-only evidence, a Git track
-   with a codestream pull request in every state and with only a package pull
-   request, and `qa` completion for each `release_evidence` value, including `product_ga` and
+   actionable eligible Product; `not_applicable` for `NOT_AFFECTED` and
+   `WONT_FIX`; each completion evidence, including every RR state (`new`,
+   `review`, `accepted` versus `declined`, `revoked`, `superseded`, `deleted`),
+   an uncorrelated RR, SR-only evidence, a Git track with a codestream pull
+   request in every state and with only a package pull request, and `qa`
+   completion for each `release_evidence` value, including `product_ga` and
    `codestream_ga` with `released_at = NULL`, in both the SQL and pure paths;
-   monotonic completion including `triage` on an `ANALYSIS` track; the
-   `due_at < evaluation_instant` boundary (equal instant is `pending`).
+   monotonic completion including `triage` on an `ANALYSIS` track; the `due_at
+   < evaluation_instant` boundary (equal instant is `pending`).
 6. Every `current_phase` outcome, including `null` reached before a pending
    phase and `done` for an all-`not_applicable` track.
 7. One evaluation instant per response: a response spanning the boundary uses

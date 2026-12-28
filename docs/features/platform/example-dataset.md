@@ -917,11 +917,12 @@ value of `GET /api/v1/tickets`, each the value of its current phase:
 Every other Ticket was created at the load, and no due date of a phase that is
 still open has passed, also on `SNTL-18` and `SNTL-29`, whose due dates derive
 from their coordinated release dates. The submission milestone of `SNTL-13`,
-`SNTL-26`, and `SNTL-27` is done through their delivery, and the `um`
-milestone of `SNTL-26` and `SNTL-27` through their release requests (IBS
-Requests). The `fictional-zlib` track of `SNTL-12` has its submission milestone
-done through its pull request, and its `um` milestone pending until `T + 1d`;
-the `fictional-libidn` track of `SNTL-26` has both done (Git Pull Requests).
+`SNTL-26`, and `SNTL-27` is done through their delivery, and the `um` milestone
+of `SNTL-26` and `SNTL-27` through their release requests (IBS Requests). The
+`fictional-zlib` track of `SNTL-12` has its submission milestone done through
+the delivery that its pull request establishes, and its `um` milestone pending
+until `T + 1d`; the `fictional-libidn` track of `SNTL-26` has both done (Git
+Pull Requests).
 
 ### Embargoes
 

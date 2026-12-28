@@ -19,7 +19,7 @@ two separate OBS instances:
 Sentinel invokes IBS package, source, diff, request, and repository operations
 only for package-tree occurrences whose persisted parent
 `TicketPackageTrack.workflow_type` is `ibs`. `TicketPackageTrack.reference` is
-not sufficient evidence: it may instead identify a Git branch. An IBS consumer
+not sufficient evidence: it may instead name a Git codestream. An IBS consumer
 MUST filter by the workflow discriminator before passing the reference as an
 IBS project. Git tracks receive no IBS source checksum, diff, request
 correlation, RabbitMQ-driven mutation, or IBS release mutation.

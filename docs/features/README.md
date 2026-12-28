@@ -40,7 +40,8 @@ Index of all feature specification domains.
 - [package-model.md](packages/package-model.md) — Status model, eligibility, add/remove packages
 - [ibs-track-release-detection.md](packages/ibs-track-release-detection.md) — Existing IBS track reconciliation from expanded source diffs and per-track checkpoints
 - [ibs-product-release-detection.md](packages/ibs-product-release-detection.md) — Product release evidence from validated repository advisories, IBS track releases, Product pool builds, and codestream GA projects
-- [git-track-release-detection.md](packages/git-track-release-detection.md) — Pull requests, delivery, and fixes of Git tracks from package changelogs
+- [git-track-release-detection.md](packages/git-track-release-detection.md) —
+  Pull requests, delivery, and fixes of Git tracks from package changelogs
 - [git-product-release-detection.md](packages/git-product-release-detection.md) — Git product-level release detection
 - [product-lifecycle-transitions.md](packages/product-lifecycle-transitions.md) — Reactive Support and EOL reconciliation
 - [product-catalog.md](packages/product-catalog.md) — Product/ProductRepository, SMELT/AIMAAS sync

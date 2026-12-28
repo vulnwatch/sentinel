@@ -32,7 +32,8 @@ conditions:
 
 A track is **settled** when its `delivery_status` is `RELEASED`, its `status`
 is neither `ANALYSIS` nor `AFFECTED`, and none of its pull requests is `open`.
-Nothing that the detector could observe would change it.
+Nothing that the detector could observe would change its delivery or its
+affectedness.
 
 Exclusion, Product lifecycle, eligibility, and actionability do not narrow the
 scope: they affect decisions, not the factual observation. No codestream is
@@ -91,7 +92,8 @@ codestream repository decides where the sources of the package are:
 The submodule address is authoritative, because a repository name can differ
 from the package name: the package `libxml++` is in `pool/libxml__`. A resolved
 address must again have the host `src.suse.de` and exactly an owner and a
-repository; a `.git` suffix is removed.
+repository; a `.git` suffix is removed. A relative address is resolved as Git
+resolves it: `../../pool/curl` in `products/SLFO` is `pool/curl`.
 
 ### Changelog Entries
 
@@ -133,11 +135,16 @@ Each source of a track has one result:
 | Result | Condition |
 |---|---|
 | Observed | The package location was resolved, and its changelog was read |
-| Unobservable | SMELT does not know the codestream (`codestream_unknown`); its location, a submodule address, or the type of the package entry has another form than the accepted ones (`unsupported_repository`); the codestream does not contain the package (`package_absent`); or the package has no `.changes` file (`changelog_absent`) |
+| Unobservable | SMELT does not know the codestream (`codestream_unknown`); its location is missing, or the location, a submodule address, or the type of the package entry has another form than the accepted ones (`unsupported_repository`); the codestream does not contain the package (`package_absent`); or the package has no `.changes` file (`changelog_absent`) |
 | Failed | A request failed, or a response did not satisfy the [External Contract](#external-contract) |
 
 An unobservable source is a stable property of the upstream data and not an
 error. It is logged once per codestream and package in every invocation.
+
+The reasons differ in what they prove. With `package_absent` and
+`changelog_absent`, the source certainly holds no evidence. With
+`codestream_unknown` and `unsupported_repository`, Sentinel cannot tell; such a
+source is an **unknown source**.
 
 ## Evidence
 
@@ -164,22 +171,23 @@ commit is higher than at its merge base. The comparison uses the package
 directory of the source. A second fix for the same CVE therefore also counts,
 and a pull request that only carries older entries does not.
 
-For each observed source, the detector determines the pull requests of the
-track:
+The detector determines the pull requests of the track over all its observed
+sources together:
 
-1. **Open pull requests.** Every open pull request of the package repository
-   whose base branch is the codestream branch, and that addresses the CVE. A
-   draft counts like any other open pull request.
+1. **Open pull requests.** In each source, every open pull request of the
+   package repository whose base branch is the codestream branch, and that
+   addresses the CVE. A draft counts like any other open pull request.
 2. **Merged pull requests.** Only when this observation changes the track to
-   `RELEASED` or `FIXED`: among the 50 most recently updated closed pull
-   requests with that base branch, every one that merged since the track was
-   created and addresses the CVE. This finds a pull request that opened and
-   merged between two runs.
+   `RELEASED` or `FIXED`: in each source, among the 50 most recently updated
+   closed pull requests with that base branch, every one that merged since the
+   track was created and addresses the CVE. This finds a pull request that
+   opened and merged between two runs.
 3. **Stored pull requests.** Every pull request that is stored for the track as
-   `open`, and that step 1 did not find, is read again. When it is now merged or
-   closed, its state is updated. Otherwise its row is deleted, because the pull
-   request no longer exists, has another base branch, no longer addresses the
-   CVE, or belongs to a codestream that is no longer a source of the track.
+   `open`, and that step 1 found in no source, is read again. When it is now
+   merged or closed, its state is updated. Otherwise its row is deleted, because
+   the pull request no longer exists, has another base branch, no longer
+   addresses the CVE, or belongs to a codestream that is no longer a source of
+   the track.
 4. **Codestream pull requests.** Only for a package that is a submodule: the
    pull requests of the codestream repository that have the codestream branch as
    base branch and name an open or merged package pull request of the track on a
@@ -190,9 +198,13 @@ track:
 Steps 1 to 3 find package pull requests. When the package is a directory, they
 find codestream pull requests, and step 4 does not apply.
 
-When `src.suse.de` no longer serves the head commit or the merge base of an open
-pull request (HTTP 404), the comparison is not possible. An existing row is then
-kept as it is, and no new row is created.
+Two conditions keep a stored row as it is:
+
+- `src.suse.de` no longer serves the head commit or the merge base of an open
+  pull request (HTTP 404), so the comparison is not possible. No new row is
+  created for such a pull request either.
+- The track has an unknown source. The pull request can belong to that source,
+  so no row is deleted.
 
 ## Data Model
 
@@ -221,22 +233,27 @@ for the tracks of several Tickets or for two tracks with the same Products.
 Each row is written only under the lock of its own Ticket, so no transaction
 depends on a row of another Ticket.
 
-Rows are deleted only by step 3 of [Pull Requests](#pull-requests). Merged and
-closed rows are kept: a closed pull request can be reopened, and its row then
-becomes `open` again. No author, reviewer, title, body, branch name, or commit
-is stored.
+Only `open` rows are ever deleted, by step 3 of [Pull
+Requests](#pull-requests). Merged and closed rows are kept. A closed pull
+request can be reopened; its row becomes `open` again as long as the track is
+in scope. No author, reviewer, title, body, branch name, or commit is stored.
 
 ### Fix Evidence Count
 
-`TicketPackageTrack.fix_evidence_count` is the fix count with which the
-detector last set the track to `FIXED`, and `NULL` when it never did. It is
-operational state: it appears in no API response and creates no audit event.
+`TicketPackageTrack.fix_evidence_count` is the highest fix count that the
+detector observed while the track was `FIXED`, whoever had set that status, and
+`NULL` when there was none. It is operational state: only the detector writes
+it, it appears in no API response, and it creates no audit event.
 
 It preserves the correction of an analyst. When an analyst finds that a fix is
-incomplete and returns the track to `AFFECTED`, the changelog still names the
-CVE. Without the stored count, the next run would undo the correction. With
-it, the detector sets `FIXED` again only when the fix count has become higher,
-which means that a later changelog entry names the CVE.
+incomplete and returns the track from `FIXED` to `AFFECTED`, the changelog still
+names the CVE. Without the stored count, the next run would undo the correction.
+With it, the detector sets `FIXED` again only when the fix count has become
+higher, which normally means that a later changelog entry names the CVE.
+
+The count is not stored for `NOT_AFFECTED` and `WONT_FIX`. An analyst who
+returns such a track to `AFFECTED` has not judged the fix, so the evidence still
+applies.
 
 ## Derivation
 
@@ -246,10 +263,10 @@ observed source. It derives two independent results.
 **Delivery**, in this order:
 
 1. `RELEASED`, when the fix count is at least 1.
-2. `IN_PROGRESS`, when a pull request of the track is `open`, or a package pull
-   request of the track is `merged`: the update for the codestream is then still
-   missing.
-3. `PENDING` otherwise.
+2. `IN_PROGRESS`, when a pull request of the track is `open` or `merged`. A
+   merged one whose fix the codestream does not contain yet is still on its way.
+3. `PENDING` otherwise. When the track has an unknown source, the delivery is
+   left unchanged instead, because that source can hold evidence.
 
 **Affectedness**: request `FIXED` when the fix count is higher than
 `fix_evidence_count`, where `NULL` counts as 0. No other status is ever
@@ -260,7 +277,7 @@ The transitions follow `package-model.md`
 is irreversible, `FIXED` replaces only `ANALYSIS` and `AFFECTED`, and
 `PENDING` replaces `IN_PROGRESS` only after a complete observation. A pull
 request that is closed without a merge therefore returns the track to
-`PENDING`, unless another one still establishes progress.
+`PENDING`, unless another one establishes progress.
 
 An observation that is not complete changes nothing:
 
@@ -306,13 +323,14 @@ back another one.
 ### Local Outcome
 
 1. Lock the parent Ticket and reload the track with its pull request rows.
-2. When the Ticket is no longer operable, or the track no longer belongs to a
-   Git track of the same package, codestream, and CVE, roll back. This is a
-   successful stale no-op.
+2. When the Ticket is no longer active, or the track is no longer a Git track of
+   the same package, codestream, and CVE, roll back. This is a successful stale
+   no-op.
 3. When `delivery_status`, `fix_evidence_count`, or the pull request rows
    differ from the snapshot, another invocation has observed the track in the
-   meantime. Roll back and fail the track with `concurrent_update`: this
-   observation can be the older one.
+   meantime. When the stored state already equals the result of this
+   observation, the track is a `no_op`. Otherwise roll back and fail it with
+   `concurrent_update`, because this observation can be the older one.
 4. Insert, update, and delete the pull request rows, so that they equal the
    result of [Pull Requests](#pull-requests).
 5. Request the derived delivery through
@@ -320,15 +338,17 @@ back another one.
    applies both forward transitions. When the persisted value is `RELEASED`,
    request nothing.
 6. When the affectedness rule requests `FIXED`, call
-   `package_service.set_track_status()` with `FIXED`, `acting_user_id = None`,
-   and the fix count, which the function stores with an effective change. A
-   track that has become final in the meantime is a protected no-op.
-7. Flush, and commit once.
+   `package_service.set_track_status()` with `FIXED` and
+   `acting_user_id = None`. A track that has become final in the meantime is a
+   protected no-op.
+7. When the track is now `FIXED` and the fix count is higher than
+   `fix_evidence_count`, store it.
+8. Flush, and commit once. Record the result and the metrics of the track after
+   the commit.
 
-All writes of a track commit or roll back together. After the commit, and
-before the next track, the detector closes the session and publishes a Ticket
-convergence effect that `set_track_status()` registered, under the automatic
-policy of `docs/features/tickets/ticket-service.md` (Publication policies).
+All writes of a track commit or roll back together. There is no post-commit
+effect: `set_track_status()` registers a Ticket convergence only for a Ticket
+that leaves `Resolved`, and step 2 admits only an active Ticket.
 
 A commit that the database definitely rejected fails the track. An ambiguous
 commit, whose outcome is unknown, ends the invocation; the track receives no
@@ -351,18 +371,23 @@ async def apply_git_track_observation(
 ```
 
 `observation` holds the fix count and the complete set of pull requests of the
-track after the observation, with their stored fields; a stored row that the
-set does not contain is deleted. The function reads the snapshot in the caller's transaction and
-then performs steps 1 to 6 of [Local Outcome](#local-outcome) and a flush. It
-never commits or rolls back, and it is idempotent: the same observation applied
-again returns `no_op`.
+track after the observation, with their stored fields; a stored `open` row that
+the set does not contain is deleted. In the caller's transaction, the function
+locks the Ticket, reloads the track, applies the guards below, derives the
+results ([Derivation](#derivation)), performs steps 4 to 7 of
+[Local Outcome](#local-outcome), and flushes. It never commits or rolls back.
+
+It returns `created` when it inserted a pull request row; `updated` when it
+inserted none, but changed or deleted one, or changed `delivery_status` or
+`status`; and otherwise `no_op`. The same observation applied again returns
+`no_op`.
 
 It raises `ValueError` before any write when the track does not exist, its
 workflow is not `git`, its Ticket is not active or has no CVE, the fix count is
-negative, or a pull request violates the constraints of
-[GitTrackPullRequest](#gittrackpullrequest). `TicketNotMutableError` and
-database exceptions propagate, and the caller rolls back. It creates no audit
-event of its own.
+negative, a pull request violates the constraints of
+[GitTrackPullRequest](#gittrackpullrequest), or the set lacks a stored `merged`
+or `closed` row. Database exceptions propagate, and the caller rolls back. It
+creates no audit event of its own.
 
 ## Triggers
 
@@ -419,18 +444,24 @@ Rules for the responses:
   SHA-256. Times carry an offset and are converted to UTC. A pull request with
   `state = closed` is `merged` when `merged` is true, and `closed` otherwise.
 - **Codestream lookup.** The result must name the requested codestream with the
-  type `SLFO`. An empty result means that SMELT does not know the codestream.
+  type `SLFO`. An empty result means that SMELT does not know the codestream. A
+  missing, null, or empty `url` is a missing location
+  ([Source Results](#source-results)) and not an invalid response.
 - **Lists.** Open pull requests and search results are read page by page until
-  the number of items reaches `X-Total-Count`. Of the closed pull requests, only
-  the first page is read.
+  the number of items reaches `X-Total-Count`. A list that ends earlier, for
+  example because a pull request was closed between two pages, is a failure. Of
+  the closed pull requests, only the first page is read.
 - **Search.** The search proposes candidates. A candidate counts only when its
   repository is the codestream repository, its body has the exact `PR:` line,
   and the pull request, read by number, has the codestream branch as base
-  branch.
+  branch. Repository names are compared without regard to letter case, as
+  `src.suse.de` treats them.
 - **HTTP 404.** For the package entry, it means that the codestream does not
-  contain the package. For a pull request, it means that the pull request does
-  not exist. For the head commit or merge base of a pull request, see
-  [Pull Requests](#pull-requests). For every other request, it is a failure.
+  contain the package. For a stored pull request, it means that the pull request
+  no longer exists. A redirect means the same there: the repository was renamed,
+  and step 1 finds the pull request under the new name. For the head commit or
+  merge base of a pull request, see [Pull Requests](#pull-requests). For every
+  other request, it is a failure.
 - **Invalid responses.** A body that is not valid JSON, a missing or wrongly
   typed consumed field, a missing `X-Total-Count`, a number above 2147483647, a
   repository name longer than 255 characters, and an inadmissible character in
@@ -449,12 +480,13 @@ v3.103.1:
 - HTTP 404 for an unknown branch, commit, path, repository, and pull request,
   and HTTP 401 for an invalid token;
 - the base branch of package pull requests, which equals the codestream branch
-  in SLFO, SLFO Kernel, and Multi-Linux Manager; and
+  in SLFO, SLFO Kernel, and Multi-Linux Manager, but not in
+  `SUSE:ALP:Source:Standard:Core:1.0` ([Known Limitations](#known-limitations));
+  and
 - the search, which found the right codestream pull request in 60 of 60 cases.
 
-Not verified: the response for a renamed repository, and a pull request that
-was deleted. The specification treats the first as a failure and the second as
-a pull request that does not exist.
+Not verified: the responses for a renamed repository and for a deleted pull
+request.
 
 The evidence rules were checked against published data on the same day. Of
 58,369 pairs of an update and a CVE in the `_patchinfo` files of six
@@ -477,7 +509,7 @@ without a known update.
 | Schedule | `30 3 * * *` (daily at 03:30 UTC) |
 | Source | `src.suse.de` (Gitea API), and SMELT for the location of each codestream |
 | Scope | Git tracks that are not settled, of active Tickets with a CVE |
-| Auth | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous |
+| Auth | Access token (`SUSE_GIT_TOKEN`); a non-empty token that is not printable ASCII without whitespace fails application startup (`docs/conventions.md`, Secret Field Typing). SMELT is anonymous |
 | `participates_in_catch_up` | `True` |
 | Custom settings | No |
 | Cursor | None |
@@ -485,7 +517,8 @@ without a known update.
 
 The request delay (`docs/features/platform/fetcher-infrastructure.md`, Request
 Delay) separates all requests of an invocation, including those to SMELT. A
-catch-up applies the class `default_request_delay`.
+catch-up applies the class `default_request_delay`. The detector never waits
+while it holds a Ticket lock.
 
 ### Execution
 
@@ -502,7 +535,7 @@ reads the current state.
 **Run time (accepted limitation).** A pair of package and codestream needs at
 least four requests, and every open pull request of the package up to four
 more. On 2026-12-28 the median request took 0.16 seconds, so 2,000 pairs need
-about 25 minutes. An operator can raise `FetcherConfig.run_timeout`
+at least 21 minutes. An operator can raise `FetcherConfig.run_timeout`
 (`docs/features/platform/fetcher-operations.md`). Tracks that were committed
 before a timeout stay committed.
 
@@ -511,10 +544,10 @@ before a timeout stay committed.
 | Failure | Behavior |
 |---|---|
 | `SUSE_GIT_TOKEN` is empty or unset | The run or the catch-up fails before the first request |
-| HTTP 401 from `src.suse.de` | The invocation ends with `FetcherError("SUSE Git rejected the access token")`; every later request would fail too |
+| HTTP 401 from `src.suse.de` | A run ends with `FetcherError("SUSE Git rejected the access token")`, because every later request would fail too. In a catch-up, the current and all remaining tracks fail without further requests |
 | Transport error, timeout, or another HTTP status after the shared retries, or an invalid response | Every track that needs the read fails |
-| `concurrent_update`, or a local transaction that failed or was rejected at commit | That track fails and is rolled back |
-| Ambiguous commit, `SoftTimeLimitExceeded`, or `MemoryError` | The exception ends the invocation |
+| `concurrent_update`, a local transaction that failed or was rejected at commit, or any other exception before the commit | That track fails and is rolled back |
+| Ambiguous commit, cancellation, `SoftTimeLimitExceeded`, or `MemoryError` | The exception ends the invocation, and the current track receives no result |
 | The tracks cannot be selected | `FetcherError("Failed to enumerate Git track release candidates")` |
 
 A failed track keeps its state, and the next nightly run observes it again. No
@@ -527,7 +560,7 @@ The work unit is one selected track.
 | Metric | Exact behavior |
 |---|---|
 | Selected | Each track in [Scope](#scope), once. Settled tracks, IBS tracks, and tracks of inactive or CVE-less Tickets are excluded before selection |
-| Succeeded | `record_succeeded()` once for every `created`, `updated`, and `no_op` result, including an unobservable track and a stale no-op |
+| Succeeded | `record_succeeded()` once for every `created`, `updated`, and `no_op` result, including an unobservable track, a stale no-op, and a change of only `fix_evidence_count` |
 | Failed | `record_failed()` once for every `failed` result, however many reads failed |
 | Created | `record_created()` once when the committed transaction inserted at least one pull request row |
 | Updated | `record_updated()` once when it inserted none, but changed or deleted one, or changed `delivery_status` or `status` |
@@ -543,9 +576,9 @@ The work unit is one selected track.
 | `git_track_release_catch_up_dispatch_failed` | WARNING | `ticket_id`, `fetcher_name`, `cause` (the exception class name) |
 
 `reason_category` of a failure is one of `transport`, `http_status`,
-`invalid_response`, `concurrent_update`, `invalid_delivery_transition`, and
-`database`. The reasons of an unobservable source are those of
-[Source Results](#source-results).
+`unauthorized`, `invalid_response`, `concurrent_update`,
+`invalid_delivery_transition`, `database`, and `unexpected`. The reasons of an
+unobservable source are those of [Source Results](#source-results).
 
 ## Public API
 
@@ -584,9 +617,8 @@ inaccessible Ticket both return `404 TICKET_NOT_FOUND`.
 | `sort_order` | string | `asc` or `desc` (default) |
 
 All parameters are optional, and filters combine with AND. Invalid enum values
-follow `docs/api-spec.md` (Enum Filter Validation). `upstream_closed_at` sorts
-`null` last in both directions, and `id` is the final sort key in the same
-direction.
+follow `docs/api-spec.md` (Enum Filter Validation). `upstream_closed_at` is
+nullable (Nullable Sort Field Ordering there).
 
 **Response: 200**
 
@@ -640,10 +672,10 @@ trigger the fetcher.
 - **A fix whose changelog does not name the CVE is not detected.** The track
   stays open until an administrator sets it to `FIXED` or an analyst decides
   it.
-- **A track whose sources are all unobservable is never updated.** This happens
-  when SMELT names a source package that the codestream does not contain. The
-  track keeps `PENDING`, its submission can become overdue, and its Ticket
-  cannot be resolved until an analyst excludes the track or decides its
+- **A track whose sources are all unobservable is never updated.** This happens,
+  for example, when SMELT names a source package that the codestream does not
+  contain. The track keeps its state, its submission can become overdue, and its
+  Ticket cannot be resolved until an analyst excludes the track or decides its
   affectedness.
 - **Pull requests from before the track are not listed**, unless they were still
   open when the track was first observed. The fix itself is found.
@@ -651,8 +683,17 @@ trigger the fetcher.
   closed pull requests were updated after it, or when it created the package
   branch, so that its head equals its merge base. The state of the track is not
   affected.
+- **A correction by an analyst can be undone once** in two cases: an entry for
+  the CVE landed after the track was settled, so the detector first sees it
+  after the correction; or the Ticket gains a track that covers the corrected
+  one and has more entries for the CVE. A second correction is kept.
+- **A new pull request of a settled track is not recorded**, for example a
+  second fix that opens after the first one was released.
 - **Two tracks with the same Products share every fix**, also one that landed
   only in the older codestream.
+- **Pull requests of `SUSE:ALP:Source:Standard:Core:1.0` are not recognized**,
+  because its codestream pull requests name no package pull request. A fix that
+  lands there is found after its merge.
 - **A withdrawn update is not detected.** No case was found in the examined
   codestreams, and `RELEASED` is irreversible.
 - **Observation is nightly.** Between two runs, only a package addition or a
@@ -660,9 +701,11 @@ trigger the fetcher.
 
 ## Audit
 
-The only Ticket audit event of the detector is the `track_status_changed`
-event that `package_service.set_track_status()` creates for an effective change
-to `FIXED`, with `user_id = NULL`. Pull request rows, delivery changes,
+The detector causes only the Ticket audit events of
+`package_service.set_track_status()`: one `track_status_changed` for an
+effective change to `FIXED`, with `user_id = NULL`, followed by the system
+`status_change` of the Ticket when the reconciliation changes its status. Pull
+request rows, delivery changes,
 `fix_evidence_count`, and observations without a status change create none
 (`docs/features/tickets/ticket-audit-log.md`, Canonical Mutation and No-Event
 Matrix). Audit history is never read as detector state.
@@ -704,40 +747,52 @@ Tests MUST cover:
 5. **Coverage of Products**: a proper subset, equal sets, an overlap without
    containment, no covering track, an excluded covering track, a fix only in the
    covering codestream, and an own codestream without the package.
-6. **Pull requests**: one that adds an entry, one that only carries older
-   entries, a second fix for the same CVE, a draft, another base branch, a pull
-   request that merged between two runs, one that merged before the track was
-   created, a new head commit that no longer names the CVE, a closed, a
-   reopened, a retargeted, and a deleted one, an unreadable head commit with
-   and without an existing row, a codestream pull request that replaces a closed
-   one, a body that names another pull request with a similar number, and a
+6. **Pull requests**: a track with two sources, where the pull request of one
+   source is not deleted because of the other; one that adds an entry, one that
+   only carries older entries, a second fix for the same CVE, a draft, another
+   base branch, a pull request that merged between two runs, one that merged
+   before the track was created, a new head commit that no longer names the
+   CVE, a closed, a reopened, a retargeted, and a deleted one, an unreadable
+   head commit with and without an existing row, a codestream pull request that
+   replaces a closed one, a body that names another pull request with a similar
+   number or the repository in another letter case, a renamed repository, and a
    package in a directory.
-7. **Lists**: several pages, an exact multiple of the page size, and a missing
-   `X-Total-Count`.
-8. **Derivation**: every delivery result, a merged package pull request without
-   an update of the codestream, regression to `PENDING` only after a complete
-   observation, `RELEASED` from `PENDING`, and irreversible `RELEASED`; every
-   affectedness status with a fix, and unchanged affectedness for every final
-   status.
-9. **Correction by an analyst**: an unchanged changelog keeps the correction, a
-   higher fix count sets `FIXED` again, and a new covering codestream with the
-   same or a lower count does not.
-10. **Outcomes**: unobservable, one failed and one successful source, stale
-    Ticket, changed scope, and `concurrent_update` with independent database
-    sessions.
-11. **Transactions**: rows, delivery, status, audit event, and
-    `fix_evidence_count` commit and roll back together; a failed sibling does
-    not affect a committed track; no request while a Ticket lock is held;
-    definite and ambiguous commit failures; the convergence effect after the
-    commit.
+7. **Lists**: several pages, an exact multiple of the page size, a list that
+   ends before the total, and a missing `X-Total-Count`.
+8. **Derivation**: every delivery result, a merged pull request whose fix the
+   codestream does not contain yet, an unknown source beside an observed one
+   (no deletion and no `PENDING`), an absent package beside an observed source,
+   regression to `PENDING` only after a complete observation, `RELEASED` from
+   `PENDING`, and irreversible `RELEASED`; every affectedness status with a
+   fix, and unchanged affectedness for every final status.
+9. **Correction by an analyst**: with an unchanged changelog, the correction of
+   a `FIXED` that the detector or an administrator had set is kept; a second
+   entry that was observed while the track was `FIXED` does not undo it; a
+   higher fix count sets `FIXED` again; a new covering codestream with the same
+   or a lower count does not, and one with a higher count does; and a track
+   returned from `NOT_AFFECTED` or `WONT_FIX` to `AFFECTED` becomes `FIXED`.
+10. **Outcomes**: each unobservable reason, one failed and one successful
+    source, a Ticket that became `Resolved`, `Ignored`, or `Duplicated`, a
+    changed scope, and, with independent database sessions, a concurrent
+    invocation with the same and with another result.
+11. **Transactions**: rows, delivery, status, audit events, and
+    `fix_evidence_count` commit and roll back together; `track_status_changed`
+    precedes a resulting `status_change`; a failed sibling does not affect a
+    committed track; no request and no wait while a Ticket lock is held; no
+    registered post-commit effect; definite and ambiguous commit failures.
 12. **Triggers**: the nightly run, Ticket convergence, a package addition with
     and without a new Git track, one publication per package addition, none
     from a convergence package unit, and an empty, a partial, and a completely
     failed catch-up.
 13. **Reuse**: each upstream state is read once per invocation for several
     tracks, and one failed read fails each dependent track once.
-14. **Fetcher**: exact metrics and run statuses, the token guard, HTTP 401, the
-    request delay, and every structured log event.
+14. **Fetcher**: exact metrics and run statuses; the token as a secret, its
+    rejected values at startup, and the token guard; HTTP 401 in a run and in a
+    catch-up after a committed track; a failed selection; cancellation,
+    `SoftTimeLimitExceeded`, and `MemoryError` during a track without a recorded
+    failure; no delay before the first request, the run's delay before every
+    later request to SMELT and `src.suse.de`, a zero delay, and the class value
+    in a catch-up; and every structured log event.
 15. **Trusted observation**: each `ValueError`, the three results, idempotency,
     no network request, and the structural test for its only caller.
 16. **API**: authentication, a confidential Ticket, identical `404` responses

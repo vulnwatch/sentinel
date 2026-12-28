@@ -95,8 +95,8 @@ event type.
   IBS failure, duplicate evidence, and idempotent or concurrent no-op outcomes
   create no Ticket audit event.
 - `delivery_status` changes create no `TicketAuditEvent`. Request/action
-  provenance and the persisted track value are their domain evidence; no
-  `delivery_status_changed` event exists.
+  provenance or the pull requests of a Git track, and the persisted track value,
+  are their domain evidence; no `delivery_status_changed` event exists.
 - A database loaded with the example dataset holds the same events with
   fictional data: `package_maintainer_added` from fictional maintainer emails
   instead of package resolution, and `product_released` from fictional
@@ -324,7 +324,7 @@ an intentional no-event contract, not missing audit coverage.
 | Automatic reference upsert | None; fetcher execution and current rows are the evidence | N/A | `reference_service`; owning ingestion transaction |
 | Effective or unchanged `delivery_status` processing | None; no assignment or Ticket reconciliation | N/A | `package_service`; Ticket lock |
 | IBS request/action/correlation observation | None unless it delegates another audited domain mutation | N/A | IBS reconciliation; Ticket lock plus conditional evidence writes |
-| `GitTrackPullRequest` create, update, or delete, and `TicketPackageTrack.fix_evidence_count` | None; an accompanying affectedness mutation retains `track_status_changed` | N/A | Git track release workflow; Ticket lock |
+| `GitTrackPullRequest` create, update, or delete, and `TicketPackageTrack.fix_evidence_count` | None; an accompanying affectedness mutation retains `track_status_changed` | N/A | Git track release workflow, which writes both; Ticket lock |
 | `TrackReleaseCheckpoint` create/advance/no-op | None; an accompanying affectedness mutation retains `track_status_changed` | N/A | Track release workflow; Ticket lock and expected-predecessor validation |
 | EOL entry/exit or derived actionability change | None for the derived change; an actual Ticket status change retains `status_change` | System for resulting status | Product/lifecycle owner; Ticket lock only for reconciliation |
 | Post-ingest package-resolution publication, empty/no-match/excluded/inactive outcome, partial or terminal failure, or task completion | None for the workflow outcome; each independently committed delegated package or maintainer mutation retains its normal events | N/A for workflow outcomes; system for delegated mutations | `package_service`; one Ticket-locked transaction per attempted package after external I/O |

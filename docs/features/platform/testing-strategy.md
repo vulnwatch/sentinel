@@ -5232,43 +5232,38 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
 
 - **Load**: one complete load through `load_example_dataset()` succeeds, and
   the resulting state equals every table of Dataset Content: the users with
-  their roles, activity, bot marker, password, and no picture URL; the
-  identity events with their actors (`user_id` NULL for the events of the
-  first administrator's creation, the administrator for the others); the
-  setting value and both setting events; every fetcher disabled with its
-  `disabled` event; the fetcher runs with their times, statuses, counters,
-  and errors; the
+  their roles, activity, bot marker, password, and no picture URL; the identity
+  events with their actors (`user_id` NULL for the events of the first
+  administrator's creation, the administrator for the others); the setting
+  value and both setting events; every fetcher disabled with its `disabled`
+  event; the fetcher runs with their times, statuses, counters, and errors; the
   Products with their lifecycle phases and thresholds; the maintained package
   names and the order in which their search returns them; the CVEs with their
   source data and CVE source records, and the failure drill-down of the last
   NVD run; the CNAs with their short names, metadata, display names,
   auto-ignore flags, and CNA audit events, and the CNA of every CVE; the
-  Tickets with their
-  identifiers, status, ignore reason, title, description,
+  Tickets with their identifiers, status, ignore reason, title, description,
   assignee, confidentiality, access grant, coordinated release date, and
-  severity; the
-  priorities of every Ticket: the automatic priority with its basis, the
-  priority override with its provenance and its `priority_changed` event, and
-  the effective priority; the aged Tickets with their creation times, current
-  phases, and the Tickets that each `overdue` value lists; the due dates and
-  current phases of the Tickets with a coordinated release date and the
-  Tickets that the Embargo filters list; the packages, tracks, Products,
-  direct exclusion markers, eligibility with the eligibility override and its
-  provenance, release, and maintainers; that a SUSE assessment of at least the
-  threshold of `Server LTSS 15 SP5`, applied in a transaction that the test
-  rolls back, makes that Product eligible and moves `SNTL-15` back to
+  severity; the priorities of every Ticket: the automatic priority with its
+  basis, the priority override with its provenance and its `priority_changed`
+  event, and the effective priority; the aged Tickets with their creation
+  times, current phases, and the Tickets that each `overdue` value lists; the
+  due dates and current phases of the Tickets with a coordinated release date
+  and the Tickets that the Embargo filters list; the packages, tracks,
+  Products, direct exclusion markers, eligibility with the eligibility override
+  and its provenance, release, and maintainers; that a SUSE assessment of at
+  least the threshold of `Server LTSS 15 SP5`, applied in a transaction that
+  the test rolls back, makes that Product eligible and moves `SNTL-15` back to
   `Analyzed` while the override keeps `SNTL-16` `Resolved`; the
-  affected-version scopes of
-  `CVE-2099-0009` and `CVE-2099-0013`; the `actionable` and
-  `non_actionable_reason` of every level of the package tree of the Ticket
-  that holds the excluded records; the IBS requests, actions,
-  correlations, the Git pull requests, and the delivery statuses; the references; the maintainer
-  workbenches of `dbrown` and `ghill`, and the In progress of `dbrown` as
-  read by another user with and without visibility of `SNTL-18`; the reader
-  `hgray`, who sees no confidential Ticket and whose maintainer workbenches
-  are empty, and the
-  users that List Ticket Assignees lists for `hgray`, the inactive `eblack`
-  among them; at least one
+  affected-version scopes of `CVE-2099-0009` and `CVE-2099-0013`; the
+  `actionable` and `non_actionable_reason` of every level of the package tree
+  of the Ticket that holds the excluded records; the IBS requests, actions,
+  correlations, the Git pull requests, and the delivery statuses; the
+  references; the maintainer workbenches of `dbrown` and `ghill`, and the In
+  progress of `dbrown` as read by another user with and without visibility of
+  `SNTL-18`; the reader `hgray`, who sees no confidential Ticket and whose
+  maintainer workbenches are empty, and the users that List Ticket Assignees
+  lists for `hgray`, the inactive `eblack` among them; at least one
   `confidentiality_changed` event; and at least one event in every audit trail
   of the Audit Trail Index.
 - **Isolation**: during the load, no Celery task is published, no Redis
@@ -5286,26 +5281,25 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   before its commit rolls back that operation only.
 - **Registered effect**: an operation that registers a post-commit effect
   rolls back and fails its step.
-- **Coverage**: after one complete load, every table of the SQLAlchemy
-  metadata holds at least one row, except the tables of the test's exception
-  list (`api_key`, `session`, and `track_release_checkpoint`).
-  Every member of `Role`, `TicketStatus`, `TicketIgnoreReason`,
-  `PackageStatus`, `DeliveryStatus`, `WorkflowType`, `GitPullRequestType`,
-  `GitPullRequestState`, `Severity`, and `LifecyclePhase` occurs in the dataset, as
-  do a user without roles, a bot account, an unresolved Ticket severity, and
-  an unavailable lifecycle phase. Every member of `ExploitationLevel` and
-  `ExploitationEvidenceKind` occurs in the automatic priority basis of a
-  Ticket (`docs/features/tickets/ticket-priority.md`, Automatic Priority
-  Basis), every member of `NonActionableReason` in the package tree of a
-  Ticket (`docs/features/packages/package-model.md`, Derived
-  Actionability), and every member of `TicketAuditEventType` in a Ticket
-  audit trail. These requirements exclude the members of the test's
-  per-enumeration exception lists, which are empty except that of
-  `TicketAuditEventType`, which names `duplicate_removed`
-  (`docs/features/platform/example-dataset.md`, Audit Trails). Each
-  exception list is checked in both directions: a covered item that an
-  exception list names fails the test, as does an exception that names no
-  current table or member. The tables and members come from the code, so a
+- **Coverage**: after one complete load, every table of the SQLAlchemy metadata
+  holds at least one row, except the tables of the test's exception list
+  (`api_key`, `session`, and `track_release_checkpoint`). Every member of
+  `Role`, `TicketStatus`, `TicketIgnoreReason`, `PackageStatus`,
+  `DeliveryStatus`, `WorkflowType`, `GitPullRequestType`,
+  `GitPullRequestState`, `Severity`, and `LifecyclePhase` occurs in the
+  dataset, as do a user without roles, a bot account, an unresolved Ticket
+  severity, and an unavailable lifecycle phase. Every member of
+  `ExploitationLevel` and `ExploitationEvidenceKind` occurs in the automatic
+  priority basis of a Ticket (`docs/features/tickets/ticket-priority.md`,
+  Automatic Priority Basis), every member of `NonActionableReason` in the
+  package tree of a Ticket (`docs/features/packages/package-model.md`, Derived
+  Actionability), and every member of `TicketAuditEventType` in a Ticket audit
+  trail. These requirements exclude the members of the test's per-enumeration
+  exception lists, which are empty except that of `TicketAuditEventType`, which
+  names `duplicate_removed` (`docs/features/platform/example-dataset.md`, Audit
+  Trails). Each exception list is checked in both directions: a covered item
+  that an exception list names fails the test, as does an exception that names
+  no current table or member. The tables and members come from the code, so a
   new table or member fails the test until the dataset covers it or the
   exception list names it with its reason.
 

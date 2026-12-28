@@ -1805,7 +1805,7 @@ not observable for this track). A milestone `pending` is unrelated to
 | Field | Type | Description |
 |-------|------|-------------|
 | `triage` | string \| null | VA (Vulnerability Analyst) affectedness decision |
-| `submission` | string \| null | Maintainer submission: a submission request (SR), or a package pull request for a Git track |
+| `submission` | string \| null | Maintainer submission: a submission request (SR), or a pull request that carries the fix for a Git track |
 | `um` | string \| null | UM (maintenance update team) maintenance update: a release request (RR), or a codestream pull request for a Git track |
 | `qa` | string \| null | QA testing and publication to every actionable eligible Product |
 
@@ -2019,9 +2019,9 @@ Query parameters:
   case-sensitively against `TicketPackageTrack.reference`, without trimming or
   normalization, for both workflows: an IBS codestream project name, such as
   `SUSE:SLE-15-SP6:Update`, or a Git codestream name, such as `SUSE:SLFO:1.2`.
-  Matches Tickets with at least one track of that reference that is not effectively
-  excluded: its package and track `deleted_at` are both `NULL`. An unknown
-  reference returns an empty result, not 404.
+  Matches Tickets with at least one track of that reference that is not
+  effectively excluded: its package and track `deleted_at` are both `NULL`. An
+  unknown reference returns an empty result, not 404.
 - `duplicate_of_ticket_id` (string, optional): canonical `SNTL-{n}` identity of
   an original Ticket. Matches the Tickets whose `duplicate_of_ticket_id` is
   that value, the duplicates of that Ticket (see Duplicate filter below). A

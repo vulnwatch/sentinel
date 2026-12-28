@@ -51,8 +51,8 @@ workflow has established each result under its own contract; atomic
 persistence does not make either result an input to the other.
 
 The entity hierarchy (Ticket → Package → Track → Product) uses a
-workflow-agnostic abstraction ("track") that covers both IBS codestreams
-and git branches, allowing the same business logic to operate
+workflow-agnostic abstraction ("track") that covers both IBS and Git
+codestreams, allowing the same business logic to operate
 transparently across both workflows.
 
 ## Design Decisions
@@ -224,7 +224,7 @@ Codestream; Sources of a Track).
 ### Track (Generic)
 
 A maintenance track for a package — the workflow-agnostic abstraction
-that covers both IBS codestreams and git branches. In Sentinel's data
+that covers both IBS and Git codestreams. In Sentinel's data
 model this is `TicketPackageTrack`. All business logic (status
 propagation, eligibility, gates) operates on tracks regardless of
 `workflow_type`.
@@ -546,15 +546,16 @@ gate.
 | `RELEASED` | Release of contents carrying the Ticket CVE to the track is proven. This state is irreversible |
 
 The IBS evidence that establishes each value, including the release proof, is
-defined in `ibs-submission-tracking.md`
-([Delivery Derivation](ibs-submission-tracking.md#delivery-derivation) and
-[Accepted RR Provenance](ibs-submission-tracking.md#accepted-rr-provenance)).
-The delivery status of an IBS track is updated only by the shared authoritative
-IBS request reconciliation. IBS RabbitMQ events, package-add catch-up, Ticket-convergence
+defined in `ibs-submission-tracking.md` ([Delivery
+Derivation](ibs-submission-tracking.md#delivery-derivation) and [Accepted RR
+Provenance](ibs-submission-tracking.md#accepted-rr-provenance)). The delivery
+status of an IBS track is updated only by the shared authoritative IBS request
+reconciliation. IBS RabbitMQ events, package-add catch-up, Ticket-convergence
 catch-up, and the daily `SyncIbsRequests` fetcher all invoke that same
 reconciliation and cannot establish different results. The example dataset
 loader applies fictional evidence through the same locked reconciliation steps
-([Trusted Observation Application](ibs-submission-tracking.md#trusted-observation-application)).
+([Trusted Observation
+Application](ibs-submission-tracking.md#trusted-observation-application)).
 
 For a Git track, the evidence and its reconciliation are defined in
 `git-track-release-detection.md`
@@ -838,7 +839,7 @@ whether any actionable Product under it has `eligible = true`.
 | `AFFECTED` or `ANALYSIS` | `FIXED` | TicketPackageTrack | Track release detection finds qualifying canonical Ticket-CVE evidence: in an expanded source diff for an IBS track, or in the package changelog for a Git track |
 
 Track release detection requests only `FIXED`. The example dataset loader
-requests the same transition for a fictional IBS track in its place
+requests the same transition for a fictional track in its place
 (`package-service.md`, `set_track_status()`). `ANALYSIS` and `AFFECTED` are
 the only automatic source states that can change. If external I/O began while
 one of those states was present but the locked state is now `NOT_AFFECTED`,
@@ -1094,9 +1095,9 @@ permitted eligibility update. The CVSS state/caller matrix in
 `ticket-mutations.md` maintains CVSS- and default-version-originated Product
 updates immediately throughout the gate zone, including `Resolved`. It defers
 them only in the `Ignored` and `Duplicated` manual zone; explicit manual-zone
-exit converges current automatic eligibility before its final gate result. External
-delivery updates and release observations remain limited to active Tickets
-(`New`, `Analysis`, or `Analyzed`).
+exit converges current automatic eligibility before its final gate result.
+External delivery updates and release observations remain limited to active
+Tickets (`New`, `Analysis`, or `Analyzed`).
 
 ### Restore
 
@@ -1696,8 +1697,7 @@ The track-level automatic transition applies only when the current
 status is `AFFECTED` or `ANALYSIS` (see Automatic Transitions above).
 The product-level release evidence is set regardless of affectedness
 status — it records a factual observation of IBS evidence about the
-product, never the persisted track status. It exists only for Products below IBS
-tracks.
+product, never the persisted track status.
 
 ---
 
@@ -1865,9 +1865,9 @@ regression then has two post-commit package-domain phases:
 3. After every package has been attempted and successful package units have
    committed, attempt dispatch of **every** registered per-Ticket catch-up
    against the resulting tree, including IBS request, IBS track-release, IBS
-   Product-release, Git track-release, and lifecycle evaluation. A package-specific resolution
-   failure or an earlier catch-up dispatch failure does not prevent later
-   dispatch attempts.
+   Product-release, Git track-release, and lifecycle evaluation. A
+   package-specific resolution failure or an earlier catch-up dispatch failure
+   does not prevent later dispatch attempts.
 
 No special synchronous eligibility pass precedes a `Resolved` regression:
 ordinary local CVSS, default-version, threshold, and lifecycle workflows already
@@ -2022,8 +2022,9 @@ POST /api/v1/tickets/{ticket_id}/packages
 Add a source package to a ticket. Sentinel queries SMELT to resolve all
 maintained tracks and Products and to acquire package-wide maintainership,
 creates package-tree and additive maintainer records via `package_service`,
-and, when at least one new IBS track is created, registers the documented
-post-commit generic `sync_ibs_requests` catch-up.
+and registers the documented post-commit generic catch-ups: `sync_ibs_requests`
+when at least one new IBS track is created, and `detect_git_track_releases` when
+at least one new Git track is created.
 See [Adding Packages to a Ticket](#adding-packages-to-a-ticket) for the full
 behavior.
 

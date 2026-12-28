@@ -452,12 +452,11 @@ erDiagram
 |-------|--------|---------|
 | **CVE Core** | CVE, CVESource, CVECVSSAssessment, CVEExternalIdentifier, CNA, CNAAuditEvent | Vulnerability data from external sources — drives ticket creation and severity; the CNA that owns each record, its auto-ignore policy, and that policy's audit trail |
 | **CVE Enrichment** | CVEAffectedVersion, CVECWE, CVESSVCAssessment, CVEKEVEntry, CVEEPSSScore | Supplementary CVE intelligence from secondary sources (CISA, FIRST) |
-| **Ticket Domain** | Ticket, TicketAuditEvent, TicketAccessGrant, TicketReference, TicketPackage, TicketPackageMaintainer, TicketPackageTrack, TicketPackageProduct | Security workflow, audit trail, and access control |
+| **Ticket Domain** | Ticket, TicketAuditEvent, TicketAccessGrant, TicketReference, TicketPackage, TicketPackageMaintainer, TicketPackageTrack, GitTrackPullRequest, TicketPackageProduct | Security workflow, audit trail, and access control |
 | **Product Domain** | Product, ProductRepository, MaintainedPackage | SUSE distribution products and update repositories, and the names of the source packages that SMELT maintains |
 | **Identity Domain** | User, UserRole, RoleMapping (deferred), Session, ApiKey, IdentityAuditEvent | Users, roles, sessions, API keys, and identity audit trail |
 | **IBS Integration** | IBSRequest, IBSRequestAction, IBSRequestActionTrack | Current IBS request parents, normalized submission/release actions, and exact track correlations |
 | **Platform** | FetcherConfig, FetcherRun, FetcherAuditEvent, SystemSetting, SettingAuditEvent | Background task monitoring and system configuration |
-| **Git Integration** | GitTrackPullRequest | Pull requests that carry the fix of a Git track |
 | **Operational** | TrackReleaseCheckpoint | Per-track expanded IBS source state last successfully examined |
 
 ---
@@ -564,7 +563,8 @@ releases are detected. See
 [features/integrations/ibs-integration.md](features/integrations/ibs-integration.md),
 [features/integrations/ibs-rabbitmq-integration.md](features/integrations/ibs-rabbitmq-integration.md),
 [features/packages/ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md),
-and [features/packages/git-track-release-detection.md](features/packages/git-track-release-detection.md).
+and
+[features/packages/git-track-release-detection.md](features/packages/git-track-release-detection.md).
 
 ```mermaid
 flowchart LR
@@ -653,7 +653,9 @@ flowchart LR
 
         GIT_PERIODIC --> GIT_READ
         GIT_CATCHUP --> GIT_READ
-        GIT_READ --> GIT_PR --> GIT_DELIVERY --> GIT_FIXED
+        GIT_READ --> GIT_PR --> GIT_DELIVERY
+        GIT_READ -->|"codestream state"| GIT_DELIVERY
+        GIT_READ --> GIT_FIXED
     end
 
     VA_ADD --> SMELT_Q

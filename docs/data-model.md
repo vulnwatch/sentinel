@@ -1482,14 +1482,14 @@ dimensions (affectedness, eligibility, delivery).
 | reference         | VARCHAR(255) | NOT NULL                              | Track identifier: the codestream name that SMELT returns, an IBS project (e.g., `SUSE:SLE-15-SP6:Update`) or a Git codestream (e.g., `SUSE:SLFO:1.2`). The repository and branch of a Git codestream are not stored. Stored as a string — tracks are not maintained as a separate table because SMELT does not provide an independent listing. |
 | status            | VARCHAR(20) | NOT NULL, DEFAULT ANALYSIS            | PackageStatus enum (affectedness); mutation authority is defined in `package-model.md`. User `FIXED` authority is `admin_ticket_ops` for any Ticket or `manage_packages` only for a locked-current CVE-less Ticket |
 | delivery_status   | VARCHAR(20) | NOT NULL, DEFAULT PENDING             | DeliveryStatus enum; independent from Ticket gates and has no Ticket audit event |
-| fix_evidence_count | INTEGER | nullable | Highest number of changelog entries that named the Ticket CVE when Git track release detection last set the track to `FIXED`; `NULL` when it never did, and always for an IBS track. Operational state that preserves the correction of an analyst: not in API responses and without an audit event. Written only by `package_service.set_track_status()`. See `docs/features/packages/git-track-release-detection.md` (Fix Evidence Count) |
+| fix_evidence_count | INTEGER | nullable | Highest number of changelog entries naming the Ticket CVE that Git track release detection observed while the track was `FIXED`; `NULL` when there was none, and always for an IBS track. Operational state that preserves the correction of an analyst: not in API responses and without an audit event. Written only by Git track release detection, as an ordinary update of the row. See `docs/features/packages/git-track-release-detection.md` (Fix Evidence Count) |
 | deleted_at        | TIMESTAMPTZ | nullable                              | Direct manual-exclusion timestamp. NULL = not directly excluded. A record may still be effectively excluded through its package or non-actionable because it has no actionable Products |
 | created_at        | TIMESTAMPTZ | NOT NULL, DEFAULT                     | Record creation timestamp          |
 | updated_at        | TIMESTAMPTZ | NOT NULL, DEFAULT                     | Record update timestamp            |
 
 **Unique constraint**: (ticket_package_id, reference)
 
-**CHECK constraint**: `chk_ticket_package_track_fix_evidence_count`:
+**CHECK constraint**: `chk_ticket_package_track_fix_evidence_count_coherence`:
 `fix_evidence_count IS NULL OR (workflow_type = 'git' AND fix_evidence_count >
 0)`.
 

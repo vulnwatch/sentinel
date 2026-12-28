@@ -232,7 +232,6 @@ Sets the affectedness status of a `TicketPackageTrack` record.
 | `acting_user_id` | `UUID \| None` | No | Who is performing the action |
 | `force` | `bool` | No | Caller-verified `admin_ticket_ops` marker (default `False`) for unrestricted user-attributed `FIXED`; `False` also permits `FIXED` when the locked-current Ticket is CVE-less and the caller verified `manage_packages` |
 | `evaluation_date` | `date \| None` | No | UTC date shared by Ticket reconciliation, result projection, and any package-tree mutation response. If omitted, capture once at entry |
-| `fix_evidence_count` | `int \| None` | No | Positive fix count of Git track release detection (`git-track-release-detection.md`, Fix Evidence Count). Only a system `FIXED` request for a Git track supplies it |
 
 User-attributed calls additionally supply the authenticated User ID and
 request-resolved effective scope through the module-level consumer caller
@@ -250,8 +249,6 @@ scope.
   the service must require locked-current `ticket.cve_id IS NULL`
 - User-attributed non-`FIXED` targets require caller-verified
   `manage_packages` and `force=False`
-- `fix_evidence_count` is supplied only by a system caller with `FIXED`, and is
-  positive; otherwise raise `ValueError` before any database operation
 
 **Behavior**:
 
@@ -282,10 +279,9 @@ scope.
    its separately owned checkpoint after successful examination.
 9. For an effective user-attributed change, call `auto_assign_actor()`; system
    changes never assign.
-10. Update `TicketPackageTrack.status`, and `fix_evidence_count` when it is
-   supplied. Create one `track_status_changed` event with the locked old value
-   and requested new value, and call `reconcile_ticket_status()` with the one
-   `evaluation_date`.
+10. Update `TicketPackageTrack.status`, create one `track_status_changed` event
+   with the locked old value and requested new value, and call
+   `reconcile_ticket_status()` with the one `evaluation_date`.
 11. Flush and return `changed` with the updated track.
 
 The returned track, including its Products' lifecycle phase, actionability, and
@@ -344,16 +340,16 @@ complete per-track unit and closes its session, the release-detection owner
 drains any Ticket convergence effect under `ticket-service.md` (Publication
 policies); this service never publishes while holding the Ticket lock.
 
-Git track release detection composes the function in the same way. It supplies
-`fix_evidence_count` instead of advancing a checkpoint, and it writes the pull
-request rows and the delivery status in the same transaction
-(`git-track-release-detection.md`, Local Outcome). No other outcome of this
-function, and no user-attributed change, writes `fix_evidence_count`.
+Git track release detection composes the function in the same way, without a
+post-commit effect. In the same transaction it writes the pull request rows, the
+delivery status, and, instead of a checkpoint, its own
+`TicketPackageTrack.fix_evidence_count` (`git-track-release-detection.md`, Local
+Outcome). This function neither reads nor writes that column.
 
-The example dataset loader is the only other system caller: it requests
-`FIXED` for a fictional IBS track in place of track release detection and
-writes no `TrackReleaseCheckpoint`
-(`docs/features/platform/example-dataset.md`).
+The example dataset loader is the only other system caller. In place of track
+release detection, it requests `FIXED` for a fictional IBS track, without a
+`TrackReleaseCheckpoint`, and for a fictional Git track through
+`apply_git_track_observation()` (`docs/features/platform/example-dataset.md`).
 
 ---
 
@@ -2212,11 +2208,10 @@ transitions. The test must cover:
   outcomes are no-ops; final-state races permit checkpoint advancement;
   rejected system targets fail the workflow unit and retain the checkpoint;
   independent sessions verify concurrent checkpoint anti-regression
-- **Git track release composition**: verify that a system `FIXED` with a
-  `fix_evidence_count` stores it only with an effective change, that a protected
-  no-op and every user-attributed change leave it unchanged, and that a count
-  from a user-attributed call, with another target, or that is not positive
-  raises `ValueError` before any database operation
+- **Git track release composition**: verify that pull request rows, delivery,
+  an effective automatic `FIXED`, its audit event, Ticket reconciliation, and
+  `fix_evidence_count` commit or roll back together, and that no user-attributed
+  change writes `fix_evidence_count`
 - **Product release composition**: verify repository and IBS I/O and complete
   validation occur before the Ticket lock; incoherent evidence arguments raise
   `ValueError` before any database operation; effective release evidence and
@@ -2245,14 +2240,14 @@ transitions. The test must cover:
   may commit atomically without becoming mutual inputs
 - **Package-add catch-up**: verify one post-commit generic
   `run_catch_up("sync_ibs_requests", ticket_id)` publication when at least one
-  IBS track is created, one
-  `run_catch_up("detect_git_track_releases", ticket_id)` publication when at
-  least one Git track is created, both when the package has new tracks of both
-  workflows, no publication for every documented non-triggering outcome, no
-  publication before commit, and best-effort failure without rollback; the API transaction dependency, post-ingest, and Product catalog
-  backfill owners attempt it after their commit, while a Ticket convergence
-  package unit does not and its roster publishes each catch-up once after every
-  package; no dedicated submission task is used
+  IBS track is created, one `run_catch_up("detect_git_track_releases",
+  ticket_id)` publication when at least one Git track is created, both when the
+  package has new tracks of both workflows, no publication for every documented
+  non-triggering outcome, no publication before commit, and best-effort failure
+  without rollback; the API transaction dependency, post-ingest, and Product
+  catalog backfill owners attempt it after their commit, while a Ticket
+  convergence package unit does not and its roster publishes each catch-up once
+  after every package; no dedicated submission task is used
 - **Ticket convergence workflow**: enumerate included and soft-deleted package
   markers; run SMELT target and maintainership resolution for every package;
   commit successful packages independently; isolate every package-specific

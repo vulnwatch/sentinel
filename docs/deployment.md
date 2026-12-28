@@ -122,6 +122,7 @@ Sentinel requires outbound access to:
 | IBS Product repositories | `download.suse.de` | 443 | Anonymous Product repository metadata for release detection (`IBS_DOWNLOAD_BASE_URL`) |
 | IBS Product repository redirect target | `dist.suse.de` | 443 | Permitted same-path redirect target of the updateinfo and pool primary artifacts |
 | IBS RabbitMQ | `rabbit.suse.de` | 5671 | Real-time event consumption |
+| SUSE Git (Gitea API) | `src.suse.de` | 443 | Package changelogs and pull requests of Git codestreams (`detect_git_track_releases`) |
 | SMELT | `smelt.suse.de` | 443 | Product/package data |
 | AIMAAS | `aimaas.suse.de` | 443 | Product lifecycle, CVSS thresholds |
 | NVD | `services.nvd.nist.gov` | 443 | CVE data |
@@ -477,9 +478,11 @@ Before the first production deployment:
       read access to the package and codestream repositories, and its
       `SUSE_GIT_TOKEN` supplied to the Celery worker; or the
       `detect_git_track_releases` fetcher disabled through
-      `FetcherConfig.enabled`. The token has read permission for repositories
-      and issues only (`docs/features/packages/git-track-release-detection.md`,
-      External Contract)
+      `FetcherConfig.enabled`, which leaves every Git track without observed
+      submissions and fixes, so their submissions become overdue. The token has
+      read permission for repositories and issues only
+      (`docs/features/packages/git-track-release-detection.md`, External
+      Contract)
 - [ ] `SLACK_BOT_TOKEN` supplied to the Celery worker, or deliberately left
       empty, which disables user pictures
       (`docs/features/identity/user-avatars.md`, Slack App and Bot Token)
