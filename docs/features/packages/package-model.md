@@ -35,9 +35,10 @@ the following exhaustive boundaries:
   analyst attention without changing either value;
 - the read-only SLA milestone projection in
   `docs/features/tickets/ticket-deadlines.md` may combine affectedness,
-  delivery (track `delivery_status`, correlated release-request state, and
-  Product `release_evidence`), persisted Product eligibility, and actionability
-  to report per-track milestone statuses, the Ticket current phase, the
+  delivery (track `delivery_status`, correlated release-request or codestream
+  pull request state, and Product `release_evidence`), persisted Product
+  eligibility, and actionability to report per-track milestone statuses, the
+  Ticket current phase, the
   `overdue` and `current_phase` list filters, and the current-due-date sort,
   without writing or suppressing any dimension; and
 - post-mutation Ticket reconciliation may observe the gate-relevant
@@ -70,15 +71,18 @@ providing:
 The intermediate level is called "track" — a neutral term for "a
 maintenance track for a package that serves one or more products." A
 single `TicketPackageTrack` table with a `workflow_type` enum (`ibs` |
-`git`) discriminates between IBS codestreams and git branches. This was
+`git`) discriminates between IBS and Git codestreams. This was
 chosen over separate tables because the differences are minimal at the
 data level and all business logic (status propagation, eligibility,
 gates) is identical.
 
-A single `reference` VARCHAR field identifies the track in its external
-system (IBS codestream project name or git branch name). Both are
-human-readable. For git, the full repository URL is derivable from
-`package_name` (convention: `src.suse.de/pool/{package_name}`).
+A single `reference` VARCHAR field holds the codestream name that SMELT
+returns: the IBS project, such as `SUSE:SLE-15-SP6:Update`, or the name of the
+Git codestream, such as `SUSE:SLFO:1.2`. It is not a branch name. The
+repository and branch of a Git codestream are not stored, and neither the
+reference nor `package_name` is enough to derive them: Git track release
+detection reads them from SMELT (`git-track-release-detection.md`, Codestream
+Location).
 
 The SMELT v2 maintained-package endpoint provides the codestream-level
 maintenance process as `codestream.type`. Sentinel maps supported values
@@ -112,7 +116,8 @@ Delivery progress is tracked independently from affectedness:
 - **Delivery status** (`delivery_status` on `TicketPackageTrack`):
   tracks the fix through the maintenance pipeline (PENDING →
   IN_PROGRESS → RELEASED), derived from authoritative IBS request-action and
-  source-history evidence
+  source-history evidence for an IBS track, and from package sources and pull
+  requests for a Git track
 - **Product release confirmation** (`release_evidence` and `released_at` on
   `TicketPackageProduct`): confirms that the fix reached the product, through
   an `updateinfo.xml` advisory, a track release that reached the product's
@@ -124,7 +129,7 @@ joins at query time) because request reconciliation, presentation, and anomaly
 detection require the accepted current fact without rebuilding it from joins.
 It is not an input to the Ticket resolution gates.
 Disalignment risk is mitigated by `package_service` and the authoritative
-`SyncIbsRequests` reconciliation (see
+reconciliation of each workflow (see
 [Delivery Reconciliation](#delivery-reconciliation)).
 
 ### 5. FIXED as a distinct affectedness state
@@ -133,9 +138,10 @@ Disalignment risk is mitigated by `package_service` and the authoritative
 vulnerable" (`NOT_AFFECTED`). Both mean the code is not currently
 vulnerable, but they carry different history and workload implications.
 
-- `FIXED` is restricted — set by track release detection when a structured
-  source diff contains qualifying evidence for the Ticket CVE (see
-  `docs/features/packages/ibs-track-release-detection.md`), by
+- `FIXED` is restricted — set by track release detection when the package
+  sources of the track contain qualifying evidence for the Ticket CVE (see
+  `docs/features/packages/ibs-track-release-detection.md` and
+  `docs/features/packages/git-track-release-detection.md`), by
   `admin_ticket_ops` for any Ticket, or by `manage_packages` only when the
   locked-current Ticket has `cve_id IS NULL`
 - A caller with `manage_packages` can change `FIXED` back to `AFFECTED` or
@@ -171,7 +177,7 @@ Manually excluded and lifecycle-non-actionable records are omitted from operatio
 views and gates, but they **continue to receive factual and independently
 derived updates** within the scope of each owning process. Local eligibility
 and lifecycle reconciliation continues while the Ticket is operable. External
-IBS delivery and release monitoring is limited to active Tickets and catches up
+delivery and release monitoring is limited to active Tickets and catches up
 if an inactive Ticket returns to an active status. This preserves dimension
 independence without imposing continuous external traffic for resolved
 history.
@@ -206,10 +212,14 @@ package there, so Sentinel tracks it in the origin codestream (see
 
 ### Git Track (SLFO)
 
-A branch in a git repository on `src.suse.de` (e.g., `slfo-main`,
-`slfo-1.2`) that serves the same role as an IBS codestream: it represents
-a maintained version of a package, serving one or more products. The
-repository URL follows the convention `src.suse.de/pool/{package_name}`.
+A codestream whose sources are in Git on `src.suse.de` instead of IBS. It
+serves the same role as an IBS codestream: it represents a maintained version
+of a package, serving one or more Products. SMELT returns its name, for example
+`SUSE:SLFO:1.2`, and its location, for example branch `slfo-1.2` of the
+repository `products/SLFO`. That branch points to one commit of each package,
+whose own repository is normally in `pool`. See
+`docs/features/packages/git-track-release-detection.md` (How a Fix Reaches a
+Codestream; Sources of a Track).
 
 ### Track (Generic)
 
@@ -321,17 +331,19 @@ Records the affectedness and delivery status of a source package in a
 specific maintenance track within the context of a ticket. Affectedness caller
 authority and source-state rules are defined in
 [Status Behavior](#status-behavior). Delivery status is maintained by the
-system based on the authoritative IBS request-action and provenance rules in
-`ibs-submission-tracking.md`.
+system: from the authoritative IBS request-action and provenance rules in
+`ibs-submission-tracking.md` for an IBS track, and from the derivation in
+`git-track-release-detection.md` for a Git track.
 
 | Column | Type | Constraints | Description |
 |--------|------|-------------|-------------|
 | `id` | UUID | PK | Internal identifier |
 | `ticket_package_id` | UUID | FK(ticket_package.id), NOT NULL | Parent package record |
 | `workflow_type` | VARCHAR(20) | NOT NULL | `ibs` or `git` |
-| `reference` | VARCHAR(255) | NOT NULL | Track identifier: IBS codestream name or git branch name |
+| `reference` | VARCHAR(255) | NOT NULL | Track identifier: the codestream name that SMELT returns, for both workflows |
 | `status` | VARCHAR(20) | NOT NULL, DEFAULT ANALYSIS | Affectedness status |
 | `delivery_status` | VARCHAR(20) | NOT NULL, DEFAULT PENDING | Delivery pipeline status |
+| `fix_evidence_count` | INTEGER | nullable | Operational state of Git track release detection, which preserves the correction of an analyst (`git-track-release-detection.md`, Fix Evidence Count); always `NULL` for an IBS track |
 | `deleted_at` | TIMESTAMPTZ | nullable | Direct manual-exclusion timestamp. NULL = not directly excluded |
 | `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record creation timestamp |
 | `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record update timestamp |
@@ -347,6 +359,9 @@ the expanded IBS source state last successfully examined for that exact track.
 The checkpoint is not exposed in Ticket/package responses, does not create a
 Ticket audit event, and does not update the track's `updated_at`. See
 `ibs-track-release-detection.md` and `docs/data-model.md`.
+
+A Git track may have `GitTrackPullRequest` rows: the pull requests that carry
+the fix of the Ticket CVE. See `git-track-release-detection.md` (Data Model).
 
 ### TicketPackageProduct
 
@@ -507,12 +522,13 @@ an override skip, never as a projected mutation.
 
 ### Axis 3: Delivery and Release Observation
 
-Factual observation of the fix's progress through the SUSE maintenance
-pipeline (request-action/incident provenance at the track level, advisory,
-track-release, Product GA, and codestream GA evidence at the product level).
-Delivery tracking records what Sentinel has established from IBS evidence; it
-is independent of whether the code is vulnerable (affectedness) or whether the
-product meets threshold criteria (eligibility).
+Factual observation of the fix's progress through the SUSE maintenance pipeline
+(request-action/incident provenance, or package sources and pull requests, at
+the track level; advisory, track-release, Product GA, and codestream GA
+evidence at the product level). Delivery tracking records what Sentinel has
+established from this evidence; it is independent of whether the code is
+vulnerable (affectedness) or whether the product meets threshold criteria
+(eligibility).
 
 This axis has two distinct persisted facts: track `delivery_status` records
 maintenance-pipeline progress, while Product `release_evidence` confirms that
@@ -533,12 +549,18 @@ The IBS evidence that establishes each value, including the release proof, is
 defined in `ibs-submission-tracking.md`
 ([Delivery Derivation](ibs-submission-tracking.md#delivery-derivation) and
 [Accepted RR Provenance](ibs-submission-tracking.md#accepted-rr-provenance)).
-The delivery status is updated only by the shared authoritative IBS request
-reconciliation. IBS RabbitMQ events, package-add catch-up, Ticket-convergence
+The delivery status of an IBS track is updated only by the shared authoritative
+IBS request reconciliation. IBS RabbitMQ events, package-add catch-up, Ticket-convergence
 catch-up, and the daily `SyncIbsRequests` fetcher all invoke that same
 reconciliation and cannot establish different results. The example dataset
 loader applies fictional evidence through the same locked reconciliation steps
 ([Trusted Observation Application](ibs-submission-tracking.md#trusted-observation-application)).
+
+For a Git track, the evidence and its reconciliation are defined in
+`git-track-release-detection.md`
+([Derivation](git-track-release-detection.md#derivation)). The merge into the
+codestream is the release to the track; the Products receive the fix later,
+each on its own date.
 
 The two axes are independent — see
 [Affectedness-Delivery Independence](#affectedness-delivery-independence).
@@ -608,7 +630,9 @@ consumer-facing guidance:
 
 #### SUSE Maintenance Workflow Mapping
 
-The delivery pipeline maps to the SUSE maintenance process as follows:
+The delivery pipeline of an IBS track maps to the SUSE maintenance process as
+follows. The Git process has the same phases with pull requests instead of
+requests (`git-track-release-detection.md`, How a Fix Reaches a Codestream):
 
 ```
 Authorized user sets track to AFFECTED
@@ -641,9 +665,13 @@ Fix lands in Product repositories           --> release_evidence set
 The two axes are managed independently:
 - `delivery_status` transitions to `RELEASED` only when IBS submission
   tracking proves the release to the track
-  ([Accepted RR Provenance](ibs-submission-tracking.md#accepted-rr-provenance))
+  ([Accepted RR Provenance](ibs-submission-tracking.md#accepted-rr-provenance)),
+  or when the codestream sources of a Git track contain the fix
+  ([Derivation](git-track-release-detection.md#derivation))
 - `status` transitions to `FIXED` when track release detection confirms the
-  Ticket CVE in the expanded codestream source diff
+  Ticket CVE in the expanded codestream source diff of an IBS track, or in the
+  changelog of a Git track. For a Git track one observation can establish both
+  results; each follows its own rule
 
 The diagram shows the typical order of events. The evidence that establishes
 each delivery value is defined in
@@ -714,8 +742,12 @@ observation may change delivery: an incomplete, failed, or stale observation,
 including a negative that fails the stale-negative guard, preserves the
 persisted status (see
 [Delivery status regression](#delivery-status-regression)). This
-reconciliation applies only to IBS tracks. Git tracks will have their own
-delivery detection and reconciliation mechanism (TBD).
+reconciliation applies only to IBS tracks.
+
+For Git tracks, `detect_git_track_releases` is the permanent recovery owner. It
+runs daily, on the schedule in its
+[Properties](git-track-release-detection.md#properties), and reconciles pull
+requests, delivery, and affectedness together.
 
 ---
 
@@ -803,7 +835,7 @@ whether any actionable Product under it has `eligible = true`.
 
 | From | To | Applies to | Trigger |
 |------|----|------------|---------|
-| `AFFECTED` or `ANALYSIS` | `FIXED` | TicketPackageTrack | Track release detection finds qualifying canonical Ticket-CVE evidence in an expanded source diff |
+| `AFFECTED` or `ANALYSIS` | `FIXED` | TicketPackageTrack | Track release detection finds qualifying canonical Ticket-CVE evidence: in an expanded source diff for an IBS track, or in the package changelog for a Git track |
 
 Track release detection requests only `FIXED`. The example dataset loader
 requests the same transition for a fictional IBS track in its place
@@ -811,7 +843,7 @@ requests the same transition for a fictional IBS track in its place
 the only automatic source states that can change. If external I/O began while
 one of those states was present but the locked state is now `NOT_AFFECTED`,
 `FIXED`, or `WONT_FIX`, the request is a protected no-op. Successful source
-examination may still advance the detector's checkpoint under
+examination may still advance the IBS detector's checkpoint under
 `ibs-track-release-detection.md`. A system request whose target is anything
 other than `FIXED` is rejected, emits a sanitized warning, performs no
 mutation, assignment, audit, reconciliation, or post-commit effect, and causes
@@ -828,9 +860,11 @@ service result itself does not prescribe an exception type.
 | `IN_PROGRESS` | `PENDING` | A complete observation establishes no relevant current delivery progress, and the negative observation passes the stale-negative guard ([Delivery status regression](#delivery-status-regression)) |
 
 Each trigger uses the meanings in
-[Axis 3](#axis-3-delivery-and-release-observation); the IBS evidence for each
-is defined in
-[Delivery Derivation](ibs-submission-tracking.md#delivery-derivation).
+[Axis 3](#axis-3-delivery-and-release-observation). The evidence for each is
+defined in
+[Delivery Derivation](ibs-submission-tracking.md#delivery-derivation) for IBS
+tracks and in [Derivation](git-track-release-detection.md#derivation) for Git
+tracks.
 
 When a complete observation proves `RELEASED` while the persisted value is
 `PENDING`, the same transaction applies `PENDING → IN_PROGRESS → RELEASED`.
@@ -857,7 +891,10 @@ and [Effective SR](ibs-submission-tracking.md#effective-sr)), what makes an
 observation incomplete
 ([Observation Outcomes](ibs-submission-tracking.md#observation-outcomes)), and
 the stale-negative guard ([Algorithm](ibs-submission-tracking.md#algorithm),
-step 8).
+step 8). For Git tracks, `git-track-release-detection.md` defines a complete
+observation ([Derivation](git-track-release-detection.md#derivation)); its
+guard fails the track when another invocation changed it in the meantime
+([Local Outcome](git-track-release-detection.md#local-outcome)).
 
 #### RELEASED is irreversible
 
@@ -865,10 +902,12 @@ Once `delivery_status` reaches `RELEASED`, it cannot regress. The state records
 a release proven at observation time; later disappearance or incomplete
 evidence does not reverse that accepted factual observation.
 
-These transitions are derived by the shared authoritative reconciliation,
-invoked by IBS RabbitMQ wake-ups and the `SyncIbsRequests` scheduled or targeted
-catch-up paths. See
-`docs/features/packages/ibs-submission-tracking.md`.
+These transitions are derived by the shared authoritative reconciliation of
+each workflow: for IBS tracks, invoked by IBS RabbitMQ wake-ups and the
+`SyncIbsRequests` scheduled or targeted catch-up paths
+(`docs/features/packages/ibs-submission-tracking.md`); for Git tracks, invoked
+by the scheduled or targeted catch-up paths of `DetectGitTrackReleases`
+(`docs/features/packages/git-track-release-detection.md`).
 
 ### Manual Transitions
 
@@ -1055,7 +1094,7 @@ permitted eligibility update. The CVSS state/caller matrix in
 `ticket-mutations.md` maintains CVSS- and default-version-originated Product
 updates immediately throughout the gate zone, including `Resolved`. It defers
 them only in the `Ignored` and `Duplicated` manual zone; explicit manual-zone
-exit converges current automatic eligibility before its final gate result. External IBS
+exit converges current automatic eligibility before its final gate result. External
 delivery updates and release observations remain limited to active Tickets
 (`New`, `Analysis`, or `Analyzed`).
 
@@ -1253,17 +1292,21 @@ add_package_to_ticket(ticket_id, package_name) -> AddPackageResult
    created, register one best-effort post-commit invocation of the existing
    generic `run_catch_up("sync_ibs_requests", ticket_id)` mechanism. The
    catch-up uses the complete shared reconciliation for every IBS track now
-   belonging to the Ticket. This effect runs after commit. Creating only the
-   package marker, only Products, only Git tracks, or only maintainer
-   associations registers no request catch-up. The daily complete
-   `sync_ibs_requests` fetcher remains the permanent recovery owner; package
-   addition introduces no dedicated submission discovery or correlation task.
+   belonging to the Ticket. If at least one new track with
+   `workflow_type = git` was created, register
+   `run_catch_up("detect_git_track_releases", ticket_id)` in the same way.
+   These effects run after commit. Creating only the package marker, only
+   Products, or only maintainer associations registers none. The daily
+   `sync_ibs_requests` and `detect_git_track_releases` fetchers remain the
+   permanent recovery owners; package addition introduces no dedicated
+   submission discovery or correlation task.
 5. Return an `AddPackageResult` containing:
    - `tracks_created`, `tracks_skipped`, `products_created`,
      `products_skipped`: counts of records created vs. skipped.
    - The identities and persisted workflow types of newly created tracks, or
      an equivalent semantic signal sufficient for the workflow owner to know
-     whether at least one IBS track was created. The concrete in-memory
+     whether at least one IBS track and at least one Git track was created. The
+     concrete in-memory
      representation is an implementation choice.
 
 For the public endpoint, failures and outcomes have this strict precedence:
@@ -1491,7 +1534,9 @@ non-paginated JSend envelope.
 
 All other response fields (`codestream.url`, `product.id`,
 `product.support_status`, `product_definition`, `binary_packages`,
-`repository`, `support_status`) are not consumed by Sentinel.
+`repository`, `support_status`) are not consumed by package resolution. Git
+track release detection reads `codestream.url` with its own request
+(`git-track-release-detection.md`, External Contract).
 
 **Single authoritative representation**:
 
@@ -1618,10 +1663,12 @@ Sentinel monitors two **independent** levels of release for each
 affected package:
 
 1. **Track level**: the fix has been added to the track's IBS project
-   (e.g., `SUSE:SLE-15-SP6:Update`). See
-   `docs/features/packages/ibs-track-release-detection.md` for the
-   full detection mechanism (per-track expanded-source checkpoint, IBS diff
-   analysis, current-state fallback, and concurrency rules).
+   (e.g., `SUSE:SLE-15-SP6:Update`) or Git codestream (e.g., `SUSE:SLFO:1.2`).
+   See `docs/features/packages/ibs-track-release-detection.md` for the
+   full detection mechanism of IBS tracks (per-track expanded-source
+   checkpoint, IBS diff analysis, current-state fallback, and concurrency
+   rules), and `docs/features/packages/git-track-release-detection.md` for Git
+   tracks.
 2. **Product level**: the fix has been published to the product's update
    repository (e.g., the SLES 15 SP6 update repository consumed by
    `zypper`), or the product's GA shipped it. See
@@ -1635,10 +1682,12 @@ different data:
 
 - The track level updates `TicketPackageTrack.status` to `FIXED`
   (automatic) when track release detection finds qualifying canonical evidence
-  for the Ticket CVE in the codestream's expanded source diff.
+  for the Ticket CVE in the codestream's expanded source diff, or in the
+  package changelog of a Git codestream.
 - The track level updates `TicketPackageTrack.delivery_status` to
-  `RELEASED` when IBS submission tracking proves the release to that
-  codestream (see [Axis 3](#axis-3-delivery-and-release-observation)).
+  `RELEASED` when IBS submission tracking or Git track release detection
+  proves the release to that codestream (see
+  [Axis 3](#axis-3-delivery-and-release-observation)).
 - The product level sets `TicketPackageProduct.release_evidence`, and
   `released_at` when the evidence has a time, when the fix reaches that
   specific product.
@@ -1647,7 +1696,8 @@ The track-level automatic transition applies only when the current
 status is `AFFECTED` or `ANALYSIS` (see Automatic Transitions above).
 The product-level release evidence is set regardless of affectedness
 status — it records a factual observation of IBS evidence about the
-product, never the persisted track status.
+product, never the persisted track status. It exists only for Products below IBS
+tracks.
 
 ---
 
@@ -1702,18 +1752,15 @@ The following concerns are workflow-specific (service layer only):
 | Concern | IBS (`ibs`) | Git (`git`) |
 |---------|-------------|-------------|
 | Track + product resolution | SMELT v2 `maintained` (same endpoint) | SMELT v2 `maintained` (same endpoint) |
-| Release detection (track) | IBS expanded source-state diff with a per-track checkpoint | TBD |
+| Release detection (track) | IBS expanded source-state diff with a per-track checkpoint | Package changelog at the commit of the codestream branch |
 | Release detection (product) | updateinfo.xml advisories, track releases, Product pool builds, and GA projects | TBD |
-| Real-time events | IBS RabbitMQ | TBD |
-| Submission tracking (SR/RR) | IBS submission tracking | TBD |
+| Real-time events | IBS RabbitMQ | None; the detector runs daily |
+| Submission tracking | SRs and RRs, IBS submission tracking | Package and codestream pull requests, in the same detector as track release |
 
-No Git track or Product release detection is specified
-(`git-track-release-detection.md`, `git-product-release-detection.md`), so
-Sentinel never sets a Git track to `FIXED` automatically and never records
-release evidence for a Product below a Git track. On a Ticket with a CVE, a Git
-track becomes `FIXED` only through a user-attributed change with
-`admin_ticket_ops` (see [Manual Transitions](#manual-transitions)), and a
-`FIXED` Git track with an actionable eligible Product does not satisfy clause
+No Product release detection is specified for Git tracks
+(`git-product-release-detection.md`), so Sentinel never records release
+evidence for a Product below a Git track. On a Ticket with a CVE, a `FIXED`
+Git track with an actionable eligible Product therefore does not satisfy clause
 (b) of the Resolved gate (`docs/features/tickets/tickets.md`, Gate: Analyzed →
 Resolved). The Ticket can then reach `Resolved` only when every such Product
 leaves `AEP(t)` (exclusion, an `eligible = false` override, automatic
@@ -1725,9 +1772,9 @@ Maintainership is not represented as workflow-specific because it is
 package-wide within a `TicketPackage`; its discovery and identity rules are in
 `docs/features/packages/package-maintainership.md`.
 
-The workbench's Git boundary, including its prohibition against inventing a
-submission or delivery mechanism, is owned by
-`docs/features/packages/maintainer.md`.
+The workbench reads only the persisted facts of both workflows
+(`docs/features/packages/maintainer.md`, Ticket Status and Workflow
+Boundaries).
 
 ## IBS Workflow Applicability and Convergence
 
@@ -1743,7 +1790,8 @@ checksum or diff operation, SR/RR operation, and IBS RabbitMQ mutation MUST
 operate only on tracks with `workflow_type = ibs`. A Git track's `reference`
 MUST NOT be interpreted as an IBS project and a Git track MUST NOT receive an
 IBS checksum, SR/RR correlation, RabbitMQ-driven mutation, or IBS release
-mutation.
+mutation. Conversely, Git track release detection MUST operate only on tracks
+with `workflow_type = git`.
 
 Product-level IBS processing is scoped to a `TicketPackageProduct` occurrence
 through its parent `TicketPackageTrack.workflow_type = ibs`. A catalog Product
@@ -1778,6 +1826,7 @@ mechanisms. The permanent ownership boundary is:
 | SR/RR discovery and correlation | New-IBS-track generic per-Ticket catch-up; IBS RabbitMQ request events | Complete daily `sync_ibs_requests` reconciliation | IBS tracks of active Tickets |
 | Track release observation | IBS RabbitMQ `package.commit` | `detect_ibs_track_releases` | IBS tracks of active Tickets |
 | Product release observation | None | `detect_ibs_product_releases` | Product occurrences below IBS tracks of active Tickets |
+| Git pull requests, delivery, and track release | New-Git-track generic per-Ticket catch-up | `detect_git_track_releases` | Git tracks of active Tickets |
 
 The first normal run after a feature is first enabled or re-enabled uses the
 same owning fetcher's algorithm; enabling a fetcher has no separate hook. Each
@@ -1816,7 +1865,7 @@ regression then has two post-commit package-domain phases:
 3. After every package has been attempted and successful package units have
    committed, attempt dispatch of **every** registered per-Ticket catch-up
    against the resulting tree, including IBS request, IBS track-release, IBS
-   Product-release, and lifecycle evaluation. A package-specific resolution
+   Product-release, Git track-release, and lifecycle evaluation. A package-specific resolution
    failure or an earlier catch-up dispatch failure does not prevent later
    dispatch attempts.
 
@@ -2798,6 +2847,9 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   `docs/features/packages/ibs-product-release-detection.md` for the
   full procedure. Scope is Product occurrences below IBS tracks of active
   Tickets.
+- `detect_git_track_releases`: periodic task (daily at 03:30 UTC) that
+  reconciles the pull requests, the delivery, and the fix of the Git tracks of
+  active Tickets. See `docs/features/packages/git-track-release-detection.md`.
 - `evaluate_lifecycle_transitions`: periodic task (daily at 04:15 UTC) that
   reconciles lifecycle-derived eligibility and Ticket gate state from current
   Product dates. EOL changes derived actionability without mutating
@@ -2835,10 +2887,9 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   openSUSE Tumbleweed and Leap will be addressed in a separate spec.
 - **Channel file parsing**: direct parsing of channel files from
   `SUSE:Channels` may be added if SMELT data is insufficient.
-- **Git workflow specifics**: release detection (track and product level),
-  real-time events, and submission tracking for the git workflow are TBD and
-  will be specified when the SLFO workflow is better defined. Maintainership
-  remains package-wide and does not depend on those release mechanisms.
+- **Git workflow specifics**: Product release detection and real-time events
+  are not specified for the Git workflow. Maintainership remains package-wide
+  and does not depend on them.
 - **Review Queue**: anomalous combinations of affectedness and delivery
   status will be integrated into a ticket review queue. See
   [Anomaly Detection](#anomaly-detection-future-review-queue).
@@ -2847,15 +2898,17 @@ maintained package name sync (`sync_smelt_packages`) is specified in
 
 ## Open Items
 
-- [ ] Release detection mechanism for git workflow (track-level and
-      product-level)
-- [ ] Real-time event source for git workflow (webhook? polling?)
+- [x] Track-level release detection for the git workflow —
+      `git-track-release-detection.md`
+- [ ] Product-level release detection for the git workflow
+- [ ] Real-time event source for the git workflow
 - [x] SMELT API evolution — the v2 `maintained` endpoint exposes
       `codestream.type` as the authoritative workflow discriminator
 - [x] Workflow type mapping — `SLFO` maps to `git`, `IBS` maps to `ibs`,
       and unsupported `SLFO_IBS` and unclassified `UNKNOWN` codestreams are
       skipped
-- [ ] Submission tracking (SR/RR) equivalent for git workflow, if any
+- [x] Submission tracking (SR/RR) equivalent for the git workflow — the pull
+      requests of `git-track-release-detection.md`
 
 ---
 
@@ -2885,6 +2938,8 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   product-level release detection
 - `docs/features/packages/ibs-submission-tracking.md` — SR/RR tracking,
   delivery pipeline, SyncIbsRequests
+- `docs/features/packages/git-track-release-detection.md` — pull requests,
+  delivery, and track-level release detection of Git tracks
 - `docs/features/integrations/ibs-rabbitmq-integration.md` — real-time
   IBS event consumption
 - `docs/features/packages/product-lifecycle-transitions.md` — EOL and

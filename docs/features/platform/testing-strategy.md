@@ -2249,13 +2249,14 @@ contract is mandatory:
   field-level visibility, and authorization remain unchanged.
 - **Concrete mappings**: tests cover the selected unit, all successful
   terminal outcomes, all failed terminal outcomes, pre-scope exclusions, and
-  durable create/update effects documented by the owning specs for all 20
+  durable create/update effects documented by the owning specs for all 21
   registered fetchers: `sync_nvd_cves`, `sync_mitre_cves`,
   `sync_mitre_cnas`, `sync_redhat_cves`, `sync_smelt_products`,
   `sync_smelt_packages`, `sync_aimaas_lifecycle`,
   `sync_aimaas_thresholds`, `detect_ibs_track_releases`,
   `detect_ibs_product_releases`, `evaluate_lifecycle_transitions`,
-  `sync_ibs_requests`, `sync_cisa_kev`, `sync_epss_scores`,
+  `sync_ibs_requests`, `detect_git_track_releases`, `sync_cisa_kev`,
+  `sync_epss_scores`,
   `sync_ghsa_advisories`, `sync_kernel_cves`, `sync_osv_advisories`,
   `sync_bugzilla_bugs`, `evaluate_failed_cve_sources`, and
   `sync_slack_avatars`. Shared failures
@@ -3643,8 +3644,8 @@ requirements without defining another visibility rule.
   actionable eligible Product. Reuse one controlled UTC `evaluation_date` for
   rows and totals, including a request crossing midnight UTC.
 - Exercise `ibs` and `git` tracks with the same persisted fact combinations.
-  `workflow_type` is projected accurately, and Git classification performs no
-  IBS correlation and invents no submission or delivery fact.
+  `workflow_type` is projected accurately, and classification reads only the
+  persisted facts of either workflow.
 - Prove classification is a read-only presentation gate: it changes no
   affectedness, eligibility, actionability input, delivery value, Ticket status,
   or package marker.
@@ -5261,7 +5262,7 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   `CVE-2099-0009` and `CVE-2099-0013`; the `actionable` and
   `non_actionable_reason` of every level of the package tree of the Ticket
   that holds the excluded records; the IBS requests, actions,
-  correlations, and delivery statuses; the references; the maintainer
+  correlations, the Git pull requests, and the delivery statuses; the references; the maintainer
   workbenches of `dbrown` and `ghill`, and the In progress of `dbrown` as
   read by another user with and without visibility of `SNTL-18`; the reader
   `hgray`, who sees no confidential Ticket and whose maintainer workbenches
@@ -5289,8 +5290,8 @@ and the dedicated database starts its Ticket identifiers at `SNTL-1`.
   metadata holds at least one row, except the tables of the test's exception
   list (`api_key`, `session`, and `track_release_checkpoint`).
   Every member of `Role`, `TicketStatus`, `TicketIgnoreReason`,
-  `PackageStatus`, `DeliveryStatus`, `WorkflowType`, `Severity`, and
-  `LifecyclePhase` occurs in the dataset, as
+  `PackageStatus`, `DeliveryStatus`, `WorkflowType`, `GitPullRequestType`,
+  `GitPullRequestState`, `Severity`, and `LifecyclePhase` occurs in the dataset, as
   do a user without roles, a bot account, an unresolved Ticket severity, and
   an unavailable lifecycle phase. Every member of `ExploitationLevel` and
   `ExploitationEvidenceKind` occurs in the automatic priority basis of a

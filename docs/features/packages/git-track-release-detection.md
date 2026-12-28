@@ -1,48 +1,776 @@
 # Git Track-Level Release Detection
 
-Release detection at the track level for the git workflow — the equivalent
-of `ibs-track-release-detection.md` for IBS tracks.
+## Purpose
 
-**Status**: TBD — mechanism not yet defined.
+Observe how the fix of a Ticket's CVE progresses in the Git tracks of the
+Ticket. One detector reads the package sources and the pull requests on
+`src.suse.de` and establishes three facts for each track:
 
-## Context
+- the pull requests that carry the fix;
+- `TicketPackageTrack.delivery_status`; and
+- `TicketPackageTrack.status = FIXED`.
 
-This specification will define how Sentinel detects the affectedness and
-delivery facts relevant to a git branch (e.g., `slfo-main`, `slfo-1.2`) on
-`src.suse.de`. The future detector must compute each dimension from its own
-authoritative evidence and route any effective mutation through the existing
-package-service boundary with complete Ticket/package/track identity.
+For IBS tracks, `ibs-submission-tracking.md` and
+`ibs-track-release-detection.md` establish the same facts from separate
+sources. For Git tracks one source proves both dimensions, so one document and
+one detector own them. Each dimension is still derived by its own rule and is
+never an input to the other.
 
-No coupling is defined yet between a source fix and delivery: this placeholder
-does not require both dimensions to change together, define a direct
-`PENDING -> RELEASED` transition, or define a Ticket audit event for delivery.
-The future Git-specific evidence and transition contract must be completed
-before implementation. If one workflow independently establishes more than one
-result, it may persist them atomically without making either result an input to
-the other.
+The detector does not observe whether a Product ships the fix. That is the
+subject of `git-product-release-detection.md`: a track can be `RELEASED` for
+some days while its Products still wait for publication.
 
-See `docs/features/packages/package-model.md` for the package tracking
-model, including the three orthogonal dimensions (affectedness,
-eligibility, delivery) and the workflow-agnostic design that this
-specification extends.
+## Scope
 
-## Open Questions
+The detector selects every `TicketPackageTrack` that satisfies all of these
+conditions:
 
-- What mechanism detects changes in git branches? (webhook from
-  src.suse.de? polling? event bus?)
-- How is the CVE fix identified in a git commit? (commit message
-  convention? changelog parsing? diff analysis similar to IBS?)
-- Does Git release detection need track-specific source progress analogous to
-  the IBS per-track checkpoint, or is its evidence mechanism fundamentally
-  different? The IBS model is not a generic checkpoint abstraction.
-- What is the periodic catch-up strategy? (equivalent of the 24h
-  `detect_ibs_track_releases` fetcher for IBS)
+- `workflow_type = git`;
+- the parent Ticket is active (`New`, `Analysis`, or `Analyzed`) and has a CVE;
+  and
+- the track is not settled.
+
+A track is **settled** when its `delivery_status` is `RELEASED`, its `status`
+is neither `ANALYSIS` nor `AFFECTED`, and none of its pull requests is `open`.
+Nothing that the detector could observe would change it.
+
+Exclusion, Product lifecycle, eligibility, and actionability do not narrow the
+scope: they affect decisions, not the factual observation. No codestream is
+named in code or configuration. A codestream that SMELT returns for the first
+time is observed like every other one.
+
+The detector never creates a CVE, a Ticket, a package, a track, or a Product
+occurrence, and never changes Product release evidence.
+
+## How a Fix Reaches a Codestream
+
+1. The maintainer opens a **package pull request** in the repository of the
+   package, for example `pool/curl`. Its base branch has the name of the
+   codestream branch, for example `slfo-1.2`.
+2. The maintenance update team opens a **codestream pull request** in the
+   repository of the codestream, for example `products/SLFO`, with the same base
+   branch. It moves the package submodule to the new commit, and its body names
+   each package pull request on a line `PR: pool/curl!27`.
+3. Both merge, normally within seconds. The codestream branch now contains the
+   fix.
+
+A codestream repository can also hold its packages as ordinary directories
+instead of submodules. A fix then needs only a pull request in the codestream
+repository.
+
+## Sources of a Track
+
+### Codestream Location
+
+`TicketPackageTrack.reference` is the codestream name that SMELT returned, for
+example `SUSE:SLFO:1.2`. Its repository and branch are not stored: every
+invocation reads them from SMELT ([External Contract](#external-contract),
+Codestream lookup), so a changed location takes effect at the next run.
+
+SMELT returns the location as
+`https://src.suse.de/{owner}/{repository}#{branch}`. Sentinel accepts exactly
+this form: the scheme `https`, the host `src.suse.de` without a port or user
+information, two non-empty path segments, no query, and a non-empty fragment.
+The restriction also guarantees that the access token never reaches another
+host.
+
+The commit that the branch points to is read once per codestream and
+invocation. Every later read of that codestream uses this commit, so all tracks
+of one invocation see the same state.
+
+### Package Location
+
+The entry named exactly `TicketPackage.package_name` at the root of the
+codestream repository decides where the sources of the package are:
+
+| Entry | Package repository | Commit | Directory |
+|---|---|---|---|
+| Submodule | The submodule address, resolved against the address of the codestream repository | The commit of the submodule | Repository root |
+| Directory | The codestream repository itself | The codestream commit | The directory |
+
+The submodule address is authoritative, because a repository name can differ
+from the package name: the package `libxml++` is in `pool/libxml__`. A resolved
+address must again have the host `src.suse.de` and exactly an owner and a
+repository; a `.git` suffix is removed.
+
+### Changelog Entries
+
+The changelog of a package at one commit consists of every file in the package
+directory whose name ends in `.changes`. Files with the same content are read
+once: a kernel source holds the same changelog under 12 names.
+
+A line of at least 60 hyphens separates two **entries**. An entry is the text
+between two separators without surrounding whitespace, and equal entries count
+once. An entry **names** a CVE when it contains the canonical CVE ID, in upper
+case and not followed by another digit. Text that is not valid UTF-8 is decoded
+with replacement characters, because old entries use other encodings and a CVE
+ID is ASCII.
+
+The **entry count** of a CVE in one package state is the number of entries that
+name it.
+
+### Tracks That Serve the Same Products
+
+Two Git tracks of one package can serve the same Product. SUSE Linux Micro 6.0
+receives most packages from `SUSE:SLFO:1.0` and, for older updates, from
+`SUSE:ALP:Source:Standard:Core:1.0`; the kernel fixes of SUSE Linux Micro 6.0
+and 6.1 land only in `SUSE:SLFO:Kernel:1.0`, although SMELT also lists the
+kernel under two other codestreams.
+
+Another Git track of the same `TicketPackage` **covers** a track when its set
+of Products contains every Product of that track. Both sets come from the
+persisted `TicketPackageProduct` rows, whatever their exclusion markers.
+
+The **sources** of a track are its own codestream and the codestreams of all
+tracks that cover it. A fix in any source counts for the track, because every
+Product of the track receives the package from that source too. Two tracks with
+the same Products cover each other.
+
+### Source Results
+
+Each source of a track has one result:
+
+| Result | Condition |
+|---|---|
+| Observed | The package location was resolved, and its changelog was read |
+| Unobservable | SMELT does not know the codestream (`codestream_unknown`); its location, a submodule address, or the type of the package entry has another form than the accepted ones (`unsupported_repository`); the codestream does not contain the package (`package_absent`); or the package has no `.changes` file (`changelog_absent`) |
+| Failed | A request failed, or a response did not satisfy the [External Contract](#external-contract) |
+
+An unobservable source is a stable property of the upstream data and not an
+error. It is logged once per codestream and package in every invocation.
+
+## Evidence
+
+### Fix in the Codestream
+
+The Ticket CVE is **fixed in a source** when its entry count at the codestream
+commit is at least 1.
+
+The changelog is the evidence, not the `_patchinfo` file of an update. Most
+fixes of a new codestream have no `_patchinfo`, because the fix was already in
+the sources from which the codestream was created. A `_patchinfo` also names
+its CVEs for the complete update, not for each of its packages.
+
+The **fix count** of a track is the highest entry count among its observed
+sources. The counts are not added: two branches can describe the same fix in
+different entries.
+
+### Pull Requests
+
+Pull requests are identified by their repository and number.
+
+A pull request **addresses** the Ticket CVE when the entry count at its head
+commit is higher than at its merge base. The comparison uses the package
+directory of the source. A second fix for the same CVE therefore also counts,
+and a pull request that only carries older entries does not.
+
+For each observed source, the detector determines the pull requests of the
+track:
+
+1. **Open pull requests.** Every open pull request of the package repository
+   whose base branch is the codestream branch, and that addresses the CVE. A
+   draft counts like any other open pull request.
+2. **Merged pull requests.** Only when this observation changes the track to
+   `RELEASED` or `FIXED`: among the 50 most recently updated closed pull
+   requests with that base branch, every one that merged since the track was
+   created and addresses the CVE. This finds a pull request that opened and
+   merged between two runs.
+3. **Stored pull requests.** Every pull request that is stored for the track as
+   `open`, and that step 1 did not find, is read again. When it is now merged or
+   closed, its state is updated. Otherwise its row is deleted, because the pull
+   request no longer exists, has another base branch, no longer addresses the
+   CVE, or belongs to a codestream that is no longer a source of the track.
+4. **Codestream pull requests.** Only for a package that is a submodule: the
+   pull requests of the codestream repository that have the codestream branch as
+   base branch and name an open or merged package pull request of the track on a
+   `PR: {repository}!{number}` line. An open or merged one is recorded; a closed
+   one only updates an existing row. Step 3 then applies to the stored ones that
+   this step did not find.
+
+Steps 1 to 3 find package pull requests. When the package is a directory, they
+find codestream pull requests, and step 4 does not apply.
+
+When `src.suse.de` no longer serves the head commit or the merge base of an open
+pull request (HTTP 404), the comparison is not possible. An existing row is then
+kept as it is, and no new row is created.
+
+## Data Model
+
+### GitTrackPullRequest
+
+One pull request that addresses, or addressed when it was last observed, the
+CVE of one track.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | UUID | PK | Local identifier (UUIDv7) |
+| `ticket_package_track_id` | UUID | FK(`ticket_package_track.id`) ON DELETE RESTRICT, NOT NULL | The track |
+| `pull_request_type` | VARCHAR(20) | NOT NULL | `package` or `codestream`; `GitPullRequestType` |
+| `repository` | VARCHAR(255) | NOT NULL | Owner and repository, as `src.suse.de` returns them, for example `pool/curl` |
+| `number` | INTEGER | NOT NULL, positive | Number of the pull request in its repository |
+| `state` | VARCHAR(20) | NOT NULL, CHECK | `open`, `merged`, or `closed`, which means closed without a merge; `GitPullRequestState` |
+| `upstream_created_at` | TIMESTAMPTZ | NOT NULL | When the pull request was opened |
+| `upstream_closed_at` | TIMESTAMPTZ | nullable | When it was merged or closed; `NULL` exactly while it is `open` |
+| `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Local row creation time |
+| `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Local row update time |
+
+The combination `(ticket_package_track_id, repository, number)` is unique.
+
+A row belongs to one track. One pull request can therefore have several rows,
+for the tracks of several Tickets or for two tracks with the same Products.
+Each row is written only under the lock of its own Ticket, so no transaction
+depends on a row of another Ticket.
+
+Rows are deleted only by step 3 of [Pull Requests](#pull-requests). Merged and
+closed rows are kept: a closed pull request can be reopened, and its row then
+becomes `open` again. No author, reviewer, title, body, branch name, or commit
+is stored.
+
+### Fix Evidence Count
+
+`TicketPackageTrack.fix_evidence_count` is the fix count with which the
+detector last set the track to `FIXED`, and `NULL` when it never did. It is
+operational state: it appears in no API response and creates no audit event.
+
+It preserves the correction of an analyst. When an analyst finds that a fix is
+incomplete and returns the track to `AFFECTED`, the changelog still names the
+CVE. Without the stored count, the next run would undo the correction. With
+it, the detector sets `FIXED` again only when the fix count has become higher,
+which means that a later changelog entry names the CVE.
+
+## Derivation
+
+A **complete** observation of a track has no failed source and at least one
+observed source. It derives two independent results.
+
+**Delivery**, in this order:
+
+1. `RELEASED`, when the fix count is at least 1.
+2. `IN_PROGRESS`, when a pull request of the track is `open`, or a package pull
+   request of the track is `merged`: the update for the codestream is then still
+   missing.
+3. `PENDING` otherwise.
+
+**Affectedness**: request `FIXED` when the fix count is higher than
+`fix_evidence_count`, where `NULL` counts as 0. No other status is ever
+requested.
+
+The transitions follow `package-model.md`
+([Automatic Transitions](package-model.md#automatic-transitions)): `RELEASED`
+is irreversible, `FIXED` replaces only `ANALYSIS` and `AFFECTED`, and
+`PENDING` replaces `IN_PROGRESS` only after a complete observation. A pull
+request that is closed without a merge therefore returns the track to
+`PENDING`, unless another one still establishes progress.
+
+An observation that is not complete changes nothing:
+
+| Observation | Condition | Effect |
+|---|---|---|
+| Unobservable | Every source is unobservable | None. The track keeps its state, and an analyst decides it |
+| Failed | At least one source failed | None. A later run observes the track again |
+
+## Shared Reconciliation
+
+Every trigger uses the same operation, limited to the tracks that the trigger
+concerns:
+
+```python
+async def reconcile_git_track_releases(
+    track_ids: Collection[UUID],
+) -> Sequence[GitTrackReleaseOutcome]:
+```
+
+It accepts any set of tracks, applies [Scope](#scope) to them, and returns for
+each selected track exactly one result: `created`, `updated`, `no_op`, or
+`failed`. Its remaining parameters, such as the HTTP client and the metric
+hooks, are implementation choices.
+
+### Algorithm
+
+1. In one read-only transaction, select the tracks and read their **snapshot**:
+   the Ticket CVE, the package name, the reference, `created_at`, `status`,
+   `delivery_status`, `fix_evidence_count`, the pull request rows, and the
+   sources of each track. Close the transaction before the first request.
+2. For each track, read its sources ([Sources of a Track](#sources-of-a-track))
+   and its pull requests ([Pull Requests](#pull-requests)). Within one
+   invocation, each location, package state, pull request list, and pull request
+   is read at most once and is used for every track that needs it. A failed read
+   fails every track that needs it.
+3. When the observation is complete, apply it in one transaction for the track
+   ([Local Outcome](#local-outcome)).
+
+No network request, Redis command, or task publication occurs while a Ticket
+lock is held. Each track has its own transaction, so a failed track never rolls
+back another one.
+
+### Local Outcome
+
+1. Lock the parent Ticket and reload the track with its pull request rows.
+2. When the Ticket is no longer operable, or the track no longer belongs to a
+   Git track of the same package, codestream, and CVE, roll back. This is a
+   successful stale no-op.
+3. When `delivery_status`, `fix_evidence_count`, or the pull request rows
+   differ from the snapshot, another invocation has observed the track in the
+   meantime. Roll back and fail the track with `concurrent_update`: this
+   observation can be the older one.
+4. Insert, update, and delete the pull request rows, so that they equal the
+   result of [Pull Requests](#pull-requests).
+5. Request the derived delivery through
+   `package_service.set_track_delivery_status()`. `RELEASED` from `PENDING`
+   applies both forward transitions. When the persisted value is `RELEASED`,
+   request nothing.
+6. When the affectedness rule requests `FIXED`, call
+   `package_service.set_track_status()` with `FIXED`, `acting_user_id = None`,
+   and the fix count, which the function stores with an effective change. A
+   track that has become final in the meantime is a protected no-op.
+7. Flush, and commit once.
+
+All writes of a track commit or roll back together. After the commit, and
+before the next track, the detector closes the session and publishes a Ticket
+convergence effect that `set_track_status()` registered, under the automatic
+policy of `docs/features/tickets/ticket-service.md` (Publication policies).
+
+A commit that the database definitely rejected fails the track. An ambiguous
+commit, whose outcome is unknown, ends the invocation; the track receives no
+result.
+
+### Trusted Observation Application
+
+`apply_git_track_observation()` applies one complete observation that its
+caller supplies, without a network request. Its only caller is the example
+dataset loader (`docs/features/platform/example-dataset.md`), and a structural
+test verifies it.
+
+```python
+async def apply_git_track_observation(
+    db: AsyncSession,
+    *,
+    track_id: UUID,
+    observation: GitTrackObservation,
+) -> Literal["created", "updated", "no_op"]:
+```
+
+`observation` holds the fix count and the complete set of pull requests of the
+track after the observation, with their stored fields; a stored row that the
+set does not contain is deleted. The function reads the snapshot in the caller's transaction and
+then performs steps 1 to 6 of [Local Outcome](#local-outcome) and a flush. It
+never commits or rolls back, and it is idempotent: the same observation applied
+again returns `no_op`.
+
+It raises `ValueError` before any write when the track does not exist, its
+workflow is not `git`, its Ticket is not active or has no CVE, the fix count is
+negative, or a pull request violates the constraints of
+[GitTrackPullRequest](#gittrackpullrequest). `TicketNotMutableError` and
+database exceptions propagate, and the caller rolls back. It creates no audit
+event of its own.
+
+## Triggers
+
+| Trigger | Tracks |
+|---|---|
+| Nightly run of `detect_git_track_releases` | All tracks in [Scope](#scope). It is the permanent recovery owner |
+| Ticket convergence, automatic or through `POST /api/v1/tickets/{ticket_id}/rerun-reactivation` | The Git tracks of that Ticket, through `catch_up()` |
+| Package addition that creates at least one Git track | The Git tracks of that Ticket, through `catch_up()` |
+
+A fix that merged before the Ticket existed is found by the first observation,
+because the current changelog names it.
+
+After `add_package_to_ticket()` commits at least one new Git track, it
+registers one best-effort post-commit invocation of
+`run_catch_up("detect_git_track_releases", ticket_id)`. A failed publication is
+logged and does not roll back the addition; the nightly run recovers it. A
+package unit of Ticket convergence registers none, because the convergence
+publishes the complete catch-up roster after all its package units
+(`package-service.md`, `run_ticket_convergence()` workflow).
+
+`catch_up(ticket_id, session)` follows the shared contract for a fetcher that
+is not a CVE fetcher (`docs/features/platform/fetcher-infrastructure.md`,
+Per-Ticket Catch-Up). It returns silently when the Ticket does not exist or no
+track is in scope. When every selected track fails, it raises `FetcherError`
+with the message `"All {failed} Git track release checks failed"`.
+
+## External Contract
+
+All `src.suse.de` requests are `GET` requests to the Gitea API below
+`https://src.suse.de/api/v1`. This origin is a constant, not a setting. The
+header `Authorization: token {SUSE_GIT_TOKEN}` authenticates them, because the
+API refuses anonymous reads. The token needs only read access to repositories
+and issues. The SMELT request is anonymous.
+
+Requests use the shared HTTP client with its defaults
+(`docs/features/platform/networking.md`): transport retries, no redirects, and
+the shared trust store.
+
+| Operation | Request | Consumed |
+|---|---|---|
+| Codestream lookup (SMELT) | `{SMELT_API_URL}/experimental/v2/maintained/?codestream_name={reference}&include_reactive_ltss=true&include_eol=true&page=1&page_size=1` | `status`, `data.results[].codestream.name`, `.type`, `.url` |
+| Branch | `/repos/{owner}/{repository}/branches/{branch}` | `commit.id` |
+| Package entry | `/repos/{owner}/{repository}/contents/{package}?ref={commit}` | Submodule: an object with `type` = `submodule`, `sha`, `submodule_git_url`. Directory: a list, as in the next row |
+| Package files | `/repos/{owner}/{repository}/contents?ref={commit}` | `[].type`, `[].name`, `[].path`, `[].sha` |
+| Changelog file | `/repos/{owner}/{repository}/raw/{path}?ref={commit}` | The file content |
+| Pull request list | `/repos/{owner}/{repository}/pulls?state={open\|closed}&base_branch={branch}&sort=recentupdate&limit=50&page={n}` | The fields of the next row in each item, and the header `X-Total-Count` |
+| Pull request | `/repos/{owner}/{repository}/pulls/{number}` | `number`, `state`, `merged`, `created_at`, `closed_at`, `merge_base`, `head.sha`, `base.ref`, `base.repo.full_name` |
+| Codestream pull request search | `/repos/issues/search?type=pulls&owner={codestream owner}&state=all&q={repository}!{number}&limit=50&page={n}` | `[].number`, `[].body`, `[].repository.full_name`, and the header `X-Total-Count` |
+
+Rules for the responses:
+
+- **Values.** Every path segment and query value is percent-encoded. A commit is
+  40 or 64 lowercase hexadecimal characters, because a repository uses SHA-1 or
+  SHA-256. Times carry an offset and are converted to UTC. A pull request with
+  `state = closed` is `merged` when `merged` is true, and `closed` otherwise.
+- **Codestream lookup.** The result must name the requested codestream with the
+  type `SLFO`. An empty result means that SMELT does not know the codestream.
+- **Lists.** Open pull requests and search results are read page by page until
+  the number of items reaches `X-Total-Count`. Of the closed pull requests, only
+  the first page is read.
+- **Search.** The search proposes candidates. A candidate counts only when its
+  repository is the codestream repository, its body has the exact `PR:` line,
+  and the pull request, read by number, has the codestream branch as base
+  branch.
+- **HTTP 404.** For the package entry, it means that the codestream does not
+  contain the package. For a pull request, it means that the pull request does
+  not exist. For the head commit or merge base of a pull request, see
+  [Pull Requests](#pull-requests). For every other request, it is a failure.
+- **Invalid responses.** A body that is not valid JSON, a missing or wrongly
+  typed consumed field, a missing `X-Total-Count`, a number above 2147483647, a
+  repository name longer than 255 characters, and an inadmissible character in
+  a stored value (`docs/conventions.md`, External String Admissibility) are
+  failures.
+
+### Verification Status
+
+Verified live and read-only on 2026-12-28, with Gitea 28.5.0 and SMELT
+v3.103.1:
+
+- every field, parameter, and header of the table, for submodules in SHA-1 and
+  SHA-256 repositories and for package directories;
+- the codestream lookup for the 11 Git codestreams that SMELT returned, and an
+  empty result for an unknown name;
+- HTTP 404 for an unknown branch, commit, path, repository, and pull request,
+  and HTTP 401 for an invalid token;
+- the base branch of package pull requests, which equals the codestream branch
+  in SLFO, SLFO Kernel, and Multi-Linux Manager; and
+- the search, which found the right codestream pull request in 60 of 60 cases.
+
+Not verified: the response for a renamed repository, and a pull request that
+was deleted. The specification treats the first as a failure and the second as
+a pull request that does not exist.
+
+The evidence rules were checked against published data on the same day. Of
+58,369 pairs of an update and a CVE in the `_patchinfo` files of six
+codestreams, the changelogs of the updated packages did not name 140 (0.24%).
+Of 2,506 random pairs of a package and a CVE that a changelog names, and for
+which SUSE publishes a VEX status, 2,413 were fixed, 83 had a merged update
+that was not published yet, 9 were not affected, and 1 was still affected
+without a known update.
+
+## Fetcher: detect_git_track_releases
+
+### Properties
+
+| Property | Value |
+|---|---|
+| Fetcher name | `detect_git_track_releases` |
+| Class name | `DetectGitTrackReleases` |
+| Base class | `BaseFetcher`. It clones no repository, so it needs neither the Git worker nor `BaseGitFetcher` |
+| Description | Reconcile pull requests, delivery, and fixes of the Git tracks of active Tickets |
+| Schedule | `30 3 * * *` (daily at 03:30 UTC) |
+| Source | `src.suse.de` (Gitea API), and SMELT for the location of each codestream |
+| Scope | Git tracks that are not settled, of active Tickets with a CVE |
+| Auth | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous |
+| `participates_in_catch_up` | `True` |
+| Custom settings | No |
+| Cursor | None |
+| `default_request_delay` | 0 s; no rate limit is documented |
+
+The request delay (`docs/features/platform/fetcher-infrastructure.md`, Request
+Delay) separates all requests of an invocation, including those to SMELT. A
+catch-up applies the class `default_request_delay`.
+
+### Execution
+
+1. Raise `FetcherError("SUSE_GIT_TOKEN not configured")` when the token is empty
+   or unset. A catch-up checks this only after it has found a track in scope.
+2. Run the [Shared Reconciliation](#shared-reconciliation) for all tracks in
+   [Scope](#scope).
+3. Return normally after every track has been attempted. `BaseFetcher` derives
+   the run status from the metrics.
+
+A run stores no progress and has no first-run or long-gap behavior: every run
+reads the current state.
+
+**Run time (accepted limitation).** A pair of package and codestream needs at
+least four requests, and every open pull request of the package up to four
+more. On 2026-12-28 the median request took 0.16 seconds, so 2,000 pairs need
+about 25 minutes. An operator can raise `FetcherConfig.run_timeout`
+(`docs/features/platform/fetcher-operations.md`). Tracks that were committed
+before a timeout stay committed.
+
+### Error Handling
+
+| Failure | Behavior |
+|---|---|
+| `SUSE_GIT_TOKEN` is empty or unset | The run or the catch-up fails before the first request |
+| HTTP 401 from `src.suse.de` | The invocation ends with `FetcherError("SUSE Git rejected the access token")`; every later request would fail too |
+| Transport error, timeout, or another HTTP status after the shared retries, or an invalid response | Every track that needs the read fails |
+| `concurrent_update`, or a local transaction that failed or was rejected at commit | That track fails and is rolled back |
+| Ambiguous commit, `SoftTimeLimitExceeded`, or `MemoryError` | The exception ends the invocation |
+| The tracks cannot be selected | `FetcherError("Failed to enumerate Git track release candidates")` |
+
+A failed track keeps its state, and the next nightly run observes it again. No
+retry, checkpoint, or failure record is added for it.
+
+### Metrics
+
+The work unit is one selected track.
+
+| Metric | Exact behavior |
+|---|---|
+| Selected | Each track in [Scope](#scope), once. Settled tracks, IBS tracks, and tracks of inactive or CVE-less Tickets are excluded before selection |
+| Succeeded | `record_succeeded()` once for every `created`, `updated`, and `no_op` result, including an unobservable track and a stale no-op |
+| Failed | `record_failed()` once for every `failed` result, however many reads failed |
+| Created | `record_created()` once when the committed transaction inserted at least one pull request row |
+| Updated | `record_updated()` once when it inserted none, but changed or deleted one, or changed `delivery_status` or `status` |
+
+### Structured Logs
+
+| Event | Level | Fields |
+|---|---|---|
+| `git_track_release_source_unobservable` | WARNING | `codestream`, `package_name`, `affected_track_count`, `reason_category` |
+| `git_track_release_track_failed` | WARNING | `ticket_id`, `track_id`, `package_name`, `codestream`, `reason_category`, `fetcher_name`; `http_status` when the reason is `http_status` |
+| `git_track_release_track_stale` | INFO | `ticket_id`, `track_id`, `package_name`, `codestream` |
+| `git_track_release_run_completed` | INFO | `selected`, `created`, `updated`, `no_op`, `failed`; `ticket_id` in a catch-up |
+| `git_track_release_catch_up_dispatch_failed` | WARNING | `ticket_id`, `fetcher_name`, `cause` (the exception class name) |
+
+`reason_category` of a failure is one of `transport`, `http_status`,
+`invalid_response`, `concurrent_update`, `invalid_delivery_transition`, and
+`database`. The reasons of an unobservable source are those of
+[Source Results](#source-results).
+
+## Public API
+
+### List Pull Requests
+
+```http
+GET /api/v1/tickets/{ticket_id}/pull-requests
+```
+
+**`Access: Authenticated`**
+
+Returns the pull requests that carry the fix of the Ticket CVE in the Git
+tracks of the Ticket. For its IBS tracks, the submission and release requests
+have their own endpoints
+([ibs-submission-tracking.md](ibs-submission-tracking.md#public-api)).
+
+One item is one pull request of one track. A pull request that counts for two
+tracks appears once for each of them. Items are returned whatever the status of
+the Ticket and the affectedness, exclusion, or actionability of the track.
+
+The service selects the rows through the parent Ticket, constrained by the
+canonical visibility predicate of `docs/features/identity/rbac.md`, in the same
+database view that supplies the items and `meta.total`. A missing and an
+inaccessible Ticket both return `404 TICKET_NOT_FOUND`.
+
+**Query parameters**: `page` (default 1) and `per_page` (default 20, maximum
+100), and:
+
+| Parameter | Type | Semantics |
+|---|---|---|
+| `package_name` | string | Exact, case-sensitive package name |
+| `codestream_name` | string | Exact, case-sensitive track reference |
+| `pull_request_type` | string | `package` or `codestream` |
+| `state` | string | `open`, `merged`, or `closed` |
+| `sort_by` | string | `upstream_created_at` (default) or `upstream_closed_at` |
+| `sort_order` | string | `asc` or `desc` (default) |
+
+All parameters are optional, and filters combine with AND. Invalid enum values
+follow `docs/api-spec.md` (Enum Filter Validation). `upstream_closed_at` sorts
+`null` last in both directions, and `id` is the final sort key in the same
+direction.
+
+**Response: 200**
+
+```json
+{
+  "data": [
+    {
+      "id": "00000000-0000-7000-8000-000000000201",
+      "pull_request_type": "package",
+      "package_name": "example-package",
+      "codestream_name": "SUSE:SLFO:1.2",
+      "repository": "pool/example-package",
+      "number": 12,
+      "state": "open",
+      "url": "https://src.suse.de/pool/example-package/pulls/12",
+      "upstream_created_at": "2026-12-10T09:15:00Z",
+      "upstream_closed_at": null
+    }
+  ],
+  "meta": {
+    "total": 1,
+    "page": 1,
+    "per_page": 20
+  }
+}
+```
+
+| Field | Type | Contract |
+|---|---|---|
+| `id` | UUID | `GitTrackPullRequest.id` |
+| `pull_request_type` | string | `package`: the maintainer submits the fix to the package repository. `codestream`: the fix enters the codestream |
+| `package_name` | string | Package of the track |
+| `codestream_name` | string | Reference of the track. The pull request can target another codestream that serves the same Products |
+| `repository` | string | Owner and repository on `src.suse.de` |
+| `number` | positive integer | Number of the pull request in its repository |
+| `state` | string | `open`, `merged`, or `closed` (closed without a merge), at the last observation |
+| `url` | string | Computed link: `https://src.suse.de/{repository}/pulls/{number}` |
+| `upstream_created_at` | UTC datetime | When the pull request was opened |
+| `upstream_closed_at` | UTC datetime or null | When it was merged or closed; null while it is `open` |
+
+The endpoint defines no error of its own. No operation starts a detection for a
+single track: a user can rerun the Ticket convergence, and an administrator can
+trigger the fetcher.
+
+## Known Limitations
+
+- **A changelog can name a CVE without fixing it**, for example to state that
+  the package is not affected. The track then becomes `FIXED` and `RELEASED`. An
+  analyst can correct the affectedness, and the detector respects the
+  correction; `RELEASED` stays.
+- **A fix whose changelog does not name the CVE is not detected.** The track
+  stays open until an administrator sets it to `FIXED` or an analyst decides
+  it.
+- **A track whose sources are all unobservable is never updated.** This happens
+  when SMELT names a source package that the codestream does not contain. The
+  track keeps `PENDING`, its submission can become overdue, and its Ticket
+  cannot be resolved until an analyst excludes the track or decides its
+  affectedness.
+- **Pull requests from before the track are not listed**, unless they were still
+  open when the track was first observed. The fix itself is found.
+- **A merged pull request can be missing from the list** when more than 50
+  closed pull requests were updated after it, or when it created the package
+  branch, so that its head equals its merge base. The state of the track is not
+  affected.
+- **Two tracks with the same Products share every fix**, also one that landed
+  only in the older codestream.
+- **A withdrawn update is not detected.** No case was found in the examined
+  codestreams, and `RELEASED` is irreversible.
+- **Observation is nightly.** Between two runs, only a package addition or a
+  Ticket convergence updates the track.
+
+## Audit
+
+The only Ticket audit event of the detector is the `track_status_changed`
+event that `package_service.set_track_status()` creates for an effective change
+to `FIXED`, with `user_id = NULL`. Pull request rows, delivery changes,
+`fix_evidence_count`, and observations without a status change create none
+(`docs/features/tickets/ticket-audit-log.md`, Canonical Mutation and No-Event
+Matrix). Audit history is never read as detector state.
+
+## Security and Privacy
+
+- `SUSE_GIT_TOKEN` is a secret (`docs/conventions.md`, Secret Field Typing). It
+  is sent only to `https://src.suse.de`. Addresses from SMELT and from
+  submodules are used only after their host has been checked, and redirects are
+  not followed.
+- Changelogs and pull requests contain names and email addresses. Sentinel
+  reads them in memory only: it stores and logs no changelog text, author,
+  title, body, or response content.
+- Logs contain codestream and package names, internal identifiers, HTTP status
+  codes, and bounded reason categories.
+- Pull requests are visible to every caller who can see their Ticket.
+  Maintainers submit a fix only after its embargo has ended, so the sources
+  contain no embargoed fix.
+
+## Testing Requirements
+
+Tests MUST cover:
+
+1. **Selection**: active Tickets with a CVE only; settled tracks excluded for
+   each of the three conditions; excluded, EOL, and ineligible records included;
+   no IBS track.
+2. **Codestream location**: an unknown codestream; a wrong name or type; every
+   rejected address form (scheme, host, port, user information, query, missing
+   branch, one or three path segments); a changed location between two
+   invocations; and no request, with or without the token, to another host.
+3. **Package location**: a submodule with a relative and an absolute address, a
+   repository name that differs from the package name, a `.git` suffix, a
+   directory, an absent package, another entry type, and SHA-1 and SHA-256
+   commits.
+4. **Entries**: several `.changes` files, equal files read once, equal entries
+   counted once, no `.changes` file, a CVE ID that is a prefix of another one,
+   several entries for one CVE, separators of 59 and 60 hyphens, and text that
+   is not valid UTF-8.
+5. **Coverage of Products**: a proper subset, equal sets, an overlap without
+   containment, no covering track, an excluded covering track, a fix only in the
+   covering codestream, and an own codestream without the package.
+6. **Pull requests**: one that adds an entry, one that only carries older
+   entries, a second fix for the same CVE, a draft, another base branch, a pull
+   request that merged between two runs, one that merged before the track was
+   created, a new head commit that no longer names the CVE, a closed, a
+   reopened, a retargeted, and a deleted one, an unreadable head commit with
+   and without an existing row, a codestream pull request that replaces a closed
+   one, a body that names another pull request with a similar number, and a
+   package in a directory.
+7. **Lists**: several pages, an exact multiple of the page size, and a missing
+   `X-Total-Count`.
+8. **Derivation**: every delivery result, a merged package pull request without
+   an update of the codestream, regression to `PENDING` only after a complete
+   observation, `RELEASED` from `PENDING`, and irreversible `RELEASED`; every
+   affectedness status with a fix, and unchanged affectedness for every final
+   status.
+9. **Correction by an analyst**: an unchanged changelog keeps the correction, a
+   higher fix count sets `FIXED` again, and a new covering codestream with the
+   same or a lower count does not.
+10. **Outcomes**: unobservable, one failed and one successful source, stale
+    Ticket, changed scope, and `concurrent_update` with independent database
+    sessions.
+11. **Transactions**: rows, delivery, status, audit event, and
+    `fix_evidence_count` commit and roll back together; a failed sibling does
+    not affect a committed track; no request while a Ticket lock is held;
+    definite and ambiguous commit failures; the convergence effect after the
+    commit.
+12. **Triggers**: the nightly run, Ticket convergence, a package addition with
+    and without a new Git track, one publication per package addition, none
+    from a convergence package unit, and an empty, a partial, and a completely
+    failed catch-up.
+13. **Reuse**: each upstream state is read once per invocation for several
+    tracks, and one failed read fails each dependent track once.
+14. **Fetcher**: exact metrics and run statuses, the token guard, HTTP 401, the
+    request delay, and every structured log event.
+15. **Trusted observation**: each `ValueError`, the three results, idempotency,
+    no network request, and the structural test for its only caller.
+16. **API**: authentication, a confidential Ticket, identical `404` responses
+    for a missing and an inaccessible Ticket, every filter alone and combined,
+    invalid enum values, both sort fields with `null` last, stable pagination,
+    a pull request of two tracks, and totals without inaccessible rows.
+17. **Privacy**: no name, email address, title, body, changelog text, or token
+    in rows, responses, logs, or fetcher errors.
+
+Contract tests load sanitized live fixtures for every operation of
+[External Contract](#external-contract).
 
 ## Cross-references
 
-- `docs/features/packages/package-model.md` — package tracking model
-  (owning specification)
-- `docs/features/packages/ibs-track-release-detection.md` — IBS
-  equivalent of this specification
-- `docs/data-model.md` — TicketPackageTrack entity with `workflow_type`
-  discriminator
+- `package-model.md` — the three dimensions, automatic transitions, and Ticket
+  convergence
+- `package-service.md` — `set_track_status()`, `set_track_delivery_status()`,
+  and `add_package_to_ticket()`
+- `git-product-release-detection.md` — publication to the Products
+- `ibs-submission-tracking.md` and `ibs-track-release-detection.md` — the IBS
+  equivalents
+- `docs/api-spec.md` — envelopes, filtering, pagination, sorting, and derived
+  responses
+- `docs/data-model.md` — `GitTrackPullRequest` and `TicketPackageTrack`
+- `docs/data-sources.md` — git.suse.de, SMELT, and the Fetcher Registry
+- `docs/configuration.md` — `SUSE_GIT_TOKEN`
+- `docs/features/identity/rbac.md` — Ticket visibility and the Endpoint
+  Permission Map
+- `docs/features/tickets/ticket-deadlines.md` — the `submission` and `um`
+  milestones
+- `docs/features/tickets/ticket-service.md` — publication of the Ticket
+  convergence
+- `docs/features/platform/fetcher-infrastructure.md` — `BaseFetcher`, catch-up,
+  metrics, and request delay
+- `docs/features/platform/networking.md` — the shared HTTP client
+- `docs/features/platform/example-dataset.md` — fictional pull requests

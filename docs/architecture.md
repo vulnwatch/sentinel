@@ -61,7 +61,8 @@ coordination across multiple maintained distribution versions.
 - Ingests CVE data from multiple public and internal sources
 - Creates and manages security tickets from CVE detections
 - Tracks which packages, codestreams, and products are affected
-- Detects when security fixes are released via IBS
+- Detects when security fixes are released via IBS, and when they enter a Git
+  codestream
 - Evaluates product eligibility based on CVSS thresholds and lifecycle
 - Provides an API for vulnerability analysts, team leads, and automation
 

@@ -24,7 +24,7 @@ implemented as SQLAlchemy ORM classes in `backend/app/models/`, except
 
 ## Entity Relationship Overview
 
-The data model comprises 37 entities organized into five domains. The
+The data model comprises 38 entities organized into five domains. The
 overview below shows the core entities and their cross-domain
 relationships. Domain-specific diagrams follow with key columns (primary
 keys, foreign keys, and discriminant fields). Full column definitions
@@ -61,6 +61,7 @@ flowchart TB
         TicketPackage
         TicketPackageMaintainer
         TicketPackageTrack
+        GitTrackPullRequest
         TicketPackageProduct
         Product
         ProductRepository
@@ -108,6 +109,7 @@ flowchart TB
     TicketPackageTrack --> TicketPackageProduct
     TicketPackageProduct -->|"eligibility_override_by_id"| User
     TicketPackageTrack --> TrackReleaseCheckpoint
+    TicketPackageTrack --> GitTrackPullRequest
     Product --> TicketPackageProduct
     Product --> ProductRepository
     User --> UserRole
@@ -283,7 +285,18 @@ erDiagram
         VARCHAR_255 reference "NOT NULL"
         VARCHAR_20 status "NOT NULL, DEFAULT ANALYSIS"
         VARCHAR_20 delivery_status "NOT NULL, DEFAULT PENDING"
+        INTEGER fix_evidence_count "nullable, positive"
         TIMESTAMPTZ deleted_at "nullable"
+    }
+    GitTrackPullRequest {
+        UUID id PK
+        UUID ticket_package_track_id FK "NOT NULL"
+        VARCHAR_20 pull_request_type "NOT NULL (package, codestream)"
+        VARCHAR_255 repository "NOT NULL"
+        INTEGER number "NOT NULL, positive"
+        VARCHAR_20 state "NOT NULL, CHECK"
+        TIMESTAMPTZ upstream_created_at "NOT NULL"
+        TIMESTAMPTZ upstream_closed_at "nullable"
     }
     TrackReleaseCheckpoint {
         UUID id PK
@@ -338,6 +351,7 @@ erDiagram
     TicketPackageTrack ||--o{ TicketPackageProduct : "has products"
     TicketPackageProduct }o--o| User : "eligibility override set by"
     TicketPackageTrack ||--o| TrackReleaseCheckpoint : "has release checkpoint"
+    TicketPackageTrack ||--o{ GitTrackPullRequest : "has pull requests"
     Product ||--o{ TicketPackageProduct : "referenced by"
     Product ||--o{ ProductRepository : "has repositories"
 ```
@@ -1453,8 +1467,10 @@ Records the affectedness and delivery status of a source package in a
 specific maintenance track within the context of a ticket. Caller authority and
 source-state rules for affectedness are defined in
 `docs/features/packages/package-model.md`. The delivery status is maintained
-by the system based on the authoritative IBS request-action and provenance
-rules in `docs/features/packages/ibs-submission-tracking.md`. See
+by the system: from the authoritative IBS request-action and provenance rules
+in `docs/features/packages/ibs-submission-tracking.md` for an IBS track, and
+from the derivation in `docs/features/packages/git-track-release-detection.md`
+for a Git track. See
 `docs/features/packages/package-model.md` for the three orthogonal
 dimensions (affectedness, eligibility, delivery).
 
@@ -1463,19 +1479,84 @@ dimensions (affectedness, eligibility, delivery).
 | id                | UUID      | PK                                    | Internal identifier                |
 | ticket_package_id | UUID      | FK(ticket_package.id), NOT NULL       | Parent package record              |
 | workflow_type     | VARCHAR(20) | NOT NULL                              | WorkflowType enum (`ibs` or `git`) |
-| reference         | VARCHAR(255) | NOT NULL                              | Track identifier: IBS codestream project name (e.g., `SUSE:SLE-15-SP6:Update`) or git branch name (e.g., `slfo-main`). Stored as a string — tracks are not maintained as a separate table because SMELT does not provide an independent listing. |
+| reference         | VARCHAR(255) | NOT NULL                              | Track identifier: the codestream name that SMELT returns, an IBS project (e.g., `SUSE:SLE-15-SP6:Update`) or a Git codestream (e.g., `SUSE:SLFO:1.2`). The repository and branch of a Git codestream are not stored. Stored as a string — tracks are not maintained as a separate table because SMELT does not provide an independent listing. |
 | status            | VARCHAR(20) | NOT NULL, DEFAULT ANALYSIS            | PackageStatus enum (affectedness); mutation authority is defined in `package-model.md`. User `FIXED` authority is `admin_ticket_ops` for any Ticket or `manage_packages` only for a locked-current CVE-less Ticket |
 | delivery_status   | VARCHAR(20) | NOT NULL, DEFAULT PENDING             | DeliveryStatus enum; independent from Ticket gates and has no Ticket audit event |
+| fix_evidence_count | INTEGER | nullable | Highest number of changelog entries that named the Ticket CVE when Git track release detection last set the track to `FIXED`; `NULL` when it never did, and always for an IBS track. Operational state that preserves the correction of an analyst: not in API responses and without an audit event. Written only by `package_service.set_track_status()`. See `docs/features/packages/git-track-release-detection.md` (Fix Evidence Count) |
 | deleted_at        | TIMESTAMPTZ | nullable                              | Direct manual-exclusion timestamp. NULL = not directly excluded. A record may still be effectively excluded through its package or non-actionable because it has no actionable Products |
 | created_at        | TIMESTAMPTZ | NOT NULL, DEFAULT                     | Record creation timestamp          |
 | updated_at        | TIMESTAMPTZ | NOT NULL, DEFAULT                     | Record update timestamp            |
 
 **Unique constraint**: (ticket_package_id, reference)
 
+**CHECK constraint**: `chk_ticket_package_track_fix_evidence_count`:
+`fix_evidence_count IS NULL OR (workflow_type = 'git' AND fix_evidence_count >
+0)`.
+
 The optional one-to-one `release_checkpoint` relationship points to
 `TrackReleaseCheckpoint`. Checkpoint creation or advancement is operational
 release-detection state: it does not update this row's `updated_at` and is not
 included in normal Ticket/package API responses.
+
+#### GitTrackPullRequest
+
+One pull request on `src.suse.de` that carries the fix of the Ticket CVE for
+one Git track. A pull request that counts for several tracks has one row for
+each of them, so a row is written only under the lock of its own Ticket. See
+`docs/features/packages/git-track-release-detection.md` (Data Model).
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| id | UUID | PK | Internal UUIDv7 identifier |
+| ticket_package_track_id | UUID | FK(ticket_package_track.id) ON DELETE RESTRICT, NOT NULL | Git track that the pull request counts for |
+| pull_request_type | VARCHAR(20) | NOT NULL | GitPullRequestType enum: `package` or `codestream` |
+| repository | VARCHAR(255) | NOT NULL | Owner and repository as `src.suse.de` returns them (e.g., `pool/curl`) |
+| number | INTEGER | NOT NULL | Positive number of the pull request in its repository |
+| state | VARCHAR(20) | NOT NULL | GitPullRequestState enum at the last observation |
+| upstream_created_at | TIMESTAMPTZ | NOT NULL | When the pull request was opened |
+| upstream_closed_at | TIMESTAMPTZ | nullable | When it was merged or closed; `NULL` exactly while it is `open` |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT | Local row creation time |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT | Local row update time |
+
+**Unique constraint**: `(ticket_package_track_id, repository, number)`. Its
+leading column serves every documented lookup: the rows of a track in the
+reconciliation, the milestones, and the Ticket-scoped list.
+
+**CHECK constraints**:
+
+- `chk_git_track_pull_request_number_positive`: `number > 0`.
+- `chk_git_track_pull_request_state_valid`: `state IN ('open', 'merged',
+  'closed')`.
+- `chk_git_track_pull_request_closed_at_coherence`: `(state = 'open') =
+  (upstream_closed_at IS NULL)`.
+
+`TicketPackageTrack.git_pull_requests` and
+`GitTrackPullRequest.ticket_package_track` are explicit ORM relationships using
+`back_populates`. The detector deletes the row of an open pull request that no
+longer carries the fix; merged and closed rows are retained. No author, title,
+body, branch name, or commit is stored.
+
+#### GitPullRequestType Enum
+
+Role of a pull request in the Git maintenance process. Category B —
+classification (Python Enum only). Adding a value requires only a code change.
+
+| Value | Meaning |
+|---|---|
+| `package` | The maintainer submits the fix to the repository of the package |
+| `codestream` | The fix enters the codestream, normally as a new submodule commit |
+
+#### GitPullRequestState Enum
+
+State of a pull request at the last observation. Category A — state-machine
+(VARCHAR + CHECK constraint `chk_git_track_pull_request_state_valid`). Adding a
+value requires an Alembic migration.
+
+| Value | Meaning |
+|---|---|
+| `open` | Open, including a draft |
+| `merged` | Merged into its base branch |
+| `closed` | Closed without a merge; it can be reopened |
 
 #### TicketPackageProduct
 
@@ -1594,7 +1675,7 @@ Workflow type assigned at track creation. Category B — classification
 | Value | Meaning                    | Example reference          |
 |-------|----------------------------|----------------------------|
 | ibs   | IBS project (traditional)  | `SUSE:SLE-15-SP6:Update`  |
-| git   | Git branch on src.suse.de  | `slfo-main`, `slfo-1.2`   |
+| git   | Git codestream on src.suse.de | `SUSE:SLFO:1.2`        |
 
 #### Product
 
@@ -2328,7 +2409,7 @@ retained provenance.
 - Sentinel does not use PostgreSQL ENUM types. All enumerated columns
   use VARCHAR. State-machine enums (TicketStatus, TicketIgnoreReason,
   PackageStatus, DeliveryStatus, CveState, Role, FetcherRunStatus,
-  IBSRequestState) are protected by CHECK constraints.
+  IBSRequestState, GitPullRequestState) are protected by CHECK constraints.
   `IBSRequestActionType` and `ProductReleaseEvidence` are Category B
   classifications; the type-specific structural CHECK of the first and the
   release-evidence coherence CHECK of the second also reject unknown values

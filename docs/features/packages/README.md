@@ -9,7 +9,7 @@ and maintainership.
 package-model.md                      Status, eligibility, delivery, exclusion, actionability
 ├── ibs-track-release-detection.md       IBS track-level: existing-track reconciliation, expanded source diff, per-track checkpoint
 ├── ibs-product-release-detection.md     IBS product-level: validated updateinfo advisories, then track release, Product GA, and codestream GA evidence
-├── git-track-release-detection.md       Git track-level release detection (TBD)
+├── git-track-release-detection.md       Git track-level: pull requests, delivery, and fix from package changelogs
 ├── git-product-release-detection.md     Git product-level release detection (TBD)
 └── product-lifecycle-transitions.md     Reactive Support and EOL reconciliation
 
@@ -26,8 +26,8 @@ maintainer.md                            Maintainer operations (pending fixes, i
 
 - `package-model.md` is the umbrella spec for the affectedness model.
   The four release-detection specs (IBS and Git, each at track and Product
-  level; the Git specs define no mechanism) and the lifecycle-transitions spec
-  specify automation described there.
+  level; the Git Product-level spec defines no mechanism) and the
+  lifecycle-transitions spec specify automation described there.
 - `product-catalog.md` owns the Product and ProductRepository entities,
   SMELT product sync, AIMAAS lifecycle/threshold sync, and the
   `GET /api/v1/products` endpoint. `package-model.md` consumes
@@ -49,6 +49,9 @@ maintainer.md                            Maintainer operations (pending fixes, i
   delivery reconciliation. Its daily fetcher is the correctness owner;
   package-add and Ticket-convergence catch-up, manual runs, and RabbitMQ request
   events accelerate the same reconciliation.
+- `git-track-release-detection.md` owns the `GitTrackPullRequest` entity, its
+  endpoint, and the only detector of Git tracks: it reconciles pull requests,
+  delivery, and affectedness from one source.
 - `package-maintainership.md` owns SMELT-backed acquisition and the additive
   `TicketPackageMaintainer` relation used by confidential visibility and the
   maintainer workbench.

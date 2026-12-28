@@ -51,6 +51,7 @@ Out of scope:
 | `docs/features/tickets/ticket-service.md`, `docs/features/tickets/ticket-mutations.md`, and `docs/features/tickets/ticket-priority.md` | Ticket creation, assignment, ignore, duplicate, confidentiality, coordinated release date, access grants, SUSE assessments, automatic priority and its basis, and priority override |
 | `docs/features/packages/package-service.md` | Package records, track status, exclusions and restorations, eligibility override, and Product release |
 | `docs/features/packages/ibs-submission-tracking.md` (Trusted Observation Application) | IBS request evidence and delivery status |
+| `docs/features/packages/git-track-release-detection.md` (Trusted Observation Application) | Pull requests, delivery status, and fixes of Git tracks |
 | `docs/features/platform/testing-strategy.md` (Mandatory Test Scenarios → Example Dataset) | Load and coverage tests that keep the dataset aligned with Sentinel |
 | `docs/deployment.md` (Loading the Example Dataset) | Operator procedure for the published image and a local checkout |
 
@@ -160,7 +161,7 @@ A load runs these steps in this order:
 | `Product catalog` | Product Catalog |
 | `Package names` | Maintained Package Names |
 | `CVEs and tickets` | CVEs, the last run of `sync_nvd_cves` and the CVE source records of Fetcher Runs and CVE Source Records, the metadata and policy of CNAs, and the creation of every Ticket (Tickets) |
-| `Ticket work` | The Ticket work of Tickets, Packages, Tracks, and Maintainers, IBS Requests, and References, then the aging and the coordinated release date of Aged Tickets |
+| `Ticket work` | The Ticket work of Tickets, Packages, Tracks, and Maintainers, IBS Requests, Git Pull Requests, and References, then the aging and the coordinated release date of Aged Tickets |
 
 Each operation of a step — one call of a service function named in Dataset
 Content; one write of the load named in Fetcher Runs and CVE Source Records or
@@ -213,7 +214,8 @@ use:
   use: CVE ingestion by the fetcher of the source that the data represents,
   a single-CVE fetch of a CVE source, CNA metadata synchronization, Product
   catalog synchronization, maintained package name synchronization, IBS
-  request reconciliation, and IBS track and Product release detection.
+  request reconciliation, IBS track and Product release detection, and Git
+  track release detection.
 - A run record of Fetcher Runs and CVE Source Records stands for the record
   that a scheduled run of its fetcher writes
   (`docs/features/platform/fetcher-infrastructure.md`, BaseFetcher Base
@@ -232,10 +234,10 @@ real installation. Where a specification names a source or process as the
 origin of a fact or event — SMELT for package trees, maintainers, and the names
 of maintained packages, an advisory in `updateinfo.xml`, an IBS track release,
 a release build that a Product's pool ships, or a codestream GA project for a
-Product release, a fetcher for an external identifier, the CVE Program CNA
-list for the name, types, and scope of a CNA, or IBS for request evidence — a
-dataset backend holds the same fact or event with fictional data from the
-loader.
+Product release, a fetcher for an external identifier, the CVE Program CNA list
+for the name, types, and scope of a CNA, IBS for request evidence, or
+`src.suse.de` for pull requests — a dataset backend holds the same fact or
+event with fictional data from the loader.
 
 ### Isolation
 
@@ -259,8 +261,8 @@ post-commit effect:
   source for its freshness refresh (`docs/features/tickets/ticket-service.md`,
   create_ticket, step 13); an ingestion prepares no freshness refresh. No
   operation regresses a `Resolved` Ticket or exits the manual zone. Package
-  records are created through `add_package_records()`, which registers no IBS
-  request catch-up.
+  records are created through `add_package_records()`, which registers no
+  catch-up.
 - The post-commit steps of the fetchers that own the catalog publications —
   Product catalog backfill and threshold eligibility recalculation — are not
   performed: no Ticket exists when the catalog is published.
@@ -777,11 +779,11 @@ named user is a system operation (Attribution).
 |---|---|
 | `SNTL-9` | `eblack` takes the Ticket: `assign_ticket()` with `eblack` as acting user and assignee |
 | `SNTL-10` | `security-scanner` adds the manual reference of `SNTL-10` (References) |
-| `SNTL-11` | `bwilson` adds `fictional-curl` (Packages, Tracks, and Maintainers). `bwilson` sets the `fles-16.0` track to `AFFECTED`. `bwilson` adds the eleven further packages of `SNTL-11`, in the order of their table |
-| `SNTL-12` | `bwilson` assigns the Ticket to `asmith`. `bwilson` sets the priority override `P1`. `asmith` adds, edits, and deletes the manual references of `SNTL-12` (References). `asmith` adds `fictional-openssl` and `fictional-zlib`, sets the track of each to `AFFECTED`, and adds the SUSE assessment |
+| `SNTL-11` | `bwilson` adds `fictional-curl` (Packages, Tracks, and Maintainers). `bwilson` sets the `SUSE:FLFO:16.0` track to `AFFECTED`. `bwilson` adds the eleven further packages of `SNTL-11`, in the order of their table |
+| `SNTL-12` | `bwilson` assigns the Ticket to `asmith`. `bwilson` sets the priority override `P1`. `asmith` adds, edits, and deletes the manual references of `SNTL-12` (References). `asmith` adds `fictional-openssl` and `fictional-zlib`, sets the track of each to `AFFECTED`, and adds the SUSE assessment. The Git observation of `SNTL-12` is applied (Git Pull Requests) |
 | `SNTL-13` | `asmith` adds `fictional-httpd`, sets its track to `AFFECTED`, adds the SUSE assessment, and sets the priority override `P3`. The IBS observations of `SNTL-13` are applied in order (IBS Requests) |
 | `SNTL-14` | `asmith` adds `fictional-libxml`, sets its `SUSE:FLES-15-SP7:Update` track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-14` are applied in order. Track release detection sets both tracks to `FIXED`. Product release detection records one release of each kind of evidence (`docs/features/packages/ibs-product-release-detection.md`, Release Evidence): on `SUSE:FLES-15-SP7:Update`, `Server 15 SP7` with the advisory `SUSE-SU-2099:0001-1` at `T − 2d`, `Server LTSS 15 SP5` with the track release of the release request `900003` at its acceptance time `T − 3d`, and `Server 17.0` with the Product GA evidence of the same release request, whose build its pool ships, without a time; on `SUSE:FLES-Micro-6.2:Update`, `Micro 6.2` with the codestream GA project `SUSE:FLES-Micro-6.2:GA`, without a time |
-| `SNTL-15` | `bwilson` adds `fictional-sudo`, sets the `fles-16.0` track to `NOT_AFFECTED`, the `SUSE:FLES-15-SP4:Update` track to `WONT_FIX`, and the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, and adds the SUSE assessment |
+| `SNTL-15` | `bwilson` adds `fictional-sudo`, sets the `SUSE:FLFO:16.0` track to `NOT_AFFECTED`, the `SUSE:FLES-15-SP4:Update` track to `WONT_FIX`, and the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, and adds the SUSE assessment |
 | `SNTL-16` | `asmith` adds `fictional-kernel`, sets the `SUSE:FLES-15-SP5:Update` track to `AFFECTED`, excludes the `SUSE:FLES-15-SP4:Update` track, and excludes `Server 15 SP7` from the `SUSE:FLES-15-SP5:Update` track. `asmith` adds `fictional-kernel-firmware` and excludes it, then adds `fictional-kernel-compat`. `asmith` excludes and restores `fictional-kernel-compat`, then excludes and restores the `SUSE:FLES-15-SP3:Update` track of `fictional-kernel`, then excludes and restores `Server 15 SP3` on that track. `asmith` adds the SUSE assessment, then sets the eligibility override `eligible = false` on `Server LTSS 15 SP5` of the `SUSE:FLES-15-SP5:Update` track |
 | `SNTL-17` | `eblack` ignores the Ticket with the reason `not_shipped`. `jdoe` then deactivates `eblack` with the reason `example dataset`, which unassigns `SNTL-9` and keeps its status, and keeps `eblack` the assignee of the `Ignored` `SNTL-17` (`docs/features/identity/user-service.md`, `deactivate_user()`) |
 | `SNTL-18` | `asmith` adds `fictional-openssh` and sets its track to `AFFECTED`. The IBS observations of `SNTL-18` are applied in order. `asmith` grants access to `cwhite`, then grants access to `security-scanner` and revokes it |
@@ -789,7 +791,7 @@ named user is a system operation (Attribution).
 | `SNTL-21` | `bwilson` changes the title of the Ticket to `Fictional heap overflow in fictional-lz4` |
 | `SNTL-22` | `bwilson` adds `fictional-lz4`. `bwilson` marks `SNTL-32` as a duplicate of `SNTL-22`, then marks `SNTL-22` as a duplicate of `SNTL-21`, which repoints `SNTL-32` to `SNTL-21` with a system `duplicate_target_changed` event (`docs/features/tickets/ticket-service.md`, mark_as_duplicate). `bwilson` then sets the description of the `Duplicated` Ticket to `Reported a second time by a fictional partner; tracked in SNTL-21.` |
 | `SNTL-25` | `asmith` ignores the Ticket with the reason `other` |
-| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn`, and `jdoe` sets its track to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations of `SNTL-26` are applied in order |
+| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn`, and `jdoe` sets its track to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order |
 | `SNTL-27` | `asmith` adds `fictional-bind`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-27` are applied in order |
 | `SNTL-29` | `asmith` makes the Ticket non-confidential |
 | `SNTL-30` | `asmith` adds `fictional-libarchive` and sets its track to `AFFECTED` |
@@ -803,8 +805,9 @@ The operations use `assign_ticket()`, `deactivate_user()`,
 `soft_delete_ticket_package()`, `soft_delete_ticket_package_track()`,
 `soft_delete_ticket_package_product()`, `restore_ticket_package()`,
 `restore_ticket_package_track()`, `restore_ticket_package_product()`,
-`set_product_eligibility()`, and `apply_ibs_request_observation()`. Track
-release detection is `set_track_status()` with `FIXED` and no acting user; the
+`set_product_eligibility()`, `apply_ibs_request_observation()`, and
+`apply_git_track_observation()`. Track release detection of an IBS track is
+`set_track_status()` with `FIXED` and no acting user; the
 `FIXED` of `jdoe` is `set_track_status()` with the verified `admin_ticket_ops`
 of its caller (`docs/features/packages/package-model.md`, Manual
 Transitions).
@@ -916,7 +919,9 @@ still open has passed, also on `SNTL-18` and `SNTL-29`, whose due dates derive
 from their coordinated release dates. The submission milestone of `SNTL-13`,
 `SNTL-26`, and `SNTL-27` is done through their delivery, and the `um`
 milestone of `SNTL-26` and `SNTL-27` through their release requests (IBS
-Requests).
+Requests). The `fictional-zlib` track of `SNTL-12` has its submission milestone
+done through its pull request, and its `um` milestone pending until `T + 1d`;
+the `fictional-libidn` track of `SNTL-26` has both done (Git Pull Requests).
 
 ### Embargoes
 
@@ -1008,19 +1013,19 @@ override of `asmith` returns the effective priority to `P3` with its own
 Each package is added by one `add_package_records()` call by the user of
 Tickets, with the tracks and Products below; `maintainer_emails` contains the
 email (Users) of every user of the Maintainers column. A track's delivery
-status is `PENDING` unless IBS Requests changes it.
+status is `PENDING` unless IBS Requests or Git Pull Requests changes it.
 
 | Ticket | Package | Workflow | Track | Products | Track status | Delivery | Maintainers |
 |---|---|---|---|---|---|---|---|
-| `SNTL-11` | `fictional-curl` | `git` | `fles-16.0` | `Server 16.0`, `Micro 6.2` | `AFFECTED` | `PENDING` | `dbrown` |
+| `SNTL-11` | `fictional-curl` | `git` | `SUSE:FLFO:16.0` | `Server 16.0`, `Micro 6.2` | `AFFECTED` | `PENDING` | `dbrown` |
 | | | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `ANALYSIS` | `PENDING` | |
-| | `fictional-expat`, `fictional-gzip`, `fictional-jq`, `fictional-libpng`, `fictional-libssh`, `fictional-libtiff`, `fictional-ncurses`, `fictional-pcre`, `fictional-rsync`, `fictional-sqlite`, `fictional-xz`, each | `git` | `fles-16.0` | `Server 16.0` | `ANALYSIS` | `PENDING` | — |
+| | `fictional-expat`, `fictional-gzip`, `fictional-jq`, `fictional-libpng`, `fictional-libssh`, `fictional-libtiff`, `fictional-ncurses`, `fictional-pcre`, `fictional-rsync`, `fictional-sqlite`, `fictional-xz`, each | `git` | `SUSE:FLFO:16.0` | `Server 16.0` | `ANALYSIS` | `PENDING` | — |
 | `SNTL-12` | `fictional-openssl` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `PENDING` | `dbrown`, `ghill` |
-| | `fictional-zlib` | `git` | `fles-16.0` | `Server 16.0`, `Micro 6.2` | `AFFECTED` | `PENDING` | `ghill` |
+| | `fictional-zlib` | `git` | `SUSE:FLFO:16.0` | `Server 16.0`, `Micro 6.2` | `AFFECTED` | `IN_PROGRESS` | `ghill` |
 | `SNTL-13` | `fictional-httpd` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | `dbrown` |
 | `SNTL-14` | `fictional-libxml` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7`, `Server LTSS 15 SP5`, and `Server 17.0`, each released | `FIXED` | `RELEASED` | `dbrown` |
 | | | `ibs` | `SUSE:FLES-Micro-6.2:Update` | `Micro 6.2`, released | `FIXED` | `PENDING` | |
-| `SNTL-15` | `fictional-sudo` | `git` | `fles-16.0` | `Server 16.0`, `Micro 6.2` | `NOT_AFFECTED` | `PENDING` | — |
+| `SNTL-15` | `fictional-sudo` | `git` | `SUSE:FLFO:16.0` | `Server 16.0`, `Micro 6.2` | `NOT_AFFECTED` | `PENDING` | — |
 | | | `ibs` | `SUSE:FLES-15-SP4:Update` | `Server LTSS 15 SP4`, not eligible | `WONT_FIX` | `PENDING` | |
 | | | `ibs` | `SUSE:FLES-15-SP5:Update` | `Server LTSS 15 SP5`, not eligible | `AFFECTED` | `PENDING` | |
 | `SNTL-16` | `fictional-kernel` | `ibs` | `SUSE:FLES-15-SP5:Update` | `Server LTSS 15 SP5`, not eligible, set by hand; `Server 15 SP7`, excluded | `AFFECTED` | `PENDING` | — |
@@ -1029,9 +1034,9 @@ status is `PENDING` unless IBS Requests changes it.
 | | `fictional-kernel-firmware`, excluded | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `ANALYSIS` | `PENDING` | — |
 | | `fictional-kernel-compat` | `ibs` | `SUSE:FLES-15-SP3:Update` | `Server 15 SP3`, EOL | `ANALYSIS` | `PENDING` | — |
 | `SNTL-18` | `fictional-openssh` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | `dbrown` |
-| `SNTL-22` | `fictional-lz4` | `git` | `fles-16.0` | `Server 16.0` | `ANALYSIS` | `PENDING` | — |
+| `SNTL-22` | `fictional-lz4` | `git` | `SUSE:FLFO:16.0` | `Server 16.0` | `ANALYSIS` | `PENDING` | — |
 | `SNTL-26` | `fictional-glibc` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | `ghill` |
-| | `fictional-libidn` | `git` | `fles-16.0` | `Server 16.0` | `FIXED` | `PENDING` | — |
+| | `fictional-libidn` | `git` | `SUSE:FLFO:16.0` | `Server 16.0` | `FIXED` | `RELEASED` | — |
 | `SNTL-27` | `fictional-bind` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | — |
 | `SNTL-30` | `fictional-libarchive` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `PENDING` | — |
 
@@ -1098,8 +1103,8 @@ two maintainers. The maintainer workbenches
 
 | Maintainer | Pending | In progress | Completed |
 |---|---|---|---|
-| `dbrown` | `SNTL-11` (`fles-16.0`), `SNTL-12` (`fictional-openssl`) | `SNTL-13`, `SNTL-18` | `SNTL-14` |
-| `ghill` | `SNTL-12` (`fictional-openssl` and `fictional-zlib`) | `SNTL-26` | — |
+| `dbrown` | `SNTL-11` (`SUSE:FLFO:16.0`), `SNTL-12` (`fictional-openssl`) | `SNTL-13`, `SNTL-18` | `SNTL-14` |
+| `ghill` | `SNTL-12` (`fictional-openssl`) | `SNTL-12` (`fictional-zlib`), `SNTL-26` | — |
 
 `dbrown` sees the confidential `SNTL-18` through maintainership. Another
 user who reads the workbench of `dbrown` (`docs/features/packages/maintainer.md`,
@@ -1171,6 +1176,34 @@ Identity, IBSRequestAction):
   with zeros to 32 digits, for example `00000000000000000000000000900002`. An
   action that is not accepted carries no acceptinfo, and a
   `maintenance_incident` action that is not accepted carries no incident.
+
+### Git Pull Requests
+
+| Pull request | Type | Ticket and package | Opened | Final state |
+|---|---|---|---|---|
+| `fictional-pool/fictional-zlib` 21 | `package` | `SNTL-12`, `fictional-zlib` | `T − 2d` | `open` |
+| `fictional-pool/fictional-libidn` 22 | `package` | `SNTL-26`, `fictional-libidn` | `T − 30d` | `merged` at `T − 22d` |
+| `fictional-products/FLFO` 901 | `codestream` | `SNTL-26`, `fictional-libidn` | `T − 28d` | `closed` at `T − 25d` |
+| `fictional-products/FLFO` 902 | `codestream` | `SNTL-26`, `fictional-libidn` | `T − 25d` | `merged` at `T − 22d` |
+
+Like the IBS requests, they arrive as the sequence of complete observations
+that the detector would make
+(`docs/features/packages/git-track-release-detection.md`, Evidence;
+Derivation). Each observation is one system operation of
+`apply_git_track_observation()` for the `SUSE:FLFO:16.0` track of the package.
+It holds the complete set of pull requests of the track in the listed state:
+
+| Ticket | Observation | Pull requests | Fix count | Delivery |
+|---|---|---|---|---|
+| `SNTL-12` | 1 | 21 `open` | 0 | `IN_PROGRESS` |
+| `SNTL-26` | 1 | 22 `open`, 901 `open` | 0 | `IN_PROGRESS` |
+| `SNTL-26` | 2 | 22 `open`, 901 `closed`, 902 `open` | 0 | `IN_PROGRESS` |
+| `SNTL-26` | 3 | 22 `merged`, 901 `closed`, 902 `merged` | 1 | `RELEASED` |
+
+`SNTL-26` shows a codestream pull request that another one replaced. Its last
+observation proves the fix, but `jdoe` has already set the track to `FIXED`, so
+the affectedness does not change. The Ticket stays open although its Git track
+is `FIXED` and `RELEASED`: the eligible Product is not released.
 
 ### References
 

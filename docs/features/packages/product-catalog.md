@@ -475,8 +475,9 @@ starts in `ANALYSIS`/`PENDING`, and normal status reconciliation may regress
 an `Analyzed` Ticket to `Analysis`. When the backfill creates at least one IBS
 track, the normal `add_package_to_ticket()` package-add acceleration registers
 one best-effort post-commit `run_catch_up("sync_ibs_requests", ticket_id)`
-invocation. Adding Products below existing tracks, adding only Git tracks,
-maintainer-only mutation, or a package-tree no-op registers no request catch-up.
+invocation, and one of `run_catch_up("detect_git_track_releases", ticket_id)`
+when it creates at least one Git track. Adding Products below existing tracks,
+maintainer-only mutation, or a package-tree no-op registers no catch-up.
 This uses the generic fetcher catch-up mechanism; it does not publish a
 dedicated submission discovery or correlation task. Maintainer association is
 a transactional database mutation, not a post-commit effect.

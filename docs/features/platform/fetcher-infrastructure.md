@@ -512,6 +512,7 @@ a natural English compound noun: "sync NVD CVEs", "detect IBS releases".
 | `smelt` | SMELT |
 | `aimaas` | AIMAAS |
 | `ibs` | IBS (build.suse.de) |
+| `git` | SUSE source management in Git (src.suse.de) |
 | `slack` | Slack Web API of SUSE's workspace |
 
 New sources follow the same rule: use the shortest unambiguous lowercase
@@ -901,6 +902,7 @@ the root Ticket convergence wrapper after the complete roster is attempted.
 | `detect_ibs_track_releases` | IBS tracks in active tickets | **Custom override** | Extract the Ticket's eligible IBS tracks and apply the same per-track checkpoint/current-state reconciliation as periodic execution |
 | `detect_ibs_product_releases` | Product occurrences below IBS tracks in active tickets | **Custom override** | Check current `updateinfo.xml` data, Product pool `primary.xml` data, and IBS track release, Product GA, and codestream GA evidence, including advisories and releases that predate Ticket convergence |
 | `sync_ibs_requests` | IBS tracks in active tickets | **Custom override** | Apply the same complete per-track request, correlation, provenance, and delivery reconciliation as periodic execution |
+| `detect_git_track_releases` | Git tracks in active tickets | **Custom override** | Apply the same per-track reconciliation of pull requests, delivery, and fix as periodic execution |
 | `evaluate_lifecycle_transitions` | Product eligibility and gate-zone Ticket lifecycle reconciliation | **Custom override** | Verify lifecycle-aware current state after manual-zone eligibility convergence or an ordinary `Resolved` regression; EOL actionability itself is derived |
 
 `sync_ibs_requests.catch_up()` has no reduced catch-up algorithm: it
@@ -1155,7 +1157,7 @@ Operational parameters that:
 
 | Category | Examples | Reason |
 |----------|----------|--------|
-| Credentials | `IBS_USERNAME`, `IBS_SSH_PRIVATE_KEY`, `NVD_API_KEY`, `GITHUB_TOKEN` | Credentials and secrets — managed via env vars / Kubernetes Secrets |
+| Credentials | `IBS_USERNAME`, `IBS_SSH_PRIVATE_KEY`, `SUSE_GIT_TOKEN`, `NVD_API_KEY`, `GITHUB_TOKEN` | Credentials and secrets — managed via env vars / Kubernetes Secrets |
 | Connection URIs | `IBS_API_URL` | Infrastructure — changes with deployment environment |
 | TLS configuration | `SUSE_CA_CERT_PATH` | Infrastructure — tied to certificate management |
 

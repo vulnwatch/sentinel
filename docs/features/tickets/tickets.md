@@ -1779,7 +1779,7 @@ ascending Unicode code point of `cwe_id`:
 |-------|------|-------------|
 | `id` | UUID | TicketPackageTrack primary key |
 | `workflow_type` | string | `"ibs"` or `"git"` |
-| `reference` | string | Codestream project name or branch reference |
+| `reference` | string | Codestream name, for example `SUSE:SLE-15-SP6:Update` (`ibs`) or `SUSE:SLFO:1.2` (`git`) |
 | `status` | string | PackageStatus enum: `analysis`, `affected`, `not_affected`, `fixed`, `wont_fix` |
 | `delivery_status` | string | DeliveryStatus enum: `pending`, `in_progress`, `released` |
 | `delivery_relevant` | boolean | Computed field (see `docs/features/packages/package-model.md`) |
@@ -1789,7 +1789,7 @@ ascending Unicode code point of `cwe_id`:
 | `non_actionable_reason` | string \| null | `package_excluded`, `track_excluded`, or `no_actionable_products`; `null` when actionable |
 | `triage_due_at` | datetime \| null | Due date of the VA triage milestone for this track; `null` when no SLA applies. The track due dates equal those of the Ticket, from the Coordinated Release Date when one is set. See [ticket-deadlines.md](ticket-deadlines.md#due-dates) |
 | `submission_due_at` | datetime \| null | Due date of the maintainer submission milestone |
-| `um_due_at` | datetime \| null | Due date of the UM (maintenance update team) release-request milestone |
+| `um_due_at` | datetime \| null | Due date of the UM (maintenance update team) milestone |
 | `qa_due_at` | datetime \| null | Due date of the QA milestone; currently equal to `release_due_at` |
 | `release_due_at` | datetime \| null | Final deadline by which the update must be released; `null` when no SLA applies, otherwise the Coordinated Release Date when one is set and the SLA deadline when none is; currently equal to `qa_due_at` |
 | `milestones` | TrackMilestones | Per-phase milestone status of this track |
@@ -1805,8 +1805,8 @@ not observable for this track). A milestone `pending` is unrelated to
 | Field | Type | Description |
 |-------|------|-------------|
 | `triage` | string \| null | VA (Vulnerability Analyst) affectedness decision |
-| `submission` | string \| null | Maintainer submission request (SR) |
-| `um` | string \| null | UM (maintenance update team) release request (RR) |
+| `submission` | string \| null | Maintainer submission: a submission request (SR), or a package pull request for a Git track |
+| `um` | string \| null | UM (maintenance update team) maintenance update: a release request (RR), or a codestream pull request for a Git track |
 | `qa` | string \| null | QA testing and publication to every actionable eligible Product |
 
 **PackageDetail** — package within a ticket (detail view only):
@@ -1846,7 +1846,7 @@ views without the full package tree.
 | `coordinated_release_at` | datetime \| null | Coordinated Release Date (embargo publication instant, UTC), or `null` when none is set. When set and an SLA applies, it is `release_due_at` and the due dates divide the window from `created_at` to it, also on a non-confidential Ticket that retains it. See [Coordinated Release Date](#coordinated-release-date) |
 | `triage_due_at` | datetime \| null | Due date of the VA triage milestone; `null` when no SLA applies (manual zone or severity `none`). The due dates divide the window from `created_at` to the Coordinated Release Date when one is set, otherwise the SLA window. See [ticket-deadlines.md](ticket-deadlines.md#due-dates) |
 | `submission_due_at` | datetime \| null | Due date of the maintainer submission milestone |
-| `um_due_at` | datetime \| null | Due date of the UM (maintenance update team) release-request milestone |
+| `um_due_at` | datetime \| null | Due date of the UM (maintenance update team) milestone |
 | `qa_due_at` | datetime \| null | Due date of the QA milestone; currently equal to `release_due_at` |
 | `release_due_at` | datetime \| null | Final deadline by which the update must be released; `null` when no SLA applies, otherwise the Coordinated Release Date when one is set and the SLA deadline when none is; currently equal to `qa_due_at` |
 | `current_phase` | string \| null | Earliest open phase of the Ticket among the phases that Sentinel observes: `triage` (Ticket `new` or `analysis`), `submission`, `um`, or `qa` (the Ticket is not `resolved` and at least one track has that milestone `pending` or `overdue`). A phase that a track reports as `null` (not observable) does not hold it back. `null` when no SLA applies. Otherwise `done` when the Ticket is `resolved`, or when no phase is open and no track has an unobservable (`null`) milestone; `null` when no phase is open, the Ticket is not `resolved`, and a track has an unobservable milestone. Differs from the track `current_phase`. See [ticket-deadlines.md](ticket-deadlines.md#ticket-current-phase) |
@@ -1882,7 +1882,7 @@ projection with the full package tree, and uses expanded CVE data.
 | `coordinated_release_at` | datetime \| null | Coordinated Release Date (embargo publication instant, UTC), or `null` when none is set. When set and an SLA applies, it is `release_due_at` and the due dates divide the window from `created_at` to it, also on a non-confidential Ticket that retains it. See [Coordinated Release Date](#coordinated-release-date) |
 | `triage_due_at` | datetime \| null | Due date of the VA triage milestone; `null` when no SLA applies (manual zone or severity `none`). The due dates divide the window from `created_at` to the Coordinated Release Date when one is set, otherwise the SLA window. See [ticket-deadlines.md](ticket-deadlines.md#due-dates) |
 | `submission_due_at` | datetime \| null | Due date of the maintainer submission milestone |
-| `um_due_at` | datetime \| null | Due date of the UM (maintenance update team) release-request milestone |
+| `um_due_at` | datetime \| null | Due date of the UM (maintenance update team) milestone |
 | `qa_due_at` | datetime \| null | Due date of the QA milestone; currently equal to `release_due_at` |
 | `release_due_at` | datetime \| null | Final deadline by which the update must be released; `null` when no SLA applies, otherwise the Coordinated Release Date when one is set and the SLA deadline when none is; currently equal to `qa_due_at` |
 | `current_phase` | string \| null | Earliest open phase of the Ticket among the phases that Sentinel observes, as in `TicketSummary`. See [ticket-deadlines.md](ticket-deadlines.md#ticket-current-phase) |
@@ -2018,8 +2018,8 @@ Query parameters:
 - `track` (string, optional): track reference, matched exactly and
   case-sensitively against `TicketPackageTrack.reference`, without trimming or
   normalization, for both workflows: an IBS codestream project name, such as
-  `SUSE:SLE-15-SP6:Update`, or a Git branch name, such as `slfo-main`. Matches
-  Tickets with at least one track of that reference that is not effectively
+  `SUSE:SLE-15-SP6:Update`, or a Git codestream name, such as `SUSE:SLFO:1.2`.
+  Matches Tickets with at least one track of that reference that is not effectively
   excluded: its package and track `deleted_at` are both `NULL`. An unknown
   reference returns an empty result, not 404.
 - `duplicate_of_ticket_id` (string, optional): canonical `SNTL-{n}` identity of

@@ -42,7 +42,7 @@ relevant feature specifications in `docs/features/`.
 | PackTrack | Internal | Patch submission tracking for maintainers | Not integrated |
 | embedded-code-wg-data | Internal | Embedded third-party library tracking per SUSE/openSUSE package | Not integrated |
 | Package Server | Internal | Package search, embedded code lookup, build dependencies (REST API) | Not integrated |
-| git.suse.de | Internal | Package sources for next-gen SUSE products | Not integrated |
+| git.suse.de | Internal | Package sources, changelogs, and pull requests of next-gen SUSE products | Active |
 | openQA | Internal/Public | Automated OS testing in the release pipeline | Not integrated |
 
 ---
@@ -1047,15 +1047,24 @@ in Git repositories, organized by product and source pool.
   snapshots that relate binaries back to source packages and Git
   codestreams.
 - **Access**: Web UI and Git over HTTPS at `src.suse.de`. Authentication
-  via SUSE SSO (SAML). Gitea provides a REST API for repository and
-  organization management
-- **Integration status**: **Not integrated directly**. Sentinel does not call
-  Gitea for package resolution. SMELT already imports Git Product definitions
-  and resolves current package-to-Product relationships from released Product
-  SBOM snapshots. Direct Sentinel integration for Git release detection
-  remains unspecified and differs from the IBS checksum/diff workflow.
+  via SUSE SSO (SAML). The Gitea REST API at `https://src.suse.de/api/v1`
+  accepts an access token and refuses anonymous reads
+- **Integration status**: **Active**. The `detect_git_track_releases` fetcher
+  reads the package changelogs and the pull requests of the Git codestreams
+  through the REST API, with a read-only access token (`SUSE_GIT_TOKEN`). It
+  reads the repository and branch of each codestream from SMELT. Sentinel does
+  not call Gitea for package resolution: SMELT already imports Git Product
+  definitions and resolves current package-to-Product relationships from
+  released Product SBOM snapshots
+- **Contract characteristics** (verified live on 2026-12-28, Gitea 28.5.0):
+  lists return at most 50 items per page, with the total in `X-Total-Count`;
+  `products/SLFO` and `products/SLFO_Kernel` use SHA-256 commit IDs of 64
+  characters and `products/SUSE_ALP_Standard` SHA-1; no rate limit is
+  documented. The consumed operations and fields are listed in
+  `docs/features/packages/git-track-release-detection.md` (External Contract)
 - **Documentation**: https://src.suse.de/products,
   https://src.suse.de/pool/
+- **See also**: `docs/features/packages/git-track-release-detection.md`
 
 ---
 
@@ -1094,7 +1103,10 @@ attribute it exposes.
     `include_reactive_ltss=true`, only to synchronize the names of the
     maintained source packages (`sync_smelt_packages`, see
     `docs/features/packages/maintained-package-names.md`); it consumes only
-    `results[].package`
+    `results[].package`. With `codestream_name` and a page size of 1,
+    `detect_git_track_releases` reads the location of one Git codestream from
+    `results[].codestream.url`. The filter matches the complete name with its
+    letter case (verified live on 2026-12-28)
   - `experimental/v2/packages/search` relative to the API prefix — partial,
     case-insensitive name search over every package name that SMELT knows.
     Not used: it searches beyond the maintained set, including maintenance
@@ -1578,6 +1590,7 @@ feature documentation (not its implementation status):
 | `detect_ibs_product_releases` | IBS Product repositories and IBS | Daily at 04:00 UTC | None for repository downloads; SSH signature (dedicated IBS account) for the IBS API | N/A (internal) | Records release evidence for occurrences below active-Ticket IBS tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from track releases that reached the Product, the release builds that Product pools ship, and codestream GA projects | [ibs-product-release-detection.md](features/packages/ibs-product-release-detection.md#fetcher-detect_ibs_product_releases) | Complete |
 | `evaluate_lifecycle_transitions` | Local (no external source) | Daily at 04:15 UTC | N/A | N/A | Reconciles automatic eligibility and Ticket gate state from derived Product lifecycle and package-tree actionability | [product-lifecycle-transitions.md](features/packages/product-lifecycle-transitions.md#fetcher-evaluate_lifecycle_transitions) | Complete |
 | `sync_ibs_requests` | IBS | Daily at 02:30 UTC | SSH signature (dedicated IBS account) | N/A (internal) | Cursorless complete state scan of active-Ticket IBS tracks; reconciles normalized request actions, exact track correlations, provenance, and delivery, with generic package-add/Ticket-convergence catch-up and RabbitMQ request-number acceleration using the same boundary | [ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md#fetcher-sync_ibs_requests) | Complete |
+| `detect_git_track_releases` | git.suse.de (Gitea API at `src.suse.de`); SMELT for codestream locations | Daily at 03:30 UTC (`30 3 * * *`) | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous | None documented (internal) | Pull requests that carry the fix, delivery status, and `FIXED` of the Git tracks of active Tickets, from package changelogs and pull requests, with generic package-add and Ticket-convergence catch-up | [git-track-release-detection.md](features/packages/git-track-release-detection.md#fetcher-detect_git_track_releases) | Complete |
 | `sync_cisa_kev` | CISA KEV | 4x daily (`0 4,10,18,22 * * *`) | None | None (single JSON file) | KEV date_added, reference_url, CWE classifications | [cve-sync-kev.md](features/tickets/cve-sync-kev.md#fetcher-definition) | Complete |
 | `sync_epss_scores` | FIRST.org EPSS | Daily at 14:00 UTC | None | 1000 req/min (public) | EPSS score + percentile per CVE | [cve-sync-epss.md](features/tickets/cve-sync-epss.md#fetcher-definition) | Complete |
 | `sync_ghsa_advisories` | GitHub Advisory DB | Every 3 hours (`0 */3 * * *`) | GitHub token (free) | 5,000 req/hour with token | CVSS GitHub (v3.x + v4.0, `provider_name = "GitHub"`), GHSA-ID (as CVEExternalIdentifier), CWE, affected versions (multi-ecosystem, `source_container = "ghsa"`), package-name candidates, references | [cve-sync-ghsa.md](features/tickets/cve-sync-ghsa.md#fetcher-definition) | Complete |

@@ -74,7 +74,7 @@ All workbench sections use this item schema:
 | `cve_id` | string or null | Associated CVE identifier; null for a CVE-less Ticket |
 | `severity` | string or null | Resolved Ticket severity: `critical`, `high`, `medium`, `low`, `none`, or null when unresolved |
 | `workflow_type` | string | Persisted track workflow: `ibs` or `git` |
-| `reference` | string | Persisted IBS codestream project or Git branch reference |
+| `reference` | string | Persisted codestream name, for example `SUSE:SLE-15-SP6:Update` or `SUSE:SLFO:1.2` |
 | `status` | string | Persisted affectedness: `analysis`, `affected`, `not_affected`, `fixed`, or `wont_fix` |
 | `delivery_status` | string | Persisted delivery: `pending`, `in_progress`, or `released` |
 | `submission_due_at` | string (datetime) or null | Due date of the maintainer submission milestone for this track; null when no SLA applies. See `docs/features/tickets/ticket-deadlines.md` |
@@ -119,8 +119,10 @@ the `overdue` filter of `GET /api/v1/tickets`.
 Correlated IBS request actions and their exact current states remain available
 through the Ticket
 [submission-request](ibs-submission-tracking.md#list-submission-requests) and
-[release-request](ibs-submission-tracking.md#list-release-requests) endpoints;
-those actions are evidence associated with the track, not a uniquely
+[release-request](ibs-submission-tracking.md#list-release-requests) endpoints,
+and the pull requests of Git tracks through its
+[pull-request](git-track-release-detection.md#list-pull-requests) endpoint;
+those actions and pull requests are evidence associated with the track, not a uniquely
 reconstructible historical chain for this projection.
 
 ## Classification
@@ -181,10 +183,10 @@ an active gate-zone Ticket.
 
 The classification is workflow-agnostic and applies equally to persisted `ibs`
 and `git` tracks. The persisted `workflow_type` is authoritative. The workbench
-does not send a Git reference to IBS, correlate it to an IBS request, create a
-Git delivery fact, or define Git submission and release mechanisms. A Git row
-is classified only from the package facts already persisted by their owning
-workflows.
+does not send a Git reference to IBS, correlate it to an IBS request, or create
+a delivery fact. A row of either workflow is classified only from the package
+facts already persisted by their owning workflows; for a Git track, these are
+the facts of `git-track-release-detection.md`.
 
 ## Shared Global-List Query Contract
 
@@ -463,6 +465,8 @@ queries.
   the `{user}` of Another User's Workbench
 - `docs/features/packages/ibs-submission-tracking.md` — separate correlated IBS
   request-action read surfaces
+- `docs/features/packages/git-track-release-detection.md` — delivery of Git
+  tracks, and the separate read surface of their pull requests
 - `docs/features/tickets/ticket-deadlines.md` — submission deadline and
   milestone status
 

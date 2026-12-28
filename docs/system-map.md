@@ -54,6 +54,7 @@ flowchart TB
         KERNEL["Linux Kernel<br/>(git.kernel.org)"]
         REDHAT["Red Hat<br/>(access.redhat.com)"]
         IBS["IBS<br/>(build.suse.de)"]
+        SUSEGIT["SUSE Git<br/>(src.suse.de)"]
         SMELT["SMELT<br/>(smelt.suse.de)"]
         AIMAAS["AIMAAS<br/>(aimaas.suse.de)"]
         RABBIT["IBS RabbitMQ<br/>(rabbit.suse.de)"]
@@ -73,6 +74,7 @@ flowchart TB
     WORKER -->|"REST API"| NVD
     WORKER -->|"REST API"| REDHAT
     WORKER -->|"REST API"| IBS
+    WORKER -->|"REST API"| SUSEGIT
     WORKER -->|"REST API"| SMELT
     WORKER -->|"REST API"| AIMAAS
 
@@ -101,7 +103,7 @@ Entity-relationship diagram showing all database tables and their
 connections. Only primary keys and foreign keys are shown for readability.
 See [data-model.md](data-model.md) for full column details.
 
-The diagram contains 36 tables across the groups summarized below.
+The diagram contains 37 tables across the groups summarized below.
 `RoleMapping` belongs to
 [identity-provisioning.md](features/identity/identity-provisioning.md#status),
 a deferred specification, and has no physical table while that specification
@@ -331,6 +333,15 @@ erDiagram
         UUID user_id FK "nullable"
     }
 
+    GitTrackPullRequest {
+        UUID id PK
+        UUID ticket_package_track_id FK
+        VARCHAR pull_request_type
+        VARCHAR repository
+        INTEGER number
+        VARCHAR state
+    }
+
     TrackReleaseCheckpoint {
         UUID id PK
         UUID ticket_package_track_id FK
@@ -409,6 +420,7 @@ erDiagram
     TicketPackageMaintainer }o--|| User : "references"
     TicketPackageTrack ||--o{ TicketPackageProduct : "has products"
     TicketPackageTrack ||--o| TrackReleaseCheckpoint : "has release checkpoint"
+    TicketPackageTrack ||--o{ GitTrackPullRequest : "has pull requests"
     TicketPackageProduct }o--|| Product : "targets"
 
     Product ||--o{ ProductRepository : "has repositories"
@@ -445,6 +457,7 @@ erDiagram
 | **Identity Domain** | User, UserRole, RoleMapping (deferred), Session, ApiKey, IdentityAuditEvent | Users, roles, sessions, API keys, and identity audit trail |
 | **IBS Integration** | IBSRequest, IBSRequestAction, IBSRequestActionTrack | Current IBS request parents, normalized submission/release actions, and exact track correlations |
 | **Platform** | FetcherConfig, FetcherRun, FetcherAuditEvent, SystemSetting, SettingAuditEvent | Background task monitoring and system configuration |
+| **Git Integration** | GitTrackPullRequest | Pull requests that carry the fix of a Git track |
 | **Operational** | TrackReleaseCheckpoint | Per-track expanded IBS source state last successfully examined |
 
 ---
@@ -550,7 +563,8 @@ releases are detected. See
 [features/packages/package-model.md](features/packages/package-model.md),
 [features/integrations/ibs-integration.md](features/integrations/ibs-integration.md),
 [features/integrations/ibs-rabbitmq-integration.md](features/integrations/ibs-rabbitmq-integration.md),
-and [features/packages/ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md).
+[features/packages/ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md),
+and [features/packages/git-track-release-detection.md](features/packages/git-track-release-detection.md).
 
 ```mermaid
 flowchart LR
@@ -626,12 +640,29 @@ flowchart LR
         SHARED --> REQUEST_PARENT --> REQUEST_ACTION --> ACTION_TRACK --> DELIVERY
     end
 
+    subgraph git_detection["Git Track Detection"]
+        direction TB
+        GIT_PERIODIC["detect_git_track_releases<br/>(daily 03:30 UTC)"]
+        GIT_CATCHUP["Package-add / Ticket convergence<br/>catch-up"]
+        GIT_READ["Read codestream branch,<br/>package changelog,<br/>and pull requests"]
+        subgraph git_tx["One atomic track PostgreSQL transaction"]
+            GIT_PR["Reconcile<br/>GitTrackPullRequest"]
+            GIT_DELIVERY["Derive TicketPackageTrack<br/>delivery_status"]
+            GIT_FIXED["Codestream → FIXED"]
+        end
+
+        GIT_PERIODIC --> GIT_READ
+        GIT_CATCHUP --> GIT_READ
+        GIT_READ --> GIT_PR --> GIT_DELIVERY --> GIT_FIXED
+    end
+
     VA_ADD --> SMELT_Q
     CPE_MATCH -.->|"best-effort handoff"| SMELT_Q
     SMELT_Q --> SMELT_M --> PACKAGE_UNIT
     PACKAGE_UNIT --> CREATE_CS --> CREATE_PR
     PACKAGE_UNIT --> CREATE_PM
     CREATE_CS -.->|"post-commit acceleration"| REQ_CATCHUP
+    CREATE_CS -.->|"post-commit acceleration"| GIT_CATCHUP
 
     VA_SET --> ELIG
     ELIG_OVR -.->|manual| ELIG
@@ -642,6 +673,7 @@ flowchart LR
     style release fill:#fce7f3,stroke:#db2777
     style prod_release fill:#f3e8ff,stroke:#7c3aed
     style request_delivery fill:#ede9fe,stroke:#7c3aed
+    style git_detection fill:#ffedd5,stroke:#ea580c
 ```
 
 ### Ticket Lifecycle
@@ -833,6 +865,7 @@ flowchart TD
         RABBIT["ibs-rabbitmq-integration"]
         SUBMISSION["ibs-submission-tracking"]
         TRACK_RELEASE["ibs-track-release-detection"]
+        GIT_TRACK["git-track-release-detection"]
         PRODUCT_RELEASE["ibs-product-release-detection"]
         MAINTAINERSHIP["package-maintainership"]
         MAINT["maintainer"]
@@ -876,6 +909,7 @@ flowchart TD
     TRACK_RELEASE --> OBS
     RABBIT --> TRACK_RELEASE
     TRACK_RELEASE --> PKG
+    GIT_TRACK --> PKG
     PRODUCT_RELEASE --> OBS
     PRODUCT_RELEASE --> PKG
     MAINTAINERSHIP --> PKG
@@ -933,6 +967,7 @@ other feature:
 | [ibs-submission-tracking](features/packages/ibs-submission-tracking.md) | Integration | Current IBS request actions, exact track correlation, and delivery reconciliation |
 | [ibs-track-release-detection](features/packages/ibs-track-release-detection.md) | Integration | Existing-track reconciliation via expanded IBS source state and per-track checkpoints |
 | [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases, Product pool builds, and codestream GA projects |
+| [git-track-release-detection](features/packages/git-track-release-detection.md) | Integration | Pull requests, delivery, and fixes of Git tracks from package changelogs on src.suse.de |
 | [package-maintainership](features/packages/package-maintainership.md) | Integration | SMELT package maintainer acquisition and durable package associations |
 | [maintained-package-names](features/packages/maintained-package-names.md) | Integration | Daily snapshot of the source package names that SMELT maintains and their case-insensitive search |
 | [identity-provisioning](features/identity/identity-provisioning.md) | Identity | External identity provisioning (not yet active) |

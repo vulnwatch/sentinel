@@ -280,6 +280,16 @@ future upstream authentication requirement for either service is a contract
 change requiring specification review; credential environment variables will
 be added if an approved contract requires them.
 
+## SUSE Git (src.suse.de)
+
+| Env Var | Type | Default | Description | Defined in |
+|---------|------|---------|-------------|------------|
+| `SUSE_GIT_TOKEN` | secret string | `""` (required for `detect_git_track_releases`) | Access token of Sentinel's `src.suse.de` account, with read access to repositories and issues. Used only by the Celery worker to read package changelogs and pull requests. The fetcher refuses to execute if this is empty or unset. A non-empty value must be printable ASCII without whitespace; any other value fails startup | `docs/features/packages/git-track-release-detection.md` |
+
+The token is sent verbatim in an HTTP request header, so it follows the
+header-value rule in `docs/conventions.md` (Secret Field Typing). The address
+`https://src.suse.de` is a constant, not a setting.
+
 ## External APIs
 
 | Env Var | Type | Default | Description | Defined in |
