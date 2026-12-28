@@ -74,8 +74,11 @@ SMELT returns the location as
 `https://src.suse.de/{owner}/{repository}#{branch}`. Sentinel accepts exactly
 this form: the scheme `https`, the host `src.suse.de` without a port or user
 information, two non-empty path segments, no query, and a non-empty fragment.
-The restriction also guarantees that the access token never reaches another
-host.
+Each path segment consists of ASCII letters, digits, `_`, `.`, and `-` and is
+neither `.` nor `..`, as `src.suse.de` names its owners and repositories. The
+fragment is printable ASCII without whitespace or `#` and is neither `.` nor
+`..`. The restriction also guarantees that the access token never reaches
+another host.
 
 The commit that the branch points to is read once per codestream and
 invocation. Every later read of that codestream uses this commit, so all tracks
@@ -94,8 +97,9 @@ codestream repository decides where the sources of the package are:
 The submodule address is authoritative, because a repository name can differ
 from the package name: the package `libxml++` is in `pool/libxml__`. A resolved
 address must again have the host `src.suse.de` and exactly an owner and a
-repository; a `.git` suffix is removed. A relative address is resolved as Git
-resolves it: `../../pool/curl` in `products/SLFO` is `pool/curl`.
+repository, under the same segment rules; a `.git` suffix is removed. A
+relative address is resolved as Git resolves it: `../../pool/curl` in
+`products/SLFO` is `pool/curl`.
 
 ### Changelog Entries
 
@@ -104,11 +108,12 @@ directory whose name ends in `.changes`. Files with the same content are read
 once: a kernel source holds the same changelog under 12 names.
 
 A line of at least 60 hyphens separates two **entries**. An entry is the text
-between two separators without surrounding whitespace, and equal entries count
-once. An entry **names** a CVE when it contains the canonical CVE ID, in upper
-case and not followed by another digit. Text that is not valid UTF-8 is decoded
-with replacement characters, because old entries use other encodings and a CVE
-ID is ASCII.
+between two separators, or between a separator and the start or end of the
+file, without surrounding whitespace; empty text is no entry, and equal entries
+count once. An entry **names** a CVE when it contains the canonical CVE ID, in
+upper case and not followed by another digit. Text that is not valid UTF-8 is
+decoded with replacement characters, because old entries use other encodings
+and a CVE ID is ASCII.
 
 The **entry count** of a CVE in one package state is the number of entries that
 name it.
@@ -480,8 +485,8 @@ v3.103.1:
 
 - every field, parameter, and header of the table, for submodules in SHA-1 and
   SHA-256 repositories and for package directories;
-- the codestream lookup for the 11 Git codestreams that SMELT returned, and an
-  empty result for an unknown name;
+- the codestream lookup for all 21 Git codestreams of the maintained sweep,
+  and an empty result for an unknown name;
 - HTTP 404 for an unknown branch, commit, path, repository, and pull request,
   and HTTP 401 for an invalid token;
 - the base branch of package pull requests, which equals the codestream branch
