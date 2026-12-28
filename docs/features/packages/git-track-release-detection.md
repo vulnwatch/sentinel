@@ -35,10 +35,13 @@ is neither `ANALYSIS` nor `AFFECTED`, and none of its pull requests is `open`.
 Nothing that the detector could observe would change its delivery or its
 affectedness.
 
-Exclusion, Product lifecycle, eligibility, and actionability do not narrow the
-scope: they affect decisions, not the factual observation. No codestream is
-named in code or configuration. A codestream that SMELT returns for the first
-time is observed like every other one.
+The restriction to active Tickets, the omission of settled tracks, and the
+observation of excluded and non-actionable records follow the shared rules of
+`package-model.md` ([Strict workflow
+applicability](package-model.md#strict-workflow-applicability)). Eligibility
+does not narrow the scope either. No codestream is named in code or
+configuration. A codestream that SMELT returns for the first time is observed
+like every other one.
 
 The detector never creates a CVE, a Ticket, a package, a track, or a Product
 occurrence, and never changes Product release evidence.

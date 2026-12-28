@@ -31,7 +31,7 @@ consumer: Sentinel obtains it exclusively from SMELT for both IBS and Git/SLFO
 package occurrences.
 
 The complete active-ticket, Ticket-convergence, acceleration, and recovery ownership
-contract is defined in `docs/features/packages/package-model.md` (IBS Workflow
+contract is defined in `docs/features/packages/package-model.md` (Workflow
 Applicability and Convergence).
 
 ### Origins and Authentication

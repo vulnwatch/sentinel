@@ -1652,7 +1652,7 @@ isolation are required. See `ticket-mutations.md` (Transaction-Local Ticket
 Convergence Registration) for the registration lifecycle, `ticket-service.md`
 (Ticket Convergence) for the database-free publication boundary and the
 `submitted`/`acceptance_unconfirmed` outcome vocabulary; `package-model.md`
-(IBS Workflow Applicability and Convergence); and `fetcher-infrastructure.md`
+(Workflow Applicability and Convergence); and `fetcher-infrastructure.md`
 (Per-Ticket Catch-Up).
 
 ## Query Operations

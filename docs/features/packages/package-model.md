@@ -1776,11 +1776,12 @@ The workbench reads only the persisted facts of both workflows
 (`docs/features/packages/maintainer.md`, Ticket Status and Workflow
 Boundaries).
 
-## IBS Workflow Applicability and Convergence
+## Workflow Applicability and Convergence
 
-This section owns the shared boundary used by all IBS package consumers.
-Consumer specifications define their own source-specific algorithms and refer
-to this section for scope, acceleration, and recovery semantics.
+This section owns the shared boundary used by the package consumers of both
+workflows. Consumer specifications define their own source-specific algorithms
+and refer to this section for scope, acceleration, and recovery semantics. A
+rule that names only one workflow applies only to that workflow.
 
 ### Strict workflow applicability
 
@@ -1806,13 +1807,15 @@ maintainership for both IBS and Git/SLFO results. It creates additive
 it never sends a Git track to IBS and never interprets either endpoint's
 codestream namespace as the other.
 
-IBS polling and RabbitMQ processing consider active Tickets only (`New`,
-`Analysis`, `Analyzed`). `Resolved`, `Ignored`, and `Duplicated` Tickets do not
-contribute monitored tracks or Product occurrences. Within an active Ticket,
-manual exclusion, lifecycle actionability, and EOL do not narrow factual release
-or delivery observation. A consumer may omit records already in a conclusive
-state of its own dimension, such as `release_evidence IS NOT NULL` or track
-affectedness statuses that automatic release detection cannot change.
+External release and delivery monitoring, by polling or by events, considers
+active Tickets only (`New`, `Analysis`, `Analyzed`). `Resolved`, `Ignored`, and
+`Duplicated` Tickets do not contribute monitored tracks or Product occurrences.
+Within an active Ticket, manual exclusion, lifecycle actionability, and EOL do
+not narrow factual release or delivery observation. A consumer may omit records
+that are already in a conclusive state of every dimension that it reconciles,
+such as `release_evidence IS NOT NULL`, or track affectedness statuses that
+automatic release detection cannot change. A consumer that reconciles both
+delivery and affectedness therefore omits a track only when both are conclusive.
 
 ### Acceleration and permanent recovery ownership
 

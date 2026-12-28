@@ -529,7 +529,7 @@ whose Products were all already current in the previous catalog snapshot can
 therefore remain absent from a continuously active Ticket until another
 package-resolution trigger occurs. Ticket convergence re-resolves all of that
 Ticket's persisted package markers and repairs this case. This is the accepted
-package-tree discovery gap defined in `package-model.md` (IBS Workflow
+package-tree discovery gap defined in `package-model.md` (Workflow
 Applicability and Convergence); no generic topology reconciler is added.
 
 ---
