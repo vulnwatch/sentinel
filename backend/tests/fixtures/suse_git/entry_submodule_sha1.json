@@ -1,0 +1,24 @@
+{
+  "name": "curl",
+  "path": "curl",
+  "sha": "459adaaacceedf231b8e402555b761fc83de280d",
+  "last_commit_sha": "f5617b9e97b97d068c1886361050a010c3be35a5",
+  "last_committer_date": "2026-08-26T17:25:58+02:00",
+  "last_author_date": "2026-08-26T17:25:58+02:00",
+  "type": "submodule",
+  "mode": "160000",
+  "size": 0,
+  "encoding": null,
+  "content": null,
+  "target": null,
+  "url": "https://src.suse.de/api/v1/repos/products/SUSE_ALP_Standard/contents/curl?ref=b2607f32df28da8e684f5d6df0d68eb4635f65b6",
+  "html_url": null,
+  "git_url": null,
+  "download_url": null,
+  "submodule_git_url": "../../ALP-pool/curl",
+  "_links": {
+    "self": "https://src.suse.de/api/v1/repos/products/SUSE_ALP_Standard/contents/curl?ref=b2607f32df28da8e684f5d6df0d68eb4635f65b6",
+    "git": null,
+    "html": null
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "status": "success",
+  "data": {
+    "results": [
+      {
+        "codestream": {
+          "name": "SUSE:SLFO:Products:MultiLinuxManagerTools:SL-Micro-6",
+          "url": "https://src.suse.de/products/MultiLinuxManagerTools-SL-Micro#6",
+          "type": "SLFO"
+        },
+        "binary_packages": [
+          {
+            "name": "Multi-Linux-ManagerTools-SL-Micro-release",
+            "source_package_name": "000release-packages",
+            "support_status": "L3"
+          }
+        ],
+        "targets": [
+          {
+            "product": {
+              "id": 4840,
+              "friendly_name": "SUSE Multi-Linux Manager Client Tools for SUSE Linux Micro 6",
+              "cpe": "cpe:/o:suse:multi-linux-managertools-sl-micro:6",
+              "support_status": "General Support"
+            },
+            "repository": "SUSE:Products:MultiLinuxManagerTools:SL-Micro-6:aarch64",
+            "product_definition": {
+              "name": "multilinux_managertools_slmicro6_aarch64",
+              "url": "https://build.example.invalid/product-definition",
+              "type": "compose"
+            }
+          }
+        ],
+        "package": "000release-packages",
+        "support_status": "General Support"
+      }
+    ],
+    "page": 1,
+    "page_size": 1,
+    "has_next": true,
+    "has_previous": false
+  }
+}

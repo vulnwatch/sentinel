@@ -441,16 +441,21 @@ Rules for the responses:
 
 - **Values.** Every path segment and query value is percent-encoded. A commit is
   40 or 64 lowercase hexadecimal characters, because a repository uses SHA-1 or
-  SHA-256. Times carry an offset and are converted to UTC. A pull request with
-  `state = closed` is `merged` when `merged` is true, and `closed` otherwise.
+  SHA-256. The only exception is `merge_base` of a pull request that was closed
+  without a merge: it can be empty, and it is then not used, because such a
+  pull request is never compared. Times carry an offset and are converted to
+  UTC. A pull request with `state = closed` is `merged` when `merged` is true,
+  and `closed` otherwise.
 - **Codestream lookup.** The result must name the requested codestream with the
   type `SLFO`. An empty result means that SMELT does not know the codestream. A
   missing, null, or empty `url` is a missing location
   ([Source Results](#source-results)) and not an invalid response.
 - **Lists.** Open pull requests and search results are read page by page until
-  the number of items reaches `X-Total-Count`. A list that ends earlier, for
-  example because a pull request was closed between two pages, is a failure. Of
-  the closed pull requests, only the first page is read.
+  the number of items reaches `X-Total-Count`. A list that changes while it is
+  read is a failure: it ends earlier, for example because a pull request was
+  closed between two pages; its `X-Total-Count` changes; or a pull request
+  appears twice, because an update between two pages moved it. Of the closed
+  pull requests, only the first page is read.
 - **Search.** The search proposes candidates. A candidate counts only when its
   repository is the codestream repository, its body has the exact `PR:` line,
   and the pull request, read by number, has the codestream branch as base
@@ -482,8 +487,10 @@ v3.103.1:
 - the base branch of package pull requests, which equals the codestream branch
   in SLFO, SLFO Kernel, and Multi-Linux Manager, but not in
   `SUSE:ALP:Source:Standard:Core:1.0` ([Known Limitations](#known-limitations));
+- the search, which found the right codestream pull request in 60 of 60 cases;
   and
-- the search, which found the right codestream pull request in 60 of 60 cases.
+- an empty `merge_base` in 2 pull requests that were closed without a merge,
+  and in none of 195 open and 449 merged ones.
 
 Not verified: the responses for a renamed repository and for a deleted pull
 request.
@@ -760,7 +767,9 @@ Tests MUST cover:
    number or the repository in another letter case, a renamed repository, and a
    package in a directory.
 7. **Lists**: several pages, an exact multiple of the page size, a list that
-   ends before the total, and a missing `X-Total-Count`.
+   ends before the total, a total that changes between pages, a pull request
+   that appears twice, a missing `X-Total-Count`, and an empty `merge_base` of
+   a closed, an open, and a merged pull request.
 8. **Derivation**: every delivery result, a merged pull request whose fix the
    codestream does not contain yet, an unknown source beside an observed one
    (an open pull request of the unknown source keeps `IN_PROGRESS`, and one of
