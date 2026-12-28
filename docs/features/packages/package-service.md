@@ -5,9 +5,12 @@
 Centralize ordinary package-centric operations — mutations on `TicketPackage`,
 `TicketPackageMaintainer`, `TicketPackageTrack`, and `TicketPackageProduct`
 records, orchestration with external systems (SMELT), and package query
-functions — in a single service module (`package_service`). The sole exception
-is automatic `TicketPackageProduct.eligible` mutation inside the atomic CVSS
-chain documented in `ticket-mutations.md`. This ensures that:
+functions — in a single service module (`package_service`). Two exceptions
+exist: automatic `TicketPackageProduct.eligible` mutation inside the atomic CVSS
+chain documented in `ticket-mutations.md`, and
+`TicketPackageTrack.fix_evidence_count`, the operational state of Git track
+release detection, which is neither a gate input nor audited
+(`git-track-release-detection.md`, Fix Evidence Count). This ensures that:
 
 - `ticket_mutations.reconcile_ticket_status()` is always called after
   gate-relevant package changes
@@ -340,10 +343,16 @@ complete per-track unit and closes its session, the release-detection owner
 drains any Ticket convergence effect under `ticket-service.md` (Publication
 policies); this service never publishes while holding the Ticket lock.
 
-The example dataset loader is the only other system caller: it requests
-`FIXED` for a fictional IBS track in place of track release detection and
-writes no `TrackReleaseCheckpoint`
-(`docs/features/platform/example-dataset.md`).
+Git track release detection composes the function in the same way, without a
+post-commit effect. In the same transaction it writes the pull request rows, the
+delivery status, and, instead of a checkpoint, its own
+`TicketPackageTrack.fix_evidence_count` (`git-track-release-detection.md`, Local
+Outcome). This function neither reads nor writes that column.
+
+The example dataset loader is the only other system caller. In place of track
+release detection, it requests `FIXED` for a fictional IBS track, without a
+`TrackReleaseCheckpoint`, and for a fictional Git track through
+`apply_git_track_observation()` (`docs/features/platform/example-dataset.md`).
 
 ---
 
@@ -351,8 +360,8 @@ writes no `TrackReleaseCheckpoint`
 
 Sets the delivery status of a `TicketPackageTrack` record as a system-attributed
 mutation. This is the single package-owned delivery mutation boundary used by
-the authoritative reconciliation in `ibs-submission-tracking.md`; it performs
-no external I/O.
+the authoritative reconciliations in `ibs-submission-tracking.md` and
+`git-track-release-detection.md`; it performs no external I/O.
 
 **Parameters**:
 
@@ -374,8 +383,9 @@ no external I/O.
   `IN_PROGRESS → PENDING` of the delivery state machine in
   `docs/features/packages/package-model.md` (Automatic Transitions). The
   caller applies the evidence and stale-negative rules of
-  `docs/features/packages/ibs-submission-tracking.md` (Delivery Derivation)
-  before requesting a transition. Any change out of `RELEASED` is
+  `docs/features/packages/ibs-submission-tracking.md` (Delivery Derivation) or
+  `docs/features/packages/git-track-release-detection.md` (Derivation; Local
+  Outcome) before requesting a transition. Any change out of `RELEASED` is
   illegal. A caller whose complete observation proves `RELEASED` from `PENDING`
   applies the two approved forward transitions in one transaction.
 
@@ -396,17 +406,18 @@ no external I/O.
 6. Update `TicketPackageTrack.delivery_status`
 7. Flush and return `changed` with the updated track
 
-The operation never calls `auto_assign_actor()` or
-`reconcile_ticket_status()`. Delivery is an independently derived system fact,
-not an authorized-user mutation or a Ticket gate input. It does not generate a
-`TicketAuditEvent`; request/action provenance is retained by IBS submission
-tracking, while the Ticket timeline records the independent
-`track_status_changed` and `product_released` milestones.
+The operation never calls `auto_assign_actor()` or `reconcile_ticket_status()`.
+Delivery is an independently derived system fact, not an authorized-user
+mutation or a Ticket gate input. It does not generate a `TicketAuditEvent`;
+request/action provenance is retained by IBS submission tracking, and pull
+requests by Git track release detection, while the Ticket timeline records the
+independent `track_status_changed` and `product_released` milestones.
 
 The function participates in the caller-owned transaction and never commits or
 rolls back. The shared IBS reconciler may upsert request, action, and
-action-track evidence before calling it while holding the same Ticket lock; all
-of those writes and the delivery change commit or roll back atomically.
+action-track evidence, and the Git reconciler pull request rows, before calling
+it while holding the same Ticket lock; all of those writes and the delivery
+change commit or roll back atomically.
 
 **TicketAuditEvent**: none.
 
@@ -952,7 +963,7 @@ the winner's state and truthfully reports skips, a package-tree no-op,
 maintainer-only mutation, or active-Ticket skip as applicable. Database unique
 constraints remain the final protection against duplicates. Only rows and
 associations actually created by an invocation contribute its audit events,
-assignment, reconciliation, counts, and post-commit new-IBS-track signal.
+assignment, reconciliation, counts, and post-commit new-track signal.
 
 **Exceptions**: `TicketNotFoundError`, `TicketNotMutableError`, and
 `PackageAlreadyExcludedError` under the public-add guard, plus database
@@ -1147,11 +1158,13 @@ async def add_package_to_ticket(
    fetched in step 7 is not persisted yet and cannot authorize this invocation.
 9. If step 8 created at least one track whose persisted `workflow_type` is
    `ibs`, register one best-effort post-commit invocation of the existing
-   generic `run_catch_up("sync_ibs_requests", ticket_id)` mechanism. A
-   package-only, Product-only, Git-track-only, maintainer-only, fully no-op, or
-   `active_ticket_only` skip registers no effect. It never executes before the
-   database commit succeeds, and no dedicated submission discovery or
-   correlation task is introduced.
+   generic `run_catch_up("sync_ibs_requests", ticket_id)` mechanism. If it
+   created at least one track whose persisted `workflow_type` is `git`,
+   register `run_catch_up("detect_git_track_releases", ticket_id)` in the same
+   way. A package-only, Product-only, maintainer-only, fully no-op, or
+   `active_ticket_only` skip registers no effect. An effect never executes
+   before the database commit succeeds, and no dedicated submission discovery
+   or correlation task is introduced.
 10. Return an `AddPackageResult` with creation/skip counts and the identities
    plus persisted workflow types of newly created tracks, or an equivalent
    semantic signal that lets the workflow owner determine whether step 9
@@ -1199,8 +1212,8 @@ instead raises `PackageAlreadyExcludedError`; fetched maintainer data is not
 persisted because the locked guard precedes every mutation.
 
 The returned semantic state is the delegated locked result. A
-`package_tree_changed` result may register the post-commit IBS catch-up only
-when its newly created track signal includes an IBS track;
+`package_tree_changed` result registers the post-commit catch-up of a workflow
+only when its newly created track signal includes a track of that workflow;
 `package_tree_no_op`, `maintainer_only`, and `active_ticket_only_skipped` never
 register it.
 
@@ -1241,13 +1254,14 @@ TICKET_NOT_FOUND` with no local side effect. The complete sequence is in
   records. Post-ingest CVE package resolution and Product catalog backfill
   execute them after each unit's commit and session close. Ticket convergence
   does not execute them, because its catch-up roster publishes the same
-  catch-up after every package unit
+  catch-ups after every package unit
   ([`run_ticket_convergence()` workflow](#run_ticket_convergence-workflow)).
   If generic catch-up publication fails (for example, Redis is unavailable),
   log a sanitized warning and continue. The complete daily
   `sync_ibs_requests` fetcher is the permanent recovery owner for the new IBS
-  track while sufficient upstream evidence remains available. See
-  `ibs-submission-tracking.md`.
+  track while sufficient upstream evidence remains available, and
+  `detect_git_track_releases` for the new Git track. See
+  `ibs-submission-tracking.md` and `git-track-release-detection.md`.
 
 **Auto-assignment**: applied by `add_package_records()` only after it confirms
 that at least one package-tree record is missing. Maintainer associations alone
@@ -1371,7 +1385,7 @@ For each final package name, in deterministic order:
    atomic. A later package failure, task failure, or process loss never rolls
    back an earlier committed package.
 4. Only after that package commit and Ticket-lock release, detach and attempt
-   any new-IBS-track catch-up registered by `add_package_to_ticket()`. Its
+   any catch-up registered by `add_package_to_ticket()` for a new track. Its
    distinct step-9 catch-up contract applies: a catch-up publication failure is
    logged with sanitized Ticket and operation identity and does not roll back
    the committed package unit. This is not the Ticket-convergence publisher's
@@ -1548,10 +1562,10 @@ After the status-transition transaction commits, the workflow:
    and attempted once after that unit's commit and session close and before the
    next package, because this workflow is itself an automatic best-effort owner
    (`ticket-service.md`, Publication policies). A package unit does not attempt
-   the request catch-up that `add_package_to_ticket()` registers for a new IBS
-   track (step 9): step 4 publishes the `sync_ibs_requests` catch-up once, with
-   the complete roster, after every package unit, so that catch-up observes
-   every IBS track the units created.
+   the catch-ups that `add_package_to_ticket()` registers for new tracks (step
+   9): step 4 publishes the `sync_ibs_requests` and `detect_git_track_releases`
+   catch-ups once, with the complete roster, after every package unit, so that
+   they observe every track the units created.
 3. Logs each package-specific resolution or validation failure with the
    sanitized cause, `ticket_id`, package name, and `celery_task_id`, then
    continues. A failed package does not roll back successful siblings.
@@ -1638,7 +1652,7 @@ isolation are required. See `ticket-mutations.md` (Transaction-Local Ticket
 Convergence Registration) for the registration lifecycle, `ticket-service.md`
 (Ticket Convergence) for the database-free publication boundary and the
 `submitted`/`acceptance_unconfirmed` outcome vocabulary; `package-model.md`
-(IBS Workflow Applicability and Convergence); and `fetcher-infrastructure.md`
+(Workflow Applicability and Convergence); and `fetcher-infrastructure.md`
 (Per-Ticket Catch-Up).
 
 ## Query Operations
@@ -1686,9 +1700,10 @@ implementation choice.
    `created_at`, resolved severity, status, Coordinated Release Date, and CVE
    presence, the track's persisted affectedness, delivery, actionability,
    actionable eligible Products and their `release_evidence`, correlated
-   release-request evidence, and the supplied evaluation instant (composed Ticket-detail use passes the
-   instant captured by `get_ticket_detail()`). All inputs come from the same coherent observation, and evidence is
-   loaded without per-track or per-Product N+1 queries
+   release-request or codestream pull request evidence, and the supplied
+   evaluation instant (composed Ticket-detail use passes the instant captured by
+   `get_ticket_detail()`). All inputs come from the same coherent observation,
+   and evidence is loaded without per-track or per-Product N+1 queries
 5. For every package, project its maintainers as
    `docs/features/packages/package-maintainership.md` (Maintainers in the
    Package Tree) defines them, from the same coherent observation and
@@ -2019,7 +2034,7 @@ Handled by system callers directly (not mapped to HTTP responses):
 
 | Exception | Raised when | Handling |
 |-----------|-------------|----------|
-| `InvalidDeliveryStatusTransition` | Requested delivery transition is not one of the approved transitions or attempts to leave `RELEASED` | The shared IBS reconciler rolls back the track scope, records the sanitized local failure, and continues with independent scopes |
+| `InvalidDeliveryStatusTransition` | Requested delivery transition is not one of the approved transitions or attempts to leave `RELEASED` | The calling reconciler rolls back the track scope, records the sanitized local failure, and continues with independent scopes |
 
 ## Excluded and Non-Actionable Records
 
@@ -2196,6 +2211,10 @@ transitions. The test must cover:
   outcomes are no-ops; final-state races permit checkpoint advancement;
   rejected system targets fail the workflow unit and retain the checkpoint;
   independent sessions verify concurrent checkpoint anti-regression
+- **Git track release composition**: verify that pull request rows, delivery,
+  an effective automatic `FIXED`, its audit event, Ticket reconciliation, and
+  `fix_evidence_count` commit or roll back together, and that no user-attributed
+  change writes `fix_evidence_count`
 - **Product release composition**: verify repository and IBS I/O and complete
   validation occur before the Ticket lock; incoherent evidence arguments raise
   `ValueError` before any database operation; effective release evidence and
@@ -2222,14 +2241,16 @@ transitions. The test must cover:
   Product release observations do not mutate or suppress one another; the
   Ticket gate ignores `delivery_status`, while independently computed results
   may commit atomically without becoming mutual inputs
-- **Package-add request catch-up**: verify one post-commit generic
+- **Package-add catch-up**: verify one post-commit generic
   `run_catch_up("sync_ibs_requests", ticket_id)` publication when at least one
-  IBS track is created, no publication for every documented non-triggering
-  outcome, no publication before commit, and best-effort failure without
-  rollback; the API transaction dependency, post-ingest, and Product catalog
-  backfill owners attempt it after their commit, while a Ticket convergence
-  package unit does not and its roster publishes the catch-up once after every
-  package; no dedicated submission task is used
+  IBS track is created, one `run_catch_up("detect_git_track_releases",
+  ticket_id)` publication when at least one Git track is created, both when the
+  package has new tracks of both workflows, no publication for every documented
+  non-triggering outcome, no publication before commit, and best-effort failure
+  without rollback; the API transaction dependency, post-ingest, and Product
+  catalog backfill owners attempt it after their commit, while a Ticket
+  convergence package unit does not and its roster publishes each catch-up once
+  after every package; no dedicated submission task is used
 - **Ticket convergence workflow**: enumerate included and soft-deleted package
   markers; run SMELT target and maintainership resolution for every package;
   commit successful packages independently; isolate every package-specific
@@ -2293,6 +2314,8 @@ transitions. The test must cover:
   product-level release detection
 - `docs/features/packages/ibs-submission-tracking.md` — SR/RR tracking,
   delivery pipeline
+- `docs/features/packages/git-track-release-detection.md` — pull requests,
+  delivery, and track-level release detection of Git tracks
 - `docs/features/integrations/ibs-rabbitmq-integration.md` — real-time
   IBS event consumption
 - `docs/features/packages/package-maintainership.md` — SMELT maintainership

@@ -217,7 +217,8 @@ Confidential Ticket Visibility). Authenticated access covers:
 - View tickets, CVEs, CNAs, products, packages, and ticket package trees
 - View the users who are the assignee of a ticket that the user can see
 - Search the names of the source packages that SMELT maintains
-- View ticket references, CVSS assessments, and submission/release requests
+- View ticket references, CVSS assessments, submission/release requests, and
+  pull requests
 - Calculate the Base score of a CVSS vector without storing it
 - View ticket audit logs and the users who acted on a ticket
 - View own Ticket audit events across Tickets
@@ -342,7 +343,7 @@ no response to a caller that the operation does not already admit.
 | View ticket references | Authenticated |
 | View CVSS assessments | Authenticated |
 | Calculate the Base score of a CVSS vector | Authenticated |
-| View submission/release requests | Authenticated |
+| View submission/release requests and pull requests | Authenticated |
 | View fetchers | Authenticated |
 | View IBS consumer status | Authenticated |
 | View platform version | Authenticated |
@@ -690,6 +691,7 @@ here with the required authorization level and a link to the owning spec.
 |--------|----------|---------------|-------------|
 | GET | `/api/v1/tickets/{ticket_id}/submission-requests` | Authenticated | [ibs-submission-tracking](../packages/ibs-submission-tracking.md#list-submission-requests) |
 | GET | `/api/v1/tickets/{ticket_id}/release-requests` | Authenticated | [ibs-submission-tracking](../packages/ibs-submission-tracking.md#list-release-requests) |
+| GET | `/api/v1/tickets/{ticket_id}/pull-requests` | Authenticated | [git-track-release-detection](../packages/git-track-release-detection.md#list-pull-requests) |
 
 ### Fetchers
 

@@ -75,15 +75,14 @@ Five settings receive special protection in the factory:
   client creation time, including the caller's `name` for
   traceability. Example log: `"TLS verify overridden by
   'sync_nvd_cves' — verify=False"`.
-- **Redirect following**: overridable via `http_client_options`, but
-  every override that sets `follow_redirects=True` emits a
-  WARNING-level log at client creation time, including the caller's
-  `name` for traceability. Example log: `"Redirect following enabled
-  by 'sync_example' — credentials may be forwarded to redirect
-  targets"`. Rationale: outbound requests may carry credentials (IBS
-  API request signatures and session cookies, NVD API key, GitHub
-  token) in request headers; automatic redirect following could
-  forward these to untrusted hosts.
+- **Redirect following**: overridable via `http_client_options`, but every
+  override that sets `follow_redirects=True` emits a WARNING-level log at
+  client creation time, including the caller's `name` for traceability. Example
+  log: `"Redirect following enabled by 'sync_example' — credentials may be
+  forwarded to redirect targets"`. Rationale: outbound requests may carry
+  credentials (IBS API request signatures and session cookies, NVD API key,
+  GitHub token, `src.suse.de` access token) in request headers; automatic
+  redirect following could forward these to untrusted hosts.
 - **Routing**: not overridable. A `transport`, `mounts`, `proxy`, or
   `trust_env` override raises `TypeError` at client creation. Every request
   uses the factory's own transport stack, which carries the transport-level
@@ -499,11 +498,12 @@ merely inherited from httpx defaults.
 
 **Security rationale**: outbound requests from Sentinel frequently carry
 sensitive credentials in request headers — IBS API request signatures and
-session cookies, NVD API keys, GitHub tokens. If the client automatically
-follows redirects (301, 302, 307, 308), these credentials would be forwarded to
-the redirect target, which may be an untrusted host. A compromised or
-misconfigured upstream service could redirect authenticated requests to an
-attacker-controlled server, leaking credentials silently.
+session cookies, NVD API keys, GitHub tokens, the `src.suse.de` access token.
+If the client automatically follows redirects (301, 302, 307, 308), these
+credentials would be forwarded to the redirect target, which may be an
+untrusted host. A compromised or misconfigured upstream service could redirect
+authenticated requests to an attacker-controlled server, leaking credentials
+silently.
 
 **Generic opt-in mechanism**: consumers that genuinely require automatic
 redirect following must opt in explicitly via `http_client_options`:

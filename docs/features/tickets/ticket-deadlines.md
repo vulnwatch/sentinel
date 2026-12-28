@@ -23,8 +23,8 @@ up to the CRD ([Coordinated Release Window](#coordinated-release-window)).
 | Phase | Actor | Work completed in the phase |
 |---|---|---|
 | `triage` | VA (Vulnerability Analyst) | Decides the affectedness of the track |
-| `submission` | Maintainer | Prepares the fix and submits it to IBS (submission request, SR) |
-| `um` | UM (the SUSE maintenance update team) | Prepares the maintenance update and creates the release request (RR) |
+| `submission` | Maintainer | Prepares the fix and submits it: a submission request (SR) in IBS, or a pull request that carries the fix for a Git track |
+| `um` | UM (the SUSE maintenance update team) | Prepares the maintenance update: a release request (RR) in IBS, or a pull request to the codestream repository for a Git track |
 | `qa` | QA (quality assurance) | Tests the maintenance update; the update is then published to the Products |
 
 The phase identifiers are exactly `triage`, `submission`, `um`, and `qa`, in
@@ -274,16 +274,26 @@ The statuses are produced by the first matching rule:
 
 ### Observability of Later Phases
 
-`submission`, `um`, and `qa` are `null` when the Ticket has no CVE or the track
-`workflow_type` is `git`. Delivery and release evidence is established only for
-CVE-associated IBS tracks; a `null` status therefore never reports a phase as
-overdue when Sentinel cannot observe it. The rule keys on `workflow_type`
-because Sentinel has no Git delivery or release detection; adding one changes
-only this observability rule, not the persisted fields or the API schema.
+`submission`, `um`, and `qa` are `null` when the Ticket has no CVE, because
+delivery and release evidence is established only for a CVE. `qa` is also
+`null` when the track `workflow_type` is `git`, because Sentinel has no Product
+release detection for Git tracks; adding one changes only this observability
+rule, not the persisted fields or the API schema. A `null` status therefore
+never reports as overdue a phase that Sentinel cannot observe.
+
+The `current_phase` of an actionable Git track is consequently `null` once its
+`um` phase is done or not applicable.
+
+One exception is accepted. When every source of a Git track is unobservable
+(`docs/features/packages/git-track-release-detection.md`, Source Results), or
+while `detect_git_track_releases` is disabled or fails, no persisted value shows
+that Sentinel does not observe the track. Its `submission` and `um` phases are
+then reported like those of a track without a submission.
 
 ### Applicability of Later Phases
 
-For an observable track, `submission`, `um`, and `qa` are applicable when both:
+Those of the phases `submission`, `um`, and `qa` that are observable for a track
+are applicable when both:
 
 - the track status is `ANALYSIS`, `AFFECTED`, or `FIXED`; and
 - at least one actionable Product under the track has persisted
@@ -301,12 +311,14 @@ the VA decides `NOT_AFFECTED` or `WONT_FIX`, the later phases become
 |---|---|
 | `triage` | Track status is not `ANALYSIS` |
 | `submission` | Track `delivery_status` is `IN_PROGRESS` or `RELEASED` |
-| `um` | An `IBSRequestActionTrack` correlates the track to a `maintenance_release` action whose `IBSRequest.state` is `new`, `review`, or `accepted`, or the track `delivery_status` is `RELEASED` |
+| `um` | An `IBSRequestActionTrack` correlates the track to a `maintenance_release` action whose `IBSRequest.state` is `new`, `review`, or `accepted`; or the track has a `GitTrackPullRequest` of type `codestream` whose state is `open` or `merged`; or the track `delivery_status` is `RELEASED` |
 | `qa` | Every actionable eligible Product under the track has `release_evidence IS NOT NULL` |
 
 Request states and correlation are owned by
-[ibs-submission-tracking.md](../packages/ibs-submission-tracking.md). The
-milestone observes the persisted evidence; it never writes or reconciles it.
+[ibs-submission-tracking.md](../packages/ibs-submission-tracking.md), and pull
+requests by
+[git-track-release-detection.md](../packages/git-track-release-detection.md).
+The milestone observes the persisted evidence; it never writes or reconciles it.
 
 ### Monotonicity
 
@@ -365,8 +377,8 @@ reconciled, their tracks agree: every actionable track is
 resolution-complete, so each applicable `FIXED` track has every actionable
 eligible Product released, the other observable tracks (`AFFECTED` or `FIXED`
 without an actionable eligible Product, `NOT_AFFECTED`, and `WONT_FIX`) have
-their later phases `not_applicable`, and the tracks whose later phases
-Sentinel cannot observe have them `null`. A change that invalidates
+their later phases `not_applicable`, and the later phases that Sentinel cannot
+observe are `null`. A change that invalidates
 resolution without a gate-relevant mutation, such as a corrected AIMAAS date
 that makes an EOL Product actionable again, reopens a track milestone before
 the Ticket leaves `Resolved` at its next reconciliation
@@ -541,9 +553,10 @@ each key of `priority_then_current_due` under each `sort_order`, and that
 ## Dimension Governance
 
 A milestone status combines affectedness, delivery (track `delivery_status`,
-correlated RR state, and Product `release_evidence`), persisted Product
-eligibility, and actionability. It is the read-only SLA milestone projection
-listed among the permitted observation boundaries in
+correlated RR or codestream pull request state, and Product
+`release_evidence`), persisted Product eligibility, and actionability. It is
+the read-only SLA milestone projection listed among the permitted observation
+boundaries in
 [package-model.md](../packages/package-model.md#design-rationale). The Ticket
 current phase, the `current_phase` filter, and the [current due
 date](#current-due-date) observe these statuses together with the Ticket status
@@ -606,19 +619,19 @@ def resolve_track_milestones(
     has_actionable_eligible_product: bool,
     all_actionable_eligible_released: bool,
     delivery_status: DeliveryStatus,
-    has_active_release_request: bool,
+    has_um_evidence: bool,
     evaluation_instant: datetime,
 ) -> TrackMilestones:
 ```
 
 `due_dates` is the result of `compute_due_dates()` (`None` selects rule 1).
 `all_actionable_eligible_released` is meaningful only when
-`has_actionable_eligible_product` is true. `has_active_release_request` states
-whether the `um` RR evidence in [Completion Evidence](#completion-evidence)
-exists. Returns the four member statuses and `current_phase` under
-[Track Milestones](#track-milestones). `evaluation_instant` must be
-timezone-aware; a naive value raises `ValueError`. `TrackMilestones` is a
-service-internal typed value.
+`has_actionable_eligible_product` is true. `has_um_evidence` states whether the
+RR or codestream pull request evidence of `um` in [Completion
+Evidence](#completion-evidence) exists. Returns the four member statuses and
+`current_phase` under [Track Milestones](#track-milestones).
+`evaluation_instant` must be timezone-aware; a naive value raises `ValueError`.
+`TrackMilestones` is a service-internal typed value.
 
 ### `resolve_ticket_current_phase()`
 
@@ -718,16 +731,18 @@ Tests MUST cover:
 4. `null` dates, milestones, and track and Ticket `current_phase` for
    `Ignored` and `Duplicated`, and their reappearance after manual-zone exit.
 5. Every milestone rule: non-actionable tracks (excluded and all-EOL) with
-   every member `not_applicable`; `null` later phases for Git tracks and
-   CVE-less Tickets; applicability for `ANALYSIS`, `AFFECTED`, and `FIXED` with
-   and without an actionable eligible Product; `not_applicable` for
-   `NOT_AFFECTED` and `WONT_FIX`; each completion evidence, including every RR
-   state (`new`, `review`, `accepted` versus `declined`, `revoked`,
-   `superseded`, `deleted`), an uncorrelated RR, SR-only evidence, and `qa`
+   every member `not_applicable`; `null` later phases for CVE-less Tickets, and
+   a `null` `qa` with observable `submission` and `um` for Git tracks;
+   applicability for `ANALYSIS`, `AFFECTED`, and `FIXED` with and without an
+   actionable eligible Product; `not_applicable` for `NOT_AFFECTED` and
+   `WONT_FIX`; each completion evidence, including every RR state (`new`,
+   `review`, `accepted` versus `declined`, `revoked`, `superseded`, `deleted`),
+   an uncorrelated RR, SR-only evidence, a Git track with a codestream pull
+   request in every state and with only a package pull request, and `qa`
    completion for each `release_evidence` value, including `product_ga` and
    `codestream_ga` with `released_at = NULL`, in both the SQL and pure paths;
-   monotonic completion including `triage` on an `ANALYSIS` track; the
-   `due_at < evaluation_instant` boundary (equal instant is `pending`).
+   monotonic completion including `triage` on an `ANALYSIS` track; the `due_at
+   < evaluation_instant` boundary (equal instant is `pending`).
 6. Every `current_phase` outcome, including `null` reached before a pending
    phase and `done` for an all-`not_applicable` track.
 7. One evaluation instant per response: a response spanning the boundary uses
@@ -821,6 +836,8 @@ Tests MUST cover:
   maintainer workbench queries
 - `docs/features/packages/ibs-submission-tracking.md` — SR/RR evidence and
   request states
+- `docs/features/packages/git-track-release-detection.md` — pull requests of
+  Git tracks and their states
 - `docs/features/packages/maintainer.md` — maintainer workbench fields and
   sorting
 - `docs/features/tickets/ticket-priority.md` — informational priority and its

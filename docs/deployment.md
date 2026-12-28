@@ -122,6 +122,7 @@ Sentinel requires outbound access to:
 | IBS Product repositories | `download.suse.de` | 443 | Anonymous Product repository metadata for release detection (`IBS_DOWNLOAD_BASE_URL`) |
 | IBS Product repository redirect target | `dist.suse.de` | 443 | Permitted same-path redirect target of the updateinfo and pool primary artifacts |
 | IBS RabbitMQ | `rabbit.suse.de` | 5671 | Real-time event consumption |
+| SUSE Git (Gitea API) | `src.suse.de` | 443 | Package changelogs and pull requests of Git codestreams (`detect_git_track_releases`) |
 | SMELT | `smelt.suse.de` | 443 | Product/package data |
 | AIMAAS | `aimaas.suse.de` | 443 | Product lifecycle, CVSS thresholds |
 | NVD | `services.nvd.nist.gov` | 443 | CVE data |
@@ -358,6 +359,7 @@ database that holds data, including a partially loaded dataset.
 | `IBS_API_URL` | `https://api.suse.de` | |
 | `IBS_USERNAME` / `IBS_SSH_PRIVATE_KEY` | Dedicated non-personal IBS account and the one-line base64 encoding of its unencrypted Ed25519 private-key file | Supply the key through the environment or secret store; never log it |
 | `IBS_RABBITMQ_URL` | Credential-bearing AMQPS URL | Supply through the environment or secret store; never log it |
+| `SUSE_GIT_TOKEN` | Read-only access token of Sentinel's service account on `src.suse.de` | Supply to the Celery worker through the environment or secret store; never log it. Without it, every run of `detect_git_track_releases` fails at its token guard (`docs/features/packages/git-track-release-detection.md`) |
 | `SLACK_BOT_TOKEN` | Bot token of SUSE's internal Slack app | Supply to the Celery worker through the environment or secret store; never log it. Empty or unset disables user pictures; the next run of `sync_slack_avatars` clears the stored ones (`docs/features/identity/user-avatars.md`) |
 | `BUGZILLA_API_KEY` | API key of Sentinel's SUSE Bugzilla account | Supply to the API server through the environment or secret store; never log it. Empty or unset makes the needinfo count anonymous, so it counts only public bugs (`docs/features/integrations/bugzilla-needinfo-count.md`) |
 | `UVICORN_TIMEOUT_LAME_DUCK` | `5` | API server only (see [Kubernetes Workloads](#kubernetes-workloads), API server restarts) |
@@ -472,6 +474,15 @@ Before the first production deployment:
       `sync_ghsa_advisories` fetcher disabled through `FetcherConfig.enabled`;
       without a token every GHSA run and on-demand fetch fails at its token
       guard (`docs/features/tickets/cve-sync-ghsa.md`)
+- [ ] Dedicated, non-personal service account created on `src.suse.de`, with
+      read access to the package and codestream repositories, and its
+      `SUSE_GIT_TOKEN` supplied to the Celery worker; or the
+      `detect_git_track_releases` fetcher disabled through
+      `FetcherConfig.enabled`, which leaves every Git track without observed
+      submissions and fixes, so their submissions become overdue. The token has
+      read permission for repositories and issues only
+      (`docs/features/packages/git-track-release-detection.md`, External
+      Contract)
 - [ ] `SLACK_BOT_TOKEN` supplied to the Celery worker, or deliberately left
       empty, which disables user pictures
       (`docs/features/identity/user-avatars.md`, Slack App and Bot Token)
