@@ -2966,9 +2966,9 @@ MUST cover this complete matrix:
   programming errors fail the task after current-unit rollback;
 - cancellation, `SoftTimeLimitExceeded`, and `MemoryError` propagate
   immediately rather than entering package-level isolation or retry;
-- any new-IBS-track catch-up is attempted only after its package commit and
-  lock release, and publication failure cannot roll back or fail that committed
-  package unit;
+- any catch-up for a new IBS or Git track is attempted only after its package
+  commit and lock release, and publication failure cannot roll back or fail
+  that committed package unit;
 - the synchronous wrapper invokes exactly one `asyncio.run()`, configures no
   automatic task retry, returns `None`, creates no `FetcherRun`, and stores no
   Celery result or Redis progress/guard state;

@@ -886,16 +886,16 @@ evidence or delivery committed while it ran.
 
 For IBS tracks, `ibs-submission-tracking.md` defines the required roots
 ([Required Roots](ibs-submission-tracking.md#required-roots)), which request
-states establish progress
-([Action-Scoped CVE Evidence](ibs-submission-tracking.md#action-scoped-cve-evidence)
-and [Effective SR](ibs-submission-tracking.md#effective-sr)), what makes an
-observation incomplete
-([Observation Outcomes](ibs-submission-tracking.md#observation-outcomes)), and
-the stale-negative guard ([Algorithm](ibs-submission-tracking.md#algorithm),
-step 8). For Git tracks, `git-track-release-detection.md` defines a complete
+states establish progress ([Action-Scoped CVE
+Evidence](ibs-submission-tracking.md#action-scoped-cve-evidence) and [Effective
+SR](ibs-submission-tracking.md#effective-sr)), what makes an observation
+incomplete ([Observation
+Outcomes](ibs-submission-tracking.md#observation-outcomes)), and the
+stale-negative guard ([Algorithm](ibs-submission-tracking.md#algorithm), step
+8). For Git tracks, `git-track-release-detection.md` defines a complete
 observation ([Derivation](git-track-release-detection.md#derivation)); its
-guard fails the track when another invocation changed it in the meantime
-([Local Outcome](git-track-release-detection.md#local-outcome)).
+guard fails the track when another invocation gave it a different result in the
+meantime ([Local Outcome](git-track-release-detection.md#local-outcome)).
 
 #### RELEASED is irreversible
 

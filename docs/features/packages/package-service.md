@@ -5,9 +5,12 @@
 Centralize ordinary package-centric operations — mutations on `TicketPackage`,
 `TicketPackageMaintainer`, `TicketPackageTrack`, and `TicketPackageProduct`
 records, orchestration with external systems (SMELT), and package query
-functions — in a single service module (`package_service`). The sole exception
-is automatic `TicketPackageProduct.eligible` mutation inside the atomic CVSS
-chain documented in `ticket-mutations.md`. This ensures that:
+functions — in a single service module (`package_service`). Two exceptions
+exist: automatic `TicketPackageProduct.eligible` mutation inside the atomic CVSS
+chain documented in `ticket-mutations.md`, and
+`TicketPackageTrack.fix_evidence_count`, the operational state of Git track
+release detection, which is neither a gate input nor audited
+(`git-track-release-detection.md`, Fix Evidence Count). This ensures that:
 
 - `ticket_mutations.reconcile_ticket_status()` is always called after
   gate-relevant package changes
@@ -1382,7 +1385,7 @@ For each final package name, in deterministic order:
    atomic. A later package failure, task failure, or process loss never rolls
    back an earlier committed package.
 4. Only after that package commit and Ticket-lock release, detach and attempt
-   any new-IBS-track catch-up registered by `add_package_to_ticket()`. Its
+   any catch-up registered by `add_package_to_ticket()` for a new track. Its
    distinct step-9 catch-up contract applies: a catch-up publication failure is
    logged with sanitized Ticket and operation identity and does not roll back
    the committed package unit. This is not the Ticket-convergence publisher's

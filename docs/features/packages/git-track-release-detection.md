@@ -184,10 +184,12 @@ sources together:
    opened and merged between two runs.
 3. **Stored pull requests.** Every pull request that is stored for the track as
    `open`, and that step 1 found in no source, is read again. When it is now
-   merged or closed, its state is updated. Otherwise its row is deleted, because
-   the pull request no longer exists, has another base branch, no longer
-   addresses the CVE, or belongs to a codestream that is no longer a source of
-   the track.
+   merged or closed, its state is updated. When it no longer exists, or when it
+   is still open, its row is deleted: it no longer addresses the CVE, has
+   another base branch, or belongs to a codestream that is no longer a source of
+   the track. One case is excepted: when the track has an unknown source, a pull
+   request that is still open, and whose repository and base branch belong to no
+   observed source, can belong to the unknown one, and its row is kept.
 4. **Codestream pull requests.** Only for a package that is a submodule: the
    pull requests of the codestream repository that have the codestream branch as
    base branch and name an open or merged package pull request of the track on a
@@ -198,13 +200,9 @@ sources together:
 Steps 1 to 3 find package pull requests. When the package is a directory, they
 find codestream pull requests, and step 4 does not apply.
 
-Two conditions keep a stored row as it is:
-
-- `src.suse.de` no longer serves the head commit or the merge base of an open
-  pull request (HTTP 404), so the comparison is not possible. No new row is
-  created for such a pull request either.
-- The track has an unknown source. The pull request can belong to that source,
-  so no row is deleted.
+When `src.suse.de` no longer serves the head commit or the merge base of an open
+pull request (HTTP 404), the comparison is not possible. An existing row is then
+kept as it is, and no new row is created.
 
 ## Data Model
 
@@ -265,8 +263,7 @@ observed source. It derives two independent results.
 1. `RELEASED`, when the fix count is at least 1.
 2. `IN_PROGRESS`, when a pull request of the track is `open` or `merged`. A
    merged one whose fix the codestream does not contain yet is still on its way.
-3. `PENDING` otherwise. When the track has an unknown source, the delivery is
-   left unchanged instead, because that source can hold evidence.
+3. `PENDING` otherwise.
 
 **Affectedness**: request `FIXED` when the fix count is higher than
 `fix_evidence_count`, where `NULL` counts as 0. No other status is ever
@@ -683,10 +680,12 @@ trigger the fetcher.
   closed pull requests were updated after it, or when it created the package
   branch, so that its head equals its merge base. The state of the track is not
   affected.
-- **A correction by an analyst can be undone once** in two cases: an entry for
-  the CVE landed after the track was settled, so the detector first sees it
-  after the correction; or the Ticket gains a track that covers the corrected
-  one and has more entries for the CVE. A second correction is kept.
+- **A correction by an analyst can be undone once**, when the detector sees the
+  current fix count for the first time after the correction. Examples are an
+  entry for the CVE that landed after the track was settled, a settled
+  `NOT_AFFECTED` track that an administrator had set to `FIXED`, and a new
+  track that covers the corrected one and has more entries for the CVE. A second
+  correction is kept.
 - **A new pull request of a settled track is not recorded**, for example a
   second fix that opens after the first one was released.
 - **Two tracks with the same Products share every fix**, also one that landed
@@ -761,16 +760,19 @@ Tests MUST cover:
    ends before the total, and a missing `X-Total-Count`.
 8. **Derivation**: every delivery result, a merged pull request whose fix the
    codestream does not contain yet, an unknown source beside an observed one
-   (no deletion and no `PENDING`), an absent package beside an observed source,
-   regression to `PENDING` only after a complete observation, `RELEASED` from
-   `PENDING`, and irreversible `RELEASED`; every affectedness status with a
-   fix, and unchanged affectedness for every final status.
-9. **Correction by an analyst**: with an unchanged changelog, the correction of
-   a `FIXED` that the detector or an administrator had set is kept; a second
-   entry that was observed while the track was `FIXED` does not undo it; a
-   higher fix count sets `FIXED` again; a new covering codestream with the same
-   or a lower count does not, and one with a higher count does; and a track
-   returned from `NOT_AFFECTED` or `WONT_FIX` to `AFFECTED` becomes `FIXED`.
+   (an open pull request of the unknown source keeps `IN_PROGRESS`, and one of
+   the observed source that no longer names the CVE is deleted), an absent
+   package beside an observed source, regression to `PENDING` only after a
+   complete observation, `RELEASED` from `PENDING`, and irreversible
+   `RELEASED`; every affectedness status with a fix, and unchanged affectedness
+   for every final status.
+9. **Correction by an analyst**: with an unchanged changelog, the correction is
+   kept after a `FIXED` that the detector had set, and after one that an
+   administrator had set and the detector had observed; a second entry that was
+   observed while the track was `FIXED` does not undo it; a higher fix count
+   sets `FIXED` again; a new covering codestream with the same or a lower count
+   does not, and one with a higher count does; and a track returned from
+   `NOT_AFFECTED` or `WONT_FIX` to `AFFECTED` becomes `FIXED`.
 10. **Outcomes**: each unobservable reason, one failed and one successful
     source, a Ticket that became `Resolved`, `Ignored`, or `Duplicated`, a
     changed scope, and, with independent database sessions, a concurrent
