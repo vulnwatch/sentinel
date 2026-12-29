@@ -119,7 +119,7 @@ def _milestones(**overrides: object) -> TrackMilestones:
         "has_actionable_eligible_product": True,
         "all_actionable_eligible_released": False,
         "delivery_status": DeliveryStatus.PENDING,
-        "has_active_release_request": False,
+        "has_um_evidence": False,
         "evaluation_instant": BEFORE_ANY_DUE,
     }
     arguments.update(overrides)
@@ -758,7 +758,7 @@ class TestMilestoneInvariantsExhaustive:
             [True, False],  # has_actionable_eligible_product
             [True, False],  # all_actionable_eligible_released
             list(DeliveryStatus),
-            [True, False],  # has_active_release_request
+            [True, False],  # has_um_evidence
             [BEFORE_ANY_DUE, CREATED_AT + timedelta(days=19), AFTER_ALL_DUE],
         ):
             combos.append(
@@ -771,7 +771,7 @@ class TestMilestoneInvariantsExhaustive:
                             "has_actionable_eligible_product",
                             "all_actionable_eligible_released",
                             "delivery_status",
-                            "has_active_release_request",
+                            "has_um_evidence",
                             "evaluation_instant",
                         ],
                         values,
@@ -791,17 +791,17 @@ class TestMilestoneInvariantsExhaustive:
             result = _milestones(**combo)
             statuses = [result.status_of(phase) for phase in MilestonePhase]
             later = statuses[1:]
-            observable = (
-                combo["ticket_has_cve"] and combo["workflow_type"] is WorkflowType.IBS
-            )
+            git = combo["workflow_type"] is WorkflowType.GIT
+            observed = 0 if not combo["ticket_has_cve"] else 2 if git else 3
 
             # Triage is always evaluated on an actionable track with an SLA.
             assert statuses[0] in evaluated
-            # Later phases share one observability/applicability outcome.
-            if not observable:
-                assert later == [None, None, None]
-            elif any(status is MilestoneStatus.NOT_APPLICABLE for status in later):
-                assert later == [MilestoneStatus.NOT_APPLICABLE] * 3
+            # Without a CVE no later phase is observable; a Git track never
+            # observes `qa` (Observability of Later Phases).
+            assert later[observed:] == [None] * (3 - observed)
+            # The observable later phases share one applicability outcome.
+            if any(status is MilestoneStatus.NOT_APPLICABLE for status in later):
+                assert later[:observed] == [MilestoneStatus.NOT_APPLICABLE] * observed
             # Monotonicity: a done phase implies every earlier evaluated phase done.
             for index, status in enumerate(statuses):
                 if status is MilestoneStatus.DONE:
@@ -1030,7 +1030,7 @@ class TestTicketCurrentPhaseInvariantsExhaustive:
             [True, False],  # has_actionable_eligible_product
             [True, False],  # all_actionable_eligible_released
             list(DeliveryStatus),
-            [True, False],  # has_active_release_request
+            [True, False],  # has_um_evidence
         ):
             names = (
                 "ticket_has_cve",
@@ -1039,7 +1039,7 @@ class TestTicketCurrentPhaseInvariantsExhaustive:
                 "has_actionable_eligible_product",
                 "all_actionable_eligible_released",
                 "delivery_status",
-                "has_active_release_request",
+                "has_um_evidence",
             )
             arguments = dict(zip(names, values, strict=True))
             results.add(_milestones(**arguments, evaluation_instant=instant))

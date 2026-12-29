@@ -49,6 +49,8 @@ from app.core.enums import (
     DeliveryStatus,
     FetcherRunStatus,
     FetcherRunTriggeredBy,
+    GitPullRequestState,
+    GitPullRequestType,
     IBSRequestActionType,
     IBSRequestState,
     PackageStatus,
@@ -101,6 +103,11 @@ from app.services.cve_ingest import (
     ExternalIdentifierEntry,
     KEVEntry,
     SSVCEntry,
+)
+from app.services.packages.git_track_release import (
+    GitTrackObservation,
+    PullRequestRow,
+    apply_git_track_observation,
 )
 from app.services.packages.ibs_request_identity import action_key
 from app.services.packages.ibs_request_observation import (
@@ -760,7 +767,7 @@ class _Track:
     products: tuple[str, ...]
 
 
-_GIT_16: Final = "fles-16.0"
+_GIT_16: Final = "SUSE:FLFO:16.0"
 _SP7_UPDATE: Final = "SUSE:FLES-15-SP7:Update"
 _SP5_UPDATE: Final = "SUSE:FLES-15-SP5:Update"
 _SP4_UPDATE: Final = "SUSE:FLES-15-SP4:Update"
@@ -1075,6 +1082,60 @@ _OBSERVATIONS: Final[
 """The complete observations of each package's SP7 track, in order (IBS
 Requests)."""
 
+# Git Pull Requests: (repository, number) -> (type, opened in days before T)
+_ZLIB_PR: Final = ("fictional-pool/fictional-zlib", 21)
+_LIBIDN_PR: Final = ("fictional-pool/fictional-libidn", 22)
+_FLFO_CLOSED_PR: Final = ("fictional-products/FLFO", 901)
+_FLFO_MERGED_PR: Final = ("fictional-products/FLFO", 902)
+_PKG, _CODESTREAM = GitPullRequestType.PACKAGE, GitPullRequestType.CODESTREAM
+_GIT_PULL_REQUESTS: Final[
+    frozendict[tuple[str, int], tuple[GitPullRequestType, int]]
+] = frozendict(
+    {
+        _ZLIB_PR: (_PKG, 2),
+        _LIBIDN_PR: (_PKG, 30),
+        _FLFO_CLOSED_PR: (_CODESTREAM, 28),
+        _FLFO_MERGED_PR: (_CODESTREAM, 25),
+    }
+)
+_OPEN, _MERGED, _CLOSED = (
+    GitPullRequestState.OPEN,
+    GitPullRequestState.MERGED,
+    GitPullRequestState.CLOSED,
+)
+
+_GitObserved = tuple[tuple[str, int], GitPullRequestState, int | None]
+"""`(pull request, state, merged or closed in days before T)`."""
+
+_GIT_OBSERVATIONS: Final[
+    frozendict[str, tuple[tuple[int, tuple[_GitObserved, ...]], ...]]
+] = frozendict(
+    {
+        "fictional-zlib": ((0, ((_ZLIB_PR, _OPEN, None),)),),
+        "fictional-libidn": (
+            (0, ((_LIBIDN_PR, _OPEN, None), (_FLFO_CLOSED_PR, _OPEN, None))),
+            (
+                0,
+                (
+                    (_LIBIDN_PR, _OPEN, None),
+                    (_FLFO_CLOSED_PR, _CLOSED, 25),
+                    (_FLFO_MERGED_PR, _OPEN, None),
+                ),
+            ),
+            (
+                1,
+                (
+                    (_LIBIDN_PR, _MERGED, 22),
+                    (_FLFO_CLOSED_PR, _CLOSED, 25),
+                    (_FLFO_MERGED_PR, _MERGED, 22),
+                ),
+            ),
+        ),
+    }
+)
+"""The complete observations of each package's `SUSE:FLFO:16.0` track, in
+order, each as `(fix count, pull requests)` (Git Pull Requests)."""
+
 _IBS_SOURCE_PROJECT: Final = "SUSE:FLES-15-SP7:Branches"
 _IBS_ORIGIN: Final = "SUSE_FLES-15-SP7_Update"
 _EVIDENCE_STATES: Final = frozenset({_REVIEW, _NEW, _ACCEPTED})
@@ -1085,6 +1146,29 @@ establishes nothing, so Algorithm step 3 holds its request only."""
 # ---------------------------------------------------------------------------
 # Payloads and observations
 # ---------------------------------------------------------------------------
+
+
+def _git_observation(
+    fix_count: int, observed: tuple[_GitObserved, ...], now: datetime
+) -> GitTrackObservation:
+    """One complete Git observation: every pull request of the track in its
+    listed state (Git Pull Requests)."""
+    rows = []
+    for (repository, number), state, closed_days in observed:
+        pull_request_type, opened_days = _GIT_PULL_REQUESTS[(repository, number)]
+        rows.append(
+            PullRequestRow(
+                pull_request_type=pull_request_type,
+                repository=repository,
+                number=number,
+                state=state,
+                upstream_created_at=now - timedelta(days=opened_days),
+                upstream_closed_at=(
+                    None if closed_days is None else now - timedelta(days=closed_days)
+                ),
+            )
+        )
+    return GitTrackObservation(fix_count=fix_count, pull_requests=tuple(rows))
 
 
 def _description(cve_id: str) -> str:
@@ -1923,6 +2007,24 @@ class _Load:
 
             await self.run(apply)
 
+    async def git_observations(self, name: str) -> None:
+        """Git track release detection applies the observations of the
+        `SUSE:FLFO:16.0` track of `name` in order (Git Pull Requests)."""
+        package = _PACKAGES[name]
+        ticket_id = self.ticket_ids[package.ticket]
+        for fix_count, observed in _GIT_OBSERVATIONS[name]:
+            observation = _git_observation(fix_count, observed, self.now)
+
+            async def apply(
+                db: AsyncSession, observation: GitTrackObservation = observation
+            ) -> None:
+                _, track_id = await _track(db, ticket_id, name, _GIT_16)
+                await apply_git_track_observation(
+                    db, track_id=track_id, observation=observation
+                )
+
+            await self.run(apply)
+
     async def product_release(
         self, name: str, reference: str, cpe: str, evidence: ProductReleaseEvidence
     ) -> None:
@@ -2260,6 +2362,7 @@ class _Load:
         await self.add_package("fictional-zlib")
         await self.track_status("fictional-zlib", _GIT_16, affected, "asmith")
         await self.suse_assessment("CVE-2099-0012")
+        await self.git_observations("fictional-zlib")
         # SNTL-13
         await self.add_package("fictional-httpd")
         await self.track_status("fictional-httpd", _SP7_UPDATE, affected, "asmith")
@@ -2373,6 +2476,7 @@ class _Load:
         await self.track_status("fictional-libidn", _GIT_16, fixed, _ADMIN, force=True)
         await self.suse_assessment("CVE-2099-0024")
         await self.ibs_observations("fictional-glibc")
+        await self.git_observations("fictional-libidn")
         # SNTL-27
         await self.add_package("fictional-bind")
         await self.track_status("fictional-bind", _SP7_UPDATE, affected, "asmith")

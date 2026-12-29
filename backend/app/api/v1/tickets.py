@@ -316,8 +316,10 @@ def _ticket_list_query(
             description=(
                 "Filter by past-due, uncompleted milestones: `triage` (Ticket "
                 "`new` or `analysis` past its triage due date, VA decision), "
-                "`submission` (maintainer submission request), `um` (UM "
-                "release request), `qa` (QA testing and publication): the "
+                "`submission` (maintainer submission: a submission request, or "
+                "a pull request for a Git track), `um` (UM maintenance update: "
+                "a release request, or a codestream pull request), `qa` (QA "
+                "testing and publication): the "
                 "Ticket is not `resolved` and at least one track has that "
                 "milestone overdue. Repeatable; OR semantics. Invalid values "
                 "are ignored."
@@ -368,7 +370,7 @@ def _ticket_list_query(
         str | None,
         Query(
             description=(
-                "Filter by track: IBS codestream project name or Git branch "
+                "Filter by track: IBS codestream project name or Git codestream "
                 "name, exact and case-sensitive. Matches a Ticket with at least "
                 "one track of that reference whose package and track are not "
                 "excluded. Product lifecycle, eligibility, affectedness, and "

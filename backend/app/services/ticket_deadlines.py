@@ -32,6 +32,7 @@ from app.core.enums import (
     MANUAL_ZONE_TICKET_STATUSES,
     CurrentPhase,
     DeliveryStatus,
+    GitPullRequestState,
     IBSRequestState,
     MilestonePhase,
     MilestoneStatus,
@@ -88,6 +89,12 @@ ACTIVE_RELEASE_REQUEST_STATES: Final = frozenset(
 )
 """`IBSRequest.state` values whose correlated `maintenance_release` action
 is `um` completion evidence (Completion Evidence)."""
+
+ACTIVE_CODESTREAM_PULL_REQUEST_STATES: Final = frozenset(
+    {GitPullRequestState.OPEN, GitPullRequestState.MERGED}
+)
+"""`GitTrackPullRequest.state` values whose `codestream` pull request of the
+track is `um` completion evidence (Completion Evidence)."""
 
 TRIAGE_OPEN_TICKET_STATUSES: Final = frozenset(
     {TicketStatus.NEW, TicketStatus.ANALYSIS}
@@ -276,7 +283,7 @@ def resolve_track_milestones(
     has_actionable_eligible_product: bool,
     all_actionable_eligible_released: bool,
     delivery_status: DeliveryStatus,
-    has_active_release_request: bool,
+    has_um_evidence: bool,
     evaluation_instant: datetime,
 ) -> TrackMilestones:
     """Resolve the milestone statuses and current phase of one track.
@@ -284,19 +291,22 @@ def resolve_track_milestones(
     Rules, first match wins: (1) `due_dates is None` (no SLA) → every
     status and `current_phase` is `None`; (2) a non-actionable track →
     every status is `not_applicable` and `current_phase` is `done`;
-    (3) otherwise `triage` is always evaluated, while `submission`, `um`,
-    and `qa` are `None` when the Ticket has no CVE or the track is a Git
-    track, and `not_applicable` unless the track status is `ANALYSIS`,
+    (3) otherwise `triage` is always evaluated. `submission`, `um`, and
+    `qa` are `None` when the Ticket has no CVE, and `qa` is also `None`
+    for a Git track (no Product release detection); each observable one
+    is `not_applicable` unless the track status is `ANALYSIS`,
     `AFFECTED`, or `FIXED` with at least one actionable eligible Product.
 
     An evaluated phase is completed when it, or any later evaluated
     phase, has completion evidence: `triage` — track status is not
     `ANALYSIS`; `submission` — delivery is `IN_PROGRESS` or `RELEASED`;
-    `um` — `has_active_release_request` or delivery is `RELEASED`; `qa` —
-    `all_actionable_eligible_released` (meaningful only when
-    `has_actionable_eligible_product`). A completed phase is `done`; a
-    phase whose due date is strictly before `evaluation_instant` is
-    `overdue`; otherwise it is `pending`.
+    `um` — `has_um_evidence` (a correlated active release request or an
+    `open` or `merged` codestream pull request) or delivery is
+    `RELEASED`; `qa` — `all_actionable_eligible_released` (meaningful
+    only when `has_actionable_eligible_product`). A phase whose status is
+    `None` or `not_applicable` lends no evidence to earlier phases. A
+    completed phase is `done`; a phase whose due date is strictly before
+    `evaluation_instant` is `overdue`; otherwise it is `pending`.
 
     `current_phase` skips `done` and `not_applicable` phases in order; the
     first `pending` or `overdue` phase is current, a `None` status reached
@@ -319,7 +329,11 @@ def resolve_track_milestones(
             triage=na, submission=na, um=na, qa=na, current_phase=CurrentPhase.DONE
         )
 
-    later_observable = ticket_has_cve and workflow_type != WorkflowType.GIT
+    observable: dict[MilestonePhase, bool] = {
+        MilestonePhase.SUBMISSION: ticket_has_cve,
+        MilestonePhase.UM: ticket_has_cve,
+        MilestonePhase.QA: ticket_has_cve and workflow_type != WorkflowType.GIT,
+    }
     later_applicable = (
         track_status in LATER_PHASE_APPLICABLE_STATUSES
         and has_actionable_eligible_product
@@ -328,7 +342,7 @@ def resolve_track_milestones(
         MilestonePhase.TRIAGE: track_status != PackageStatus.ANALYSIS,
         MilestonePhase.SUBMISSION: delivery_status in SUBMITTED_DELIVERY_STATUSES,
         MilestonePhase.UM: (
-            has_active_release_request or delivery_status == DeliveryStatus.RELEASED
+            has_um_evidence or delivery_status == DeliveryStatus.RELEASED
         ),
         MilestonePhase.QA: all_actionable_eligible_released,
     }
@@ -336,7 +350,7 @@ def resolve_track_milestones(
     # Phases fixed by observability/applicability; absent phases are evaluated.
     fixed: dict[MilestonePhase, MilestoneStatus | None] = {}
     for phase in _PHASES[1:]:
-        if not later_observable:
+        if not observable[phase]:
             fixed[phase] = None
         elif not later_applicable:
             fixed[phase] = MilestoneStatus.NOT_APPLICABLE

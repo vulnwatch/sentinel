@@ -1247,10 +1247,12 @@ _DEADLINE_CASES: Final = [
         id="completed-row-done",
     ),
     pytest.param(
+        # A Git track observes its submission (ticket-deadlines.md,
+        # Observability of Later Phases).
         {"created_at": OLD, "workflow": WorkflowType.GIT},
         OLD + SUBMISSION_OFFSET_30,
-        None,
-        id="git-track-null",
+        MilestoneStatus.OVERDUE,
+        id="git-track-observed",
     ),
     pytest.param(
         {"created_at": OLD, "cve": False},
