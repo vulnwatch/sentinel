@@ -52,6 +52,7 @@ Out of scope:
 | `docs/features/packages/package-service.md` | Package records, track status, exclusions and restorations, eligibility override, and Product release |
 | `docs/features/packages/ibs-submission-tracking.md` (Trusted Observation Application) | IBS request evidence and delivery status |
 | `docs/features/packages/git-track-release-detection.md` (Trusted Observation Application) | Pull requests, delivery status, and fixes of Git tracks |
+| `docs/features/packages/git-product-release-detection.md` (Release Evidence) | The shipped build evidence of a Product of a Git track |
 | `docs/features/platform/testing-strategy.md` (Mandatory Test Scenarios → Example Dataset) | Load and coverage tests that keep the dataset aligned with Sentinel |
 | `docs/deployment.md` (Loading the Example Dataset) | Operator procedure for the published image and a local checkout |
 
@@ -215,7 +216,7 @@ use:
   a single-CVE fetch of a CVE source, CNA metadata synchronization, Product
   catalog synchronization, maintained package name synchronization, IBS
   request reconciliation, IBS track and Product release detection, and Git
-  track release detection.
+  track and Product release detection.
 - A run record of Fetcher Runs and CVE Source Records stands for the record
   that a scheduled run of its fetcher writes
   (`docs/features/platform/fetcher-infrastructure.md`, BaseFetcher Base
@@ -791,7 +792,7 @@ named user is a system operation (Attribution).
 | `SNTL-21` | `bwilson` changes the title of the Ticket to `Fictional heap overflow in fictional-lz4` |
 | `SNTL-22` | `bwilson` adds `fictional-lz4`. `bwilson` marks `SNTL-32` as a duplicate of `SNTL-22`, then marks `SNTL-22` as a duplicate of `SNTL-21`, which repoints `SNTL-32` to `SNTL-21` with a system `duplicate_target_changed` event (`docs/features/tickets/ticket-service.md`, mark_as_duplicate). `bwilson` then sets the description of the `Duplicated` Ticket to `Reported a second time by a fictional partner; tracked in SNTL-21.` |
 | `SNTL-25` | `asmith` ignores the Ticket with the reason `other` |
-| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn`, and `jdoe` sets its track to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order |
+| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn`, and `jdoe` sets its track to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order. Product release detection records, on the `fictional-libidn` track, `Server 16.0` with the shipped build evidence of the advisory `SUSE-FLES-16.0-1`, without a time (`docs/features/packages/git-product-release-detection.md`, Release Evidence) |
 | `SNTL-27` | `asmith` adds `fictional-bind`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-27` are applied in order |
 | `SNTL-29` | `asmith` makes the Ticket non-confidential |
 | `SNTL-30` | `asmith` adds `fictional-libarchive` and sets its track to `AFFECTED` |
@@ -829,9 +830,10 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
   Products are released. Its `SUSE:FLES-Micro-6.2:Update` track is in
   `ANALYSIS` until track release detection, so the Ticket stays in `Analysis`
   until then, and it becomes `Resolved` with the last of the four release
-  records. A client can show each `release_evidence` value, and a
-  `released_at` of `null` beside the `product_ga` evidence of `Server 17.0`
-  and the `codestream_ga` evidence of `Micro 6.2`.
+  records. With the shipped build evidence of `SNTL-26`, a client can show
+  each `release_evidence` value, and a `released_at` of `null` beside the
+  `product_ga` evidence of `Server 17.0`, the `codestream_ga` evidence of
+  `Micro 6.2`, and the `shipped_build` evidence of `Server 16.0`.
 - `SNTL-15` is `Resolved` through `NOT_AFFECTED` and `WONT_FIX` tracks and an
   `AFFECTED` track without an eligible actionable Product: its SUSE score
   `5.5` is below the threshold `7.0` of `Server LTSS 15 SP5`, which no
@@ -853,11 +855,11 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
 - `SNTL-22` and `SNTL-32` have no resolved severity, so each is in `Analysis`
   when `bwilson` marks it as a duplicate. `SNTL-32` keeps its repointed
   target `SNTL-21`.
-- `SNTL-26` is `Analyzed` and not `Resolved`: its `FIXED` Git track has the
-  eligible Product `Server 16.0` without a release, which a Ticket with a CVE
-  waits for. That track is `FIXED` before the SUSE assessment, while the
-  Ticket is in `Analysis`, so its `ANALYSIS` state never moves an `Analyzed`
-  Ticket back.
+- `SNTL-26` is `Analyzed` and not `Resolved` through its `AFFECTED` IBS
+  track, while its `FIXED` Git track is resolution-complete: its eligible
+  Product `Server 16.0` is released through a shipped build. That track is
+  `FIXED` before the SUSE assessment, while the Ticket is in `Analysis`, so its
+  `ANALYSIS` state never moves an `Analyzed` Ticket back.
 - `SNTL-29` and `SNTL-31` stay in `Analysis` without a package. The rejection
   of `CVE-2099-0027` does not ignore `SNTL-31`, which is no longer `New`.
 - `SNTL-30` is `Analyzed`: a Ticket without a CVE needs no SUSE assessment, and
@@ -922,7 +924,7 @@ of `SNTL-26` and `SNTL-27` through their release requests (IBS Requests). The
 `fictional-zlib` track of `SNTL-12` has its submission milestone done through
 the delivery that its pull request establishes, and its `um` milestone pending
 until `T + 1d`; the `fictional-libidn` track of `SNTL-26` has both done (Git
-Pull Requests).
+Pull Requests), and its `qa` milestone through its Product release (Tickets).
 
 ### Embargoes
 
@@ -1087,9 +1089,9 @@ The packages of `SNTL-22`, `SNTL-26`, and `SNTL-30` show further track
 states. The track of `SNTL-22` has every milestone `null`, because a
 `Duplicated` Ticket has no due dates
 (`docs/features/tickets/ticket-deadlines.md`, Track Milestones). The `FIXED`
-Git track of `SNTL-26` keeps its Ticket open while its eligible Product is not
-released, and the track of `SNTL-30`, on a Ticket without a CVE, has its later
-milestones `null`, so the current phase of
+Git track of `SNTL-26` has every milestone `done`, its `qa` milestone through
+the shipped build of `Server 16.0`, and the track of `SNTL-30`, on a Ticket
+without a CVE, has its later milestones `null`, so the current phase of
 `SNTL-30` is `null` with due dates (Ticket Current Phase there).
 
 `SNTL-11` has 12 packages, more than ten besides its first, so that a client

@@ -2249,13 +2249,14 @@ contract is mandatory:
   field-level visibility, and authorization remain unchanged.
 - **Concrete mappings**: tests cover the selected unit, all successful
   terminal outcomes, all failed terminal outcomes, pre-scope exclusions, and
-  durable create/update effects documented by the owning specs for all 21
+  durable create/update effects documented by the owning specs for all 22
   registered fetchers: `sync_nvd_cves`, `sync_mitre_cves`,
   `sync_mitre_cnas`, `sync_redhat_cves`, `sync_smelt_products`,
   `sync_smelt_packages`, `sync_aimaas_lifecycle`,
   `sync_aimaas_thresholds`, `detect_ibs_track_releases`,
   `detect_ibs_product_releases`, `evaluate_lifecycle_transitions`,
-  `sync_ibs_requests`, `detect_git_track_releases`, `sync_cisa_kev`,
+  `sync_ibs_requests`, `detect_git_track_releases`,
+  `detect_git_product_releases`, `sync_cisa_kev`,
   `sync_epss_scores`,
   `sync_ghsa_advisories`, `sync_kernel_cves`, `sync_osv_advisories`,
   `sync_bugzilla_bugs`, `evaluate_failed_cve_sources`, and

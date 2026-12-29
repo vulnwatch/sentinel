@@ -442,8 +442,8 @@ user attribution because it creates no audit event.
 
 Records the release evidence of a `TicketPackageProduct` record, and its time
 when the evidence has one, when product release detection establishes that the
-fix reached the product (`ibs-product-release-detection.md`, Release
-Evidence).
+fix reached the product (`ibs-product-release-detection.md` and
+`git-product-release-detection.md`, Release Evidence).
 
 **Parameters**:
 
@@ -454,9 +454,9 @@ Evidence).
 | `package_id` | `UUID` | Yes | Declared parent TicketPackage |
 | `track_id` | `UUID` | Yes | Declared parent TicketPackageTrack |
 | `ticket_package_product_id` | `UUID` | Yes | TicketPackageProduct to modify |
-| `evidence` | `ProductReleaseEvidence` | Yes | `advisory`, `track_release`, `product_ga`, or `codestream_ga` |
-| `released_at` | `datetime \| None` | Yes | Timezone-aware UTC time of the evidence: the advisory issued time for `advisory`, the release request acceptance time for `track_release`; `None` for `product_ga` and `codestream_ga` |
-| `advisory_id` | `str \| None` | No | Advisory identifier (e.g., `SUSE-SU-2025:1234-1`); required for `advisory` and `None` otherwise |
+| `evidence` | `ProductReleaseEvidence` | Yes | `advisory`, `track_release`, `product_ga`, `codestream_ga`, or `shipped_build` |
+| `released_at` | `datetime \| None` | Yes | Timezone-aware UTC time of the evidence: the advisory issued time for `advisory`, the release request acceptance time for `track_release`; `None` for `product_ga`, `codestream_ga`, and `shipped_build` |
+| `advisory_id` | `str \| None` | No | Advisory identifier (e.g., `SUSE-SU-2025:1234-1`): the matching advisory for `advisory`, and the advisory that published the shipped build for `shipped_build`; required for both and `None` otherwise |
 | `release_request_number` | `int \| None` | No | Positive number of an IBS release request: the release that delivered the fix for `track_release`, and the release whose build the Product's pool ships for `product_ga`; required for both and `None` otherwise |
 | `ga_project` | `str \| None` | No | IBS GA project whose source contains the fix; required for `codestream_ga` and `None` otherwise |
 
@@ -464,9 +464,8 @@ Evidence).
 
 - The evidence arguments are coherent as the parameter table states:
   `released_at` is aware for `advisory` and `track_release` and `None` for
-  `product_ga` and `codestream_ga`, and exactly the context argument of the
-  evidence is set.
-  Otherwise raise `ValueError` before any database operation
+  `product_ga`, `codestream_ga`, and `shipped_build`, and exactly the context
+  argument of the evidence is set. Otherwise raise `ValueError` before any database operation
 - Parent ticket must be operable (`ensure_ticket_operable`) — release
   detection does NOT apply to non-operable tickets (Ignored or
   Duplicated)
@@ -490,7 +489,8 @@ Evidence).
    `released_at` to the provided value
 6. Create `TicketAuditEvent` (`product_released`, `user_id = NULL`)
    with `new_value` equal to the `released_at` timestamp in UTC ISO 8601
-   format, or `NULL` for `product_ga` and `codestream_ga`, and with the
+   format, or `NULL` for `product_ga`, `codestream_ga`, and `shipped_build`,
+   and with the
    event-time Product subject, `evidence`, and the context argument of the
    evidence in `detail`, as defined in `ticket-audit-log.md`
 7. Call `reconcile_ticket_status()`
@@ -504,14 +504,15 @@ the evidence and time of the later call.
 **Irreversibility**: once set, `release_evidence` and `released_at` cannot be
 cleared or modified, and a later kind of evidence never replaces an earlier
 one. The values record evidence that passed the complete validation contract
-of `ibs-product-release-detection.md` at observation time. A later advisory
+of `ibs-product-release-detection.md` or `git-product-release-detection.md` at
+observation time. A later advisory
 retraction, correction, or disappearance, a later release that removes the CVE
 reference, a repository or IBS failure, or a no-match does not reverse or
 replace that accepted factual observation. Soft-deletion remains an independent
 manual exclusion decision and is not a release-correction mechanism.
 
-**Callers**: IBS product release detection tasks, and the example dataset
-loader, which confirms a fictional release in place of that detection
+**Callers**: IBS and Git product release detection tasks, and the example
+dataset loader, which confirms a fictional release in place of that detection
 (`docs/features/platform/example-dataset.md`). `acting_user_id` is always
 `None`; auto-assignment does not apply.
 
@@ -2222,7 +2223,8 @@ transitions. The test must cover:
   atomically for each kind of evidence; local failure rolls back all three; and
   concurrent or repeated calls, with the same or another evidence, preserve the
   first committed evidence and time without another event or reconciliation;
-  a `product_ga` or `codestream_ga` recording with `released_at = NULL`
+  a `product_ga`, `codestream_ga`, or `shipped_build` recording with
+  `released_at = NULL`
   satisfies clause (b) of the Resolved gate and resolves the Ticket
 - **Delivery mutation composition**: verify every approved transition, an
   unchanged no-op, rejection of direct `PENDING → RELEASED` and every change

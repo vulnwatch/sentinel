@@ -275,20 +275,20 @@ The statuses are produced by the first matching rule:
 ### Observability of Later Phases
 
 `submission`, `um`, and `qa` are `null` when the Ticket has no CVE, because
-delivery and release evidence is established only for a CVE. `qa` is also
-`null` when the track `workflow_type` is `git`, because Sentinel has no Product
-release detection for Git tracks; adding one changes only this observability
-rule, not the persisted fields or the API schema. A `null` status therefore
-never reports as overdue a phase that Sentinel cannot observe.
-
-The `current_phase` of an actionable Git track is consequently `null` once its
-`um` phase is done or not applicable.
+delivery and release evidence is established only for a CVE. A `null` status
+therefore never reports as overdue a phase that Sentinel cannot observe. Every
+later phase is observable for both workflows: the `qa` phase of a Git track is
+observed through the release evidence of
+`docs/features/packages/git-product-release-detection.md`.
 
 One exception is accepted. When every source of a Git track is unobservable
 (`docs/features/packages/git-track-release-detection.md`, Source Results), or
 while `detect_git_track_releases` is disabled or fails, no persisted value shows
 that Sentinel does not observe the track. Its `submission` and `um` phases are
-then reported like those of a track without a submission.
+then reported like those of a track without a submission. Likewise, while
+`detect_git_product_releases` is disabled or fails, or for a Product whose fix
+no evidence of that specification can show (Accepted Limitations there), the
+`qa` phase is reported like that of a track whose Products are not released.
 
 ### Applicability of Later Phases
 
@@ -613,7 +613,6 @@ def resolve_track_milestones(
     *,
     due_dates: DueDates | None,
     ticket_has_cve: bool,
-    workflow_type: WorkflowType,
     track_status: PackageStatus,
     track_actionable: bool,
     has_actionable_eligible_product: bool,
@@ -629,7 +628,8 @@ def resolve_track_milestones(
 `has_actionable_eligible_product` is true. `has_um_evidence` states whether the
 RR or codestream pull request evidence of `um` in [Completion
 Evidence](#completion-evidence) exists. Returns the four member statuses and
-`current_phase` under [Track Milestones](#track-milestones).
+`current_phase` under [Track Milestones](#track-milestones). The rules are the
+same for both workflows, so the function takes no workflow type.
 `evaluation_instant` must be timezone-aware; a naive value raises `ValueError`.
 `TrackMilestones` is a service-internal typed value.
 
@@ -732,15 +732,18 @@ Tests MUST cover:
    `Ignored` and `Duplicated`, and their reappearance after manual-zone exit.
 5. Every milestone rule: non-actionable tracks (excluded and all-EOL) with
    every member `not_applicable`; `null` later phases for CVE-less Tickets, and
-   a `null` `qa` with observable `submission` and `um` for Git tracks;
+   an observable `qa` for Git tracks, done with the release evidence of every
+   actionable eligible Product and completing `submission` and `um` through
+   monotonicity;
    applicability for `ANALYSIS`, `AFFECTED`, and `FIXED` with and without an
    actionable eligible Product; `not_applicable` for `NOT_AFFECTED` and
    `WONT_FIX`; each completion evidence, including every RR state (`new`,
    `review`, `accepted` versus `declined`, `revoked`, `superseded`, `deleted`),
    an uncorrelated RR, SR-only evidence, a Git track with a codestream pull
    request in every state and with only a package pull request, and `qa`
-   completion for each `release_evidence` value, including `product_ga` and
-   `codestream_ga` with `released_at = NULL`, in both the SQL and pure paths;
+   completion for each `release_evidence` value, including `product_ga`,
+   `codestream_ga`, and `shipped_build` with `released_at = NULL`, in both the
+   SQL and pure paths;
    monotonic completion including `triage` on an `ANALYSIS` track; the `due_at
    < evaluation_instant` boundary (equal instant is `pending`).
 6. Every `current_phase` outcome, including `null` reached before a pending
@@ -838,6 +841,8 @@ Tests MUST cover:
   request states
 - `docs/features/packages/git-track-release-detection.md` — pull requests of
   Git tracks and their states
+- `docs/features/packages/git-product-release-detection.md` — release
+  evidence of the Products of Git tracks
 - `docs/features/packages/maintainer.md` — maintainer workbench fields and
   sorting
 - `docs/features/tickets/ticket-priority.md` — informational priority and its

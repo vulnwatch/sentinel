@@ -187,7 +187,11 @@ associations alike, and its Product GA evidence reads the `primary.xml` of the
 `SUSE:Products:` pool repositories among them. See
 `ibs-product-release-detection.md` for deterministic ordering and why the
 detector does not narrow these associations through the per-package SMELT
-maintained-package endpoint.
+maintained-package endpoint. The Products of Git tracks publish both their
+advisories and their packages in their `SUSE:Products:` repositories; Git
+Product release detection reads both from current and retained historical
+associations (`git-product-release-detection.md`, Product
+Repositories).
 
 See `docs/data-model.md` for the full column listing.
 
