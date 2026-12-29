@@ -419,8 +419,8 @@ upstream, a risk that Sentinel accepts.
 
 A consumer that decodes a compressed payload itself requests
 `Accept-Encoding: identity` and rejects any declared coding before reading the
-body, as its owning specification defines (for example the IBS Product release
-detector, `docs/features/packages/ibs-product-release-detection.md`).
+body, as its owning specification defines (for example the Product repository
+downloads, `docs/features/integrations/product-repository-downloads.md`).
 
 #### Proxy Configuration
 
@@ -520,17 +520,18 @@ handling and permitted destinations in their owning specification. The default
 remains fail-closed because same-origin and cross-origin redirects can both
 change the request's security assumptions.
 
-**IBS Product-repodata exception**: the Product release detector does not
-enable automatic redirect following. It may manually inspect and follow at
-most one HTTP 302 repository-artifact redirect from a request constructed from
-the validated `IBS_DOWNLOAD_BASE_URL` when the target is HTTPS, has exact host
-`dist.suse.de`, has no explicit port, preserves the complete expected path, and
-contains no user information, query, fragment, or traversal. A second redirect,
-downgrade, different host/port/path, or malformed location fails the repository.
+**IBS Product-repodata exception**: the Product repository downloads do not
+enable automatic redirect following. A consumer of them may manually inspect
+and follow at most one HTTP 302 repository-artifact redirect from a request
+constructed from the validated `IBS_DOWNLOAD_BASE_URL` when the target is
+HTTPS, has exact host `dist.suse.de`, has no explicit port, preserves the
+complete expected path, and contains no user information, query, fragment, or
+traversal. A second redirect, downgrade, different host/port/path, or
+malformed location fails the repository examination.
 These requests are anonymous; no `Authorization` header or IBS credential is
 sent or forwarded. This narrow exception is owned by
-`docs/features/packages/ibs-product-release-detection.md` and does not alter
-redirect behavior for another integration.
+`docs/features/integrations/product-repository-downloads.md` and does not
+alter redirect behavior for another integration.
 
 ### Non-Fetcher Components
 
@@ -744,6 +745,9 @@ by each component and documented in its respective spec.
   retry policy, batch error handling
 - `docs/features/tickets/cve-service.md` — `fetch_single_cve` orchestrator
 - `docs/features/integrations/ibs-integration.md` — IBSClient usage
+- `docs/features/integrations/product-repository-downloads.md` — anonymous
+  Product repository downloads, their content coding, and their redirect
+  exception
 - `docs/features/integrations/ibs-rabbitmq-integration.md` — AMQP TLS
   configuration
 - `docs/features/integrations/bugzilla-needinfo-count.md` — the Bugzilla

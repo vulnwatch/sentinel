@@ -4,9 +4,9 @@ The request, redirect, representation, and bounded-download machinery
 shared by the update repositories of the advisory evidence
 (`ibs_product_download`) and the pool repositories of the Product GA
 evidence (`ibs_product_pool`), implementing
-docs/features/packages/ibs-product-release-detection.md:
+docs/features/integrations/product-repository-downloads.md:
 
-- Download Origin and Repository Paths: anonymous requests; no
+- Download Origin: anonymous requests; no
   credential, `Authorization` header, cookie, default header, or query
   parameter of the caller's client is sent;
 - HTTP and Redirect Contract: `Accept-Encoding: identity`, no declared
@@ -16,8 +16,9 @@ docs/features/packages/ibs-product-release-detection.md:
 - Resource and XML Safety: the `repomd.xml` transfer limit, the
   `Content-Length` rules, and the bounded, checksummed, single-member gzip
   decompression of an artifact (`ArtifactStream`) feeding a parser;
-- Fetcher: Request Delay: every request, a redirect included, first waits
-  on the caller's spacing state.
+- docs/features/packages/ibs-product-release-detection.md, Fetcher:
+  Request Delay: every request, a redirect included, first waits on the
+  caller's spacing state.
 
 No function performs database, Redis, or filesystem access. Only the
 specified failure classes become `RepositoryDataError`; cancellation,

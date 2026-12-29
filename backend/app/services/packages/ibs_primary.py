@@ -1,11 +1,12 @@
 """Incremental validation of a pool repository's `primary.xml`.
 
-Implements docs/features/packages/ibs-product-release-detection.md:
+Implements docs/features/integrations/product-repository-downloads.md:
 
-- Product GA Evidence > Pool Examination, Document: the pool contents, the
-  set of source RPM file names that the binary packages of the pool were
-  built from;
-- the pool primary rows of Resource and XML Safety (depth, total elements,
+- Primary Document: the set of source RPM file names that the binary
+  packages of the repository were built from, the pool contents of
+  docs/features/packages/ibs-product-release-detection.md (Product GA
+  Evidence > Pool Examination);
+- the primary rows of Resource and XML Safety (depth, total elements,
   `package` elements in the `common` namespace).
 
 The parser receives the decompressed document in chunks and keeps only the

@@ -4,7 +4,7 @@ The files under `backend/tests/fixtures/ibs_download/` were captured
 anonymously and read-only from the default `IBS_DOWNLOAD_BASE_URL`
 (`https://download.suse.de/ibs`) on 2026-10-12
 (docs/conventions.md, External Integration Contract Verification;
-docs/features/packages/ibs-product-release-detection.md, External Contract
+docs/features/integrations/product-repository-downloads.md, External Contract
 Verification Status):
 
 - `repomd_<family>.xml` are complete `repodata/repomd.xml` documents

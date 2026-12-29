@@ -3,23 +3,27 @@
 Implements docs/features/packages/ibs-product-release-detection.md for one
 detector invocation, without any database, Redis, or filesystem access:
 
-- Download Origin and Repository Paths: anonymous requests rooted at the
-  validated `IBS_DOWNLOAD_BASE_URL`, built from qualified repository
-  names and validated artifact locations (`ibs_repodata`);
+- Repository Paths, and Download Origin of
+  docs/features/integrations/product-repository-downloads.md: anonymous
+  requests rooted at the validated `IBS_DOWNLOAD_BASE_URL`, built from
+  qualified repository names and validated artifact locations
+  (`ibs_repodata`);
 - Repository Traversal: current associations first, retained historical
   associations only after every current one completed without a match,
   deterministic order, and the stop rules of the outcome table; for a
   multi-track occurrence, the candidate advisories of every repository
   instead of the first match, which the IBS stage attributes to a
   codestream (Advisory Attribution);
-- HTTP and Redirect Contract: `Accept-Encoding: identity`, no declared
+- HTTP and Redirect Contract (product-repository-downloads.md):
+  `Accept-Encoding: identity`, no declared
   content coding, media types, and at most one manually validated 302 of
   the updateinfo artifact to
   `dist.suse.de` with an identical path (`repomd.xml` is never
   redirected); no credential, `Authorization` header, or cookie is sent
   on any request (the shared machinery of `ibs_repository_http`);
 - Repomd Contract, Resource and XML Safety, Snapshot Consistency, and
-  Updateinfo and Advisory Validation: streamed, bounded, checksummed, and
+  Updateinfo Document (product-repository-downloads.md), and Repository
+  Examination and Advisory Validation: streamed, bounded, checksummed, and
   completely parsed snapshots (`ibs_repository_http`, `ibs_updateinfo`);
 - Reconciliation Boundary: each repository is examined at most once per
   invocation and its result reused for every dependent occurrence;

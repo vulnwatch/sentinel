@@ -3,9 +3,13 @@
 Implements docs/features/packages/ibs-product-release-detection.md:
 
 - Source Authority conditions 2-6;
-- Updateinfo and Advisory Validation (with Issued time);
+- Advisory Validation (with Issued time);
 - Exact Source-Package Match, and the source RPM file names that Advisory
   Attribution compares;
+
+and docs/features/integrations/product-repository-downloads.md:
+
+- Updateinfo Document (with Issued time and Source package entries);
 - the updateinfo rows of Resource and XML Safety (depth, total elements,
   `update` and `package` element counts).
 

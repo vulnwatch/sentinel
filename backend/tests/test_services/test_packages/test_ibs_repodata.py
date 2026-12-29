@@ -1,19 +1,20 @@
 """Tests for IBS Product repository names, paths, and `repomd.xml`.
 
 Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Download Origin and Repository Paths > Repository qualification and URL
-construction, Artifact location; Repository Traversal ordering within one
-tier; Repomd Contract with Checksums; the `repomd.xml` and size rows of
-Resource and XML Safety; Snapshot Consistency step 4, the updateinfo
-identity tuple) and docs/conventions.md (External String Admissibility:
-an inadmissible character in `repomd.xml` is an XML failure of the whole
-document).
+(Repository Paths > Repository qualification and URL construction;
+Repository Traversal ordering within one tier),
+docs/features/integrations/product-repository-downloads.md (Download
+Origin > Repository root and Artifact location; Repomd Contract with
+Checksums; the `repomd.xml` and size rows of Resource and XML Safety;
+Snapshot Consistency step 4, the updateinfo identity tuple), and
+docs/conventions.md (External String Admissibility: an inadmissible
+character in `repomd.xml` is an XML failure of the whole document).
 
 The pool tests cover Product GA Evidence > Pool Repositories
 (`SUSE:Products:` qualification, the `/product` root, the shared tier
 order) and Pool Examination, Metadata (exactly one `primary` entry, a
 non-gzip location that ships nothing without validating the other
-fields, and the pool primary size limits).
+fields, and the primary size limits).
 
 Every function under test is pure: the live `repomd.xml` captures from
 `tests/support/ibs_download.py` and synthetic documents are parsed

@@ -1,24 +1,27 @@
 """IBS Product repository names, paths, and `repomd.xml` validation.
 
 Pure functions of the IBS Product repository download boundary
-(docs/features/packages/ibs-product-release-detection.md):
+(docs/features/packages/ibs-product-release-detection.md, and the rules of
+docs/features/integrations/product-repository-downloads.md):
 
-- Download Origin and Repository Paths > Repository qualification and URL
-  construction: which retained `ProductRepository.repo_name` values are
-  requested, and the URL built from their validated segments;
+- Repository Paths > Repository qualification and URL construction: which
+  retained `ProductRepository.repo_name` values are requested, and the URL
+  built from their validated segments (Download Origin > Repository root);
 - Product GA Evidence > Pool Repositories: the same rules for the
   `SUSE:Products:` pool names and their `/product` roots;
 - Repository Traversal: the deterministic order within one tier;
-- Download Origin and Repository Paths > Artifact location: validation of
-  the updateinfo and pool primary `location/@href`;
+- Download Origin > Artifact location: validation of the updateinfo and
+  pool primary `location/@href`;
 - Repomd Contract (with Checksums) and the `repomd.xml` rows of Resource
   and XML Safety: the updateinfo identity tuple of a complete document,
-  and (Product GA Evidence > Pool Examination, Metadata and Snapshot) the
-  identity tuple of the pool `primary` entry under the pool primary limits.
+  and (Product GA Evidence > Pool Examination, Metadata, and Snapshot
+  Consistency) the identity tuple of the pool `primary` entry under the
+  primary limits.
 
 `RepositoryDataError` carries the bounded failure category shared by the
-whole boundary (Irreversibility, Audit, and Observability:
-`reason_category`). No function performs I/O.
+whole boundary (product-repository-downloads.md, Examination Outcomes; the
+`reason_category` of Irreversibility, Audit, and Observability). No function
+performs I/O.
 """
 
 from __future__ import annotations
@@ -74,7 +77,7 @@ REPOMD_MAX_ELEMENTS: Final = 10_000
 UPDATEINFO_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
 UPDATEINFO_MAX_OPEN_BYTES: Final = 256 * 1024 * 1024
 UPDATEINFO_MAX_RATIO: Final = 100
-# The pool primary rows are separate rows of the specification; their values
+# The primary rows are separate rows of the specification; their values
 # equal the updateinfo rows (32 MiB, 256 MiB) and the shared 100:1 ratio.
 POOL_PRIMARY_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
 POOL_PRIMARY_MAX_OPEN_BYTES: Final = 256 * 1024 * 1024

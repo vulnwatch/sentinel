@@ -56,7 +56,7 @@ Applicability and Convergence).
   detection does not send IBS API credentials, an `Authorization` header, or
   another credential to the download front door or its permitted redirect
   target. Its complete validation, path, and redirect contract is defined in
-  `docs/features/packages/ibs-product-release-detection.md`.
+  `docs/features/integrations/product-repository-downloads.md`.
 
 #### IBS API Credentials
 
@@ -1636,30 +1636,17 @@ the following overrides:
 anonymous GET requests rooted at `IBS_DOWNLOAD_BASE_URL`; these downloads
 never use `IBSClient`. For its advisory attribution and its track release,
 Product GA, and codestream GA evidence, the detector uses a separate
-`IBSClient` instance and the API operations above. It requests and validates:
+`IBSClient` instance and the API operations above. It reads the `updateinfo`
+document of update repositories and, for the Product GA evidence, the
+`primary` document of pool repositories (`SUSE:Products:`). The download
+boundary exposes complete, non-match, and bounded failure outcomes to the
+detector; it does not mutate local state.
 
-- `repodata/repomd.xml` of an update repository: exact repomd namespace, one
-  optional updateinfo data entry, artifact location, compressed/open checksums
-  and sizes, and metadata timestamp;
-- the selected `updateinfo.xml.gz`: one bounded gzip member containing the
-  complete no-namespace `updates` document, stable security advisory fields,
-  exact CVE references, issued Unix seconds, and validated `src`/`nosrc` package
-  entries; and
-- for a pool repository (`SUSE:Products:`) of the Product GA evidence, its
-  `repodata/repomd.xml` with one primary data entry, and the selected
-  `primary.xml.gz`: one bounded gzip member containing the complete `metadata`
-  document of the `common` namespace and the source RPM file name of every
-  binary package.
-
-The download boundary exposes successful non-match, validated snapshot, and
-bounded failure outcomes to the detector; it does not mutate local state. HTTP
-404 for `repomd.xml`, and valid metadata of an update repository without
-updateinfo, are successful non-matches. Transport/HTTP, path/redirect,
-checksum/size, decompression, snapshot-consistency, and XML/advisory failures
-remain distinguishable bounded failure categories. The owning Product
-detector specification defines every field, resource limit, path constraint,
-redirect rule, retry effect, and mutation consequence; this integration
-overview does not redefine them.
+`docs/features/integrations/product-repository-downloads.md` defines every
+field, resource limit, path constraint, redirect rule, and failure category of
+these downloads, and `docs/features/packages/ibs-product-release-detection.md`
+which repositories are read, what an outcome means, the retry effect, and
+every mutation consequence; this integration overview does not redefine them.
 
 **Retry safety for POST operations**: IBSClient's source-diff `cmd=diff` POST
 operations (`get_diff_issues()` and `get_request_action_diff()`) are

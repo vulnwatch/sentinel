@@ -708,8 +708,9 @@ not prove that the Product lacks the fix. Observation remains visible through
 the package-tree row's `updated_at` and the `product_released` audit event's
 `created_at`. Irreversibility is defined by `package-service.md`
 (`record_product_release()`). See `ibs-product-release-detection.md` for the
-complete evidence, repository, integrity, resource-safety, IBS, and
-concurrency rules.
+complete evidence, repository, IBS, and concurrency rules, and
+`../integrations/product-repository-downloads.md` for the integrity and
+resource-safety rules of the repository downloads.
 
 The migration that adds `release_evidence` sets it to `advisory` on every
 existing row whose `released_at` is set, before it adds the coherence CHECK

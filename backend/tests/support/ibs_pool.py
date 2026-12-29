@@ -5,7 +5,8 @@ anonymously and read-only from the default `IBS_DOWNLOAD_BASE_URL`
 (`https://download.suse.de/ibs`) on 2026-12-16 (docs/conventions.md,
 External Integration Contract Verification;
 docs/features/packages/ibs-product-release-detection.md, Product GA
-Evidence and External Contract Verification Status). Provenance is in the
+Evidence; docs/features/integrations/product-repository-downloads.md,
+External Contract Verification Status). Provenance is in the
 `pools` section of `responses.json`:
 
 - `repomd_pool_gzip.xml`, `repomd_pool_zstd.xml`, and

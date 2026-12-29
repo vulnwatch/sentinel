@@ -2,7 +2,8 @@
 repository download boundary.
 
 Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Source Authority; Repository qualification and URL construction;
+(Source Authority; Repository Paths > Repository qualification and URL
+construction;
 Repository Traversal: tiers, deterministic order, outcome table, and stop
 rules; Issued time: earliest matching advisory in the first matching
 repository with the advisory-ID tiebreak; Exact Source-Package Match;

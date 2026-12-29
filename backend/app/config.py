@@ -318,8 +318,8 @@ class Settings(BaseSettings):
     def _validate_ibs_download_base_url(cls, value: str) -> str:
         """Validate and canonicalize IBS_DOWNLOAD_BASE_URL at startup.
 
-        See docs/features/packages/ibs-product-release-detection.md
-        (Download Origin and Repository Paths).
+        See docs/features/integrations/product-repository-downloads.md
+        (Download Origin > `IBS_DOWNLOAD_BASE_URL`).
         """
         prefix = "Invalid IBS_DOWNLOAD_BASE_URL"
 

@@ -1,9 +1,10 @@
 """Contract tests for the anonymous IBS Product repository data.
 
-Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Download Origin and Repository Paths, HTTP and Redirect Contract, Repomd
-Contract, Resource and XML Safety, Updateinfo and Advisory Validation,
-Exact Source-Package Match, External Contract Verification Status),
+Contract under test: docs/features/integrations/product-repository-downloads.md
+(Download Origin, HTTP and Redirect Contract, Repomd Contract, Resource and
+XML Safety, Updateinfo Document, External Contract Verification Status) and
+docs/features/packages/ibs-product-release-detection.md (Repository Paths,
+Advisory Validation, Exact Source-Package Match),
 verified against the sanitized live captures described in
 `tests/support/ibs_download.py` (docs/conventions.md, External Integration
 Contract Verification). Every consumed field is asserted for name,

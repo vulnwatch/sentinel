@@ -973,7 +973,7 @@ def is_source_rpm_name(value: str) -> bool:
     """Whether `value` is a source RPM file name of ibs-integration.md
     (Build Result Source Packages): 1 to 255 ASCII characters fully
     matching the source RPM pattern. The pool primary parser applies the
-    same definition (ibs-product-release-detection.md, Pool Examination)."""
+    same definition (product-repository-downloads.md, Primary Document)."""
     return (
         len(value) <= _MAX_SOURCE_RPM
         and value.isascii()

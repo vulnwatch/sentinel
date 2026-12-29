@@ -1,9 +1,11 @@
 """Contract tests for the anonymous IBS pool repository data.
 
 Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Product GA Evidence > Pool Repositories and Pool Examination; HTTP and
-Redirect Contract; Repomd Contract with Checksums; Resource and XML Safety,
-pool primary rows; External Contract Verification Status, 2026-12-16),
+(Product GA Evidence > Pool Repositories and Pool Examination) and
+docs/features/integrations/product-repository-downloads.md
+(HTTP and Redirect Contract; Repomd Contract with Checksums; Resource and
+XML Safety, primary rows; Primary Document; External Contract Verification
+Status, 2026-12-16),
 verified against the sanitized live captures described in
 `tests/support/ibs_pool.py` (docs/conventions.md, External Integration
 Contract Verification). Every consumed field is asserted for name,
