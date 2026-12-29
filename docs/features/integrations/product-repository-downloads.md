@@ -193,15 +193,14 @@ The accepted artifact compressions are:
 
 | Compression | Location suffix | Base media types | Magic bytes | Representation |
 |---|---|---|---|---|
-| gzip | `.gz` | `application/gzip`, `application/x-gzip` | `1f 8b` | Exactly one complete gzip member with a valid header, trailer, CRC, and ISIZE |
+| gzip | Any other | `application/gzip`, `application/x-gzip` | `1f 8b` | Exactly one complete gzip member with a valid header, trailer, CRC, and ISIZE |
 | zstd | `.zst` | `application/zstd`, `application/x-download`, `text/xml` | `28 b5 2f fd` | Exactly one complete Zstandard frame (RFC 8878) without a dictionary ID and within the Zstandard window size limit ([Resource and XML Safety](#resource-and-xml-safety)). A frame content size, when the frame declares one, equals the repomd open size, and a frame content checksum, when present, is verified |
 
-The suffix of the last segment of the validated artifact location selects the
-row. A location with another suffix fails the examination as a content-type
-failure, unless the consumer decides from the location alone ([Repomd
-Contract](#repomd-contract)). The base media type and the magic bytes of the
-response must both belong to the selected row; otherwise the examination fails
-as a content-type failure. The media type never selects the row: the download
+The validated artifact location selects the row: a last segment ending in
+`.zst` selects zstd, and every other location selects gzip, as before zstd was
+accepted. The base media type and the magic bytes of the response must both
+belong to the selected row; otherwise the examination fails as a content-type
+failure. The media type never selects the row: the download
 front door serves a small zstd artifact itself with a generic media type, and
 only its redirect target answers `application/zstd`. Magic bytes, sizes,
 checksums, and the complete parse still validate the artifact.
@@ -216,9 +215,9 @@ must reach end of stream and consume all compressed bytes. A second gzip
 member, a second or skippable zstd frame, and any trailing data, including
 zero padding, fail the examination. Truncation or an interrupted stream never
 yields a result. A violation of a representation rule is a `gzip` or `zstd`
-failure, the category of the selected row; a decompressed size or checksum
-that differs from the repomd declaration remains a size or checksum failure,
-and an oversized window a resource-limit failure.
+failure, the category of the selected row; a declared frame content size, or
+a decompressed size or checksum, that differs from the repomd declaration is a
+size or checksum failure, and an oversized window a resource-limit failure.
 
 ## Resource and XML Safety
 
@@ -428,10 +427,10 @@ Implementation tests of the readers must cover:
   declared content coding, media type, magic, gzip CRC, truncation,
   concatenated members, trailing bytes, ratio overflow, DTD/entity,
   depth/count overflow, parser finalization, and interrupted body;
-- the compression row selected by the location suffix: a `.gz` and a `.zst`
-  artifact with each accepted media type, a suffix of neither row, a media type
-  or magic bytes of the other row, and an artifact whose media type alone
-  would suggest another compression;
+- the compression row selected by the location: a `.gz` and a `.zst`
+  artifact with each accepted media type, a location with another suffix read
+  as gzip, a media type or magic bytes of the other row, and an artifact whose
+  media type alone would suggest another compression;
 - Zstandard frames: one frame with and without a declared content size and a
   content checksum, a declared content size that differs from the open size, a
   wrong content checksum, a dictionary ID, a window size over the limit, also

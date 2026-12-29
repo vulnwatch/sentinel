@@ -123,7 +123,8 @@ Delivery progress is tracked independently from affectedness:
   an `updateinfo.xml` advisory, a track release that reached the product's
   repositories, a release build that the product's GA pool ships, the
   codestream's GA project, or, for a Git track, a build that the product's
-  repositories ship and that an advisory of the track published after the fix
+  repositories ship and that an advisory of the track published no earlier
+  than the first advisory of the fix
 
 The `delivery_status` is persisted as a column (not computed from request-action
 joins at query time) because request reconciliation, presentation, and anomaly

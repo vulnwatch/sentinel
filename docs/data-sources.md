@@ -534,9 +534,9 @@ that a Product's GA pool ships, or the codestream's GA project.
   bounded `repomd.xml` integrity metadata, gzip- or zstd-compressed
   `updateinfo` stable security advisories with exact CVE, issued-time, and
   `src`/`nosrc` source-package fields, and the source RPM file names of the
-  `primary.xml.gz` of Product pool repositories, and, through the API, project
-  metadata, codestream source history, the accepted release requests of a
-  package into a codestream, and the source RPMs of their release packages'
+  `primary` documents of Product pool repositories, and, through the API,
+  project metadata, codestream source history, the accepted release requests of
+  a package into a codestream, and the source RPMs of their release packages'
   builds, which also attribute an advisory to a codestream when a Product ships
   a package from several codestreams
 - **Product channel projects**:

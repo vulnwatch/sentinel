@@ -664,7 +664,7 @@ flowchart LR
         GPR_PERIODIC["detect_git_product_releases<br/>(daily 04:30 UTC)"]
         GPR_UINFO["Product repositories:<br/>validate repomd + updateinfo"]
         GPR_MATCH["Stable security advisory<br/>+ exact CVE/source package"]
-        GPR_BUILD["No advisory: Product primary<br/>ships a build that a track<br/>advisory published after the fix"]
+        GPR_BUILD["No advisory: Product primary<br/>ships a build that a track<br/>advisory published no earlier<br/>than the first advisory of the fix"]
         GPR_PKG_SVC["package_service<br/>atomic mutation + audit"]
         GPR_REL["Product release_evidence set<br/>(advisory, shipped_build)"]
 

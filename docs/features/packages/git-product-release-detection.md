@@ -230,8 +230,8 @@ Product is examined only when at least one of its occurrences reaches step 2.
 ### Cost
 
 One run examines the `updateinfo` of every repository of every Product with an
-occurrence in scope and of their sibling Products, and the `primary` of the
-repositories of every Product with an occurrence that reaches step 2. On
+occurrence in scope and of their sibling Products, and up to every `primary` of
+the repositories of each Product with an occurrence that reaches step 2. On
 2026-12-29 an updateinfo artifact of these Products had at most 1.9 MB
 compressed, and a primary at most 7.9 MB compressed and 292 MB open
 (`../integrations/product-repository-downloads.md`, External Contract
@@ -271,7 +271,10 @@ completes without evidence is examined again on every run.
   evidence is irreversible. It can resolve the Ticket automatically. An
   analyst who finds the fix missing returns the track to `AFFECTED`, which
   reopens the Ticket through its gates while the Product stays actionable and
-  eligible.
+  eligible. Because the evidence stays recorded, it satisfies the gate again
+  once the track becomes `FIXED`; to make the Ticket wait for a real
+  publication to that Product, the analyst also excludes the Product or
+  overrides its eligibility.
 - **Retraction.** A retracted or otherwise non-stable advisory does not
   establish a new release, and recorded evidence is never cleared. No
   retraction was observed in the Git codestreams
