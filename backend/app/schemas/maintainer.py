@@ -32,8 +32,9 @@ class MaintainerWorkItem(BaseModel):
     workbench owner, the caller or the user whose workbench the caller reads.
 
     The submission phase is the maintainer's share of the remediation SLA:
-    the maintainer prepares the fix and submits it to IBS (submission
-    request, SR). A submission milestone `pending` is unrelated to
+    the maintainer prepares the fix and submits it: a submission request
+    (SR) in IBS, or a pull request that carries the fix for a Git track. A
+    submission milestone `pending` is unrelated to
     `delivery_status = pending`.
     """
 
