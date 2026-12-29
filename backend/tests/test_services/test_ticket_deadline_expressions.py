@@ -447,16 +447,18 @@ class TestSharedMatrixStructure:
             for c in cases
         )
         assert {c.workflow_type for c in cases if c.pull_requests} == set(WorkflowType)
-        # `qa` completion for each `release_evidence` value, on both
-        # workflows (ticket-deadlines.md, Testing Requirement 5).
-        released = [
+        # `qa` completion for each `release_evidence` value, and a completed
+        # `qa` of each workflow (ticket-deadlines.md, Testing Requirement 5):
+        # only cases whose expected `qa` is `done` count.
+        completing = [
             (c.workflow_type, p.evidence)
             for c in cases
+            if c.expected_statuses[3] is MilestoneStatus.DONE
             for p in c.products
             if p.released and p.eligible and not p.excluded and not p.eol
         ]
-        assert {evidence for _, evidence in released} == set(ProductReleaseEvidence)
-        assert {workflow for workflow, _ in released} == set(WorkflowType)
+        assert {e for _, e in completing} == set(ProductReleaseEvidence)
+        assert {w for w, _ in completing} == set(WorkflowType)
         assert any(c.package_excluded for c in cases)
         assert any(c.track_excluded for c in cases)
         assert any(c.products and all(p.eol for p in c.products) for c in cases)

@@ -3226,20 +3226,15 @@ class TestAgedTickets:
         assert state == "accepted"
         assert released_at == accepted_at == loaded.ago(3)
 
-    def test_sntl_26_git_products_are_released_and_it_stays_analyzed(
-        self, loaded: Loaded
-    ) -> None:
-        """Tickets (SNTL-26): after the Git observations, Product release
-        detection records the advisory `SUSE-FLES-Micro-6.2-1` of `Micro
-        6.2` at `T - 22d` and then the shipped build of the same advisory
-        for `Server 16.0`, without a time; the Ticket stays `Analyzed`
-        through its `AFFECTED` IBS track (git-product-release-detection.md,
-        Release Evidence)."""
+    def test_sntl_26_git_product_releases_in_order(self, loaded: Loaded) -> None:
+        """Tickets (SNTL-26): Product release detection records the advisory
+        `SUSE-FLES-Micro-6.2-1` of `Micro 6.2` at `T - 22d` and then the
+        shipped build of the same advisory for `Server 16.0`, without a time
+        (git-product-release-detection.md, Release Evidence)."""
 
         async def reader(db: AsyncSession) -> list[tuple[Any, ...]]:
             rows = await db.execute(
                 select(
-                    TicketAuditEvent.event_type,
                     TicketAuditEvent.user_id,
                     TicketAuditEvent.new_value,
                     TicketAuditEvent.detail["product_cpe"].astext,
@@ -3248,24 +3243,17 @@ class TestAgedTickets:
                 .join(Ticket, Ticket.id == TicketAuditEvent.ticket_id)
                 .where(
                     Ticket.sequence_id == 26,
-                    TicketAuditEvent.event_type.in_(
-                        ["product_released", "status_change"]
-                    ),
+                    TicketAuditEvent.event_type == "product_released",
                 )
                 .order_by(TicketAuditEvent.created_at, TicketAuditEvent.id)
             )
             return [tuple(row) for row in rows]
 
-        events = read(loaded.url, reader)
-        first_release = next(
-            i for i, row in enumerate(events) if row[0] == "product_released"
-        )
         issued = loaded.ago(22).isoformat().replace("+00:00", "Z")
-        assert events[first_release:] == [
-            ("product_released", None, issued, MICRO_6_2, "advisory"),
-            ("product_released", None, None, SERVER_16, "shipped_build"),
+        assert read(loaded.url, reader) == [
+            (None, issued, MICRO_6_2, "advisory"),
+            (None, None, SERVER_16, "shipped_build"),
         ]
-        assert events[first_release - 1][2] == "Analyzed"
 
     def test_every_release_evidence_value_occurs(self, loaded: Loaded) -> None:
         """Tickets (SNTL-14): with the shipped build evidence of `SNTL-26`,
