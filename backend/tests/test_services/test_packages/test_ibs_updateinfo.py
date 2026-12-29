@@ -162,7 +162,7 @@ def _advisory(snapshot: UpdateinfoSnapshot, advisory_id: str) -> SecurityAdvisor
 
 
 def _fixture_snapshot(name: str) -> UpdateinfoSnapshot:
-    identity = parse_repomd(load_repomd_fixture(name))
+    identity = parse_repomd(load_repomd_fixture(name), "updateinfo")
     assert identity is not None
     return _parse(load_updateinfo_fixture(name), metadata_timestamp=identity.timestamp)
 
@@ -429,7 +429,7 @@ def test_feed_byte_by_byte_equals_one_shot() -> None:
 
 @pytest.mark.parametrize("name", UPDATEINFO_FIXTURES)
 def test_feed_live_fixture_in_small_chunks_equals_one_shot(name: str) -> None:
-    identity = parse_repomd(load_repomd_fixture(name))
+    identity = parse_repomd(load_repomd_fixture(name), "updateinfo")
     assert identity is not None
     document = load_updateinfo_fixture(name)
     parser = UpdateinfoParser(metadata_timestamp=identity.timestamp)

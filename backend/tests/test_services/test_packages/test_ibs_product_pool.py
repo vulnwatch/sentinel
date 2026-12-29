@@ -53,9 +53,9 @@ from app.services.packages.ibs_product_pool import (
     pool_order,
 )
 from app.services.packages.ibs_repodata import (
-    POOL_PRIMARY_MAX_COMPRESSED_BYTES,
-    POOL_PRIMARY_MAX_OPEN_BYTES,
-    POOL_PRIMARY_MAX_RATIO,
+    PRIMARY_MAX_COMPRESSED_BYTES,
+    PRIMARY_MAX_OPEN_BYTES,
+    PRIMARY_MAX_RATIO,
     REPOMD_MAX_BYTES,
     RepositoryFailureCategory,
 )
@@ -259,8 +259,8 @@ class TestExamination:
         assert await _one(server) == CONTENTS
         assert REDIRECT_HOST not in _hosts(server)
 
-    @pytest.mark.parametrize("checksum_type", ["sha256", "sha"])
-    async def test_both_checksum_algorithms_are_accepted(
+    @pytest.mark.parametrize("checksum_type", ["sha512", "sha256", "sha"])
+    async def test_every_checksum_algorithm_is_accepted(
         self, checksum_type: str
     ) -> None:
         assert await _one(_server(_item(checksum_type=checksum_type))) == CONTENTS
@@ -605,7 +605,7 @@ class TestSizes:
         item = _item()
         server = _server(item)
         body = StreamedBody([item.compressed])
-        headers = [("Content-Length", str(POOL_PRIMARY_MAX_COMPRESSED_BYTES + 1))]
+        headers = [("Content-Length", str(PRIMARY_MAX_COMPRESSED_BYTES + 1))]
         server.script(
             _dist_url(server, item), _stream(body, "application/x-gzip", headers)
         )
@@ -659,20 +659,20 @@ class TestSizes:
         [
             pytest.param(0, 0, "size", id="zero-byte"),
             pytest.param(
-                POOL_PRIMARY_MAX_COMPRESSED_BYTES + 1,
+                PRIMARY_MAX_COMPRESSED_BYTES + 1,
                 1,
                 "resource_limit",
                 id="compressed-over-limit",
             ),
             pytest.param(
                 3_000_000,
-                POOL_PRIMARY_MAX_OPEN_BYTES + 1,
+                PRIMARY_MAX_OPEN_BYTES + 1,
                 "resource_limit",
                 id="open-over-limit",
             ),
             pytest.param(
                 1000,
-                1000 * POOL_PRIMARY_MAX_RATIO + 1,
+                1000 * PRIMARY_MAX_RATIO + 1,
                 "resource_limit",
                 id="ratio-over-limit",
             ),
@@ -756,25 +756,25 @@ class TestGzipAndChecksums:
 
         _failed(await _one(_server(item)), "gzip")
 
-    @pytest.mark.parametrize("checksum_type", ["sha256", "sha"])
+    @pytest.mark.parametrize("checksum_type", ["sha512", "sha256", "sha"])
     @pytest.mark.parametrize("field", ["checksum", "open-checksum"])
     async def test_checksum_mismatch_fails(
         self, checksum_type: str, field: str
     ) -> None:
         item = _item(checksum_type=checksum_type)
-        length = {"sha256": 64, "sha": 40}[checksum_type]
+        length = {"sha512": 128, "sha256": 64, "sha": 40}[checksum_type]
         server = _server(item)
         markup = f'<{field} type="{checksum_type}">{"0" * length}</{field}>'
         server.script(_repomd_url(server), _xml(_repomd(item, **{field: markup})))
 
         _failed(await _one(server), "checksum")
 
-    async def test_unsupported_gzip_checksum_fails_without_artifact_request(
+    async def test_unsupported_checksum_fails_without_artifact_request(
         self,
     ) -> None:
         item = _item()
         server = _server(item)
-        markup = f'<checksum type="sha512">{"0" * 128}</checksum>'
+        markup = f'<checksum type="sha384">{"0" * 96}</checksum>'
         server.script(_repomd_url(server), _xml(_repomd(item, checksum=markup)))
 
         _failed(await _one(server), "checksum")
@@ -816,8 +816,8 @@ class TestDocument:
             pytest.param(
                 DOCUMENT.replace(
                     b"</metadata>",
-                    b"<x>" * ibs_primary.POOL_PRIMARY_MAX_DEPTH
-                    + b"</x>" * ibs_primary.POOL_PRIMARY_MAX_DEPTH
+                    b"<x>" * ibs_primary.PRIMARY_MAX_DEPTH
+                    + b"</x>" * ibs_primary.PRIMARY_MAX_DEPTH
                     + b"</metadata>",
                 ),
                 "resource_limit",

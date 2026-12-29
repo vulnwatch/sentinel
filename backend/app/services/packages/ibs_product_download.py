@@ -16,8 +16,9 @@ detector invocation, without any database, Redis, or filesystem access:
   codestream (Advisory Attribution);
 - HTTP and Redirect Contract (product-repository-downloads.md):
   `Accept-Encoding: identity`, no declared
-  content coding, media types, and at most one manually validated 302 of
-  the updateinfo artifact to
+  content coding, the media types of the compression row that the
+  location selects (gzip, or zstd for a `.zst` location), and at most one
+  manually validated 302 of the updateinfo artifact to
   `dist.suse.de` with an identical path (`repomd.xml` is never
   redirected); no credential, `Authorization` header, or cookie is sent
   on any request (the shared machinery of `ibs_repository_http`);
@@ -356,4 +357,4 @@ class ProductRepositoryDownloads:
     async def _fetch_repomd(self, root: str) -> ArtifactIdentity | None:
         """The updateinfo identity, or `None` for HTTP 404 or no entry."""
         content = await self._http.fetch_repomd(root)
-        return None if content is None else parse_repomd(content)
+        return None if content is None else parse_repomd(content, "updateinfo")

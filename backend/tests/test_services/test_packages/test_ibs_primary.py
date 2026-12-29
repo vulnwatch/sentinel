@@ -1,4 +1,4 @@
-"""Tests for the incremental pool `primary.xml` parser.
+"""Tests for the incremental `primary.xml` parser.
 
 Contract under test: docs/features/integrations/product-repository-downloads.md
 (Primary Document: the `metadata` root in the `common` namespace, one
@@ -21,9 +21,9 @@ from typing import Final
 import pytest
 
 from app.services.packages.ibs_primary import (
-    POOL_PRIMARY_MAX_DEPTH,
-    POOL_PRIMARY_MAX_ELEMENTS,
-    POOL_PRIMARY_MAX_PACKAGES,
+    PRIMARY_MAX_DEPTH,
+    PRIMARY_MAX_ELEMENTS,
+    PRIMARY_MAX_PACKAGES,
     PrimaryParser,
 )
 from app.services.packages.ibs_repodata import RepositoryDataError
@@ -402,7 +402,7 @@ def _nested(depth: int) -> str:
 def test_depth_at_limit_is_accepted() -> None:
     # Root 1, package 2, format 3: the nesting below `format` adds depth.
     entry = binary_entry(
-        "a", "a-1-1.src.rpm", format_extra=_nested(POOL_PRIMARY_MAX_DEPTH - 3)
+        "a", "a-1-1.src.rpm", format_extra=_nested(PRIMARY_MAX_DEPTH - 3)
     )
 
     assert _parse(primary_document(entry)) == {"a-1-1.src.rpm"}
@@ -410,7 +410,7 @@ def test_depth_at_limit_is_accepted() -> None:
 
 def test_depth_over_limit_fails_as_resource_limit() -> None:
     entry = binary_entry(
-        "a", "a-1-1.src.rpm", format_extra=_nested(POOL_PRIMARY_MAX_DEPTH - 2)
+        "a", "a-1-1.src.rpm", format_extra=_nested(PRIMARY_MAX_DEPTH - 2)
     )
 
     assert _failure(primary_document(entry)) == "resource_limit"
@@ -418,8 +418,8 @@ def test_depth_over_limit_fails_as_resource_limit() -> None:
 
 def test_package_count_at_limit_is_accepted_and_over_it_fails() -> None:
     entry = "<package><arch>src</arch></package>"
-    at_limit = primary_document(entry * POOL_PRIMARY_MAX_PACKAGES)
-    over = primary_document(entry * (POOL_PRIMARY_MAX_PACKAGES + 1))
+    at_limit = primary_document(entry * PRIMARY_MAX_PACKAGES)
+    over = primary_document(entry * (PRIMARY_MAX_PACKAGES + 1))
 
     assert _parse(at_limit) == frozenset()
     assert _failure(over) == "resource_limit"
@@ -427,24 +427,39 @@ def test_package_count_at_limit_is_accepted_and_over_it_fails() -> None:
 
 def test_package_in_other_namespace_does_not_count() -> None:
     other = f'<o:package xmlns:o="{_OTHER_NAMESPACE}"/>'
-    content = primary_document(other * (POOL_PRIMARY_MAX_PACKAGES + 1))
+    content = primary_document(other * (PRIMARY_MAX_PACKAGES + 1))
 
     assert _parse(content) == frozenset()
 
 
+def _feed_empty_elements(parser: PrimaryParser, count: int) -> None:
+    """Feed `count` empty elements below the root in bounded chunks, so
+    that the multi-million-element document is never held in memory."""
+    batch = 100_000
+    for offset in range(0, count, batch):
+        parser.feed(b"<x/>" * min(batch, count - offset))
+
+
 def test_element_count_over_limit_fails_as_resource_limit() -> None:
     # The root counts as one element.
-    at_limit = primary_document("<x/>" * (POOL_PRIMARY_MAX_ELEMENTS - 1))
-    over = primary_document("<x/>" * POOL_PRIMARY_MAX_ELEMENTS)
+    head, tail = primary_document("|").split(b"|")
+    at_limit = PrimaryParser()
+    at_limit.feed(head)
+    _feed_empty_elements(at_limit, PRIMARY_MAX_ELEMENTS - 1)
+    at_limit.feed(tail)
+    over = PrimaryParser()
+    over.feed(head)
 
-    assert _parse(at_limit) == frozenset()
-    assert _failure(over) == "resource_limit"
+    assert at_limit.close() == frozenset()
+    with pytest.raises(RepositoryDataError) as caught:
+        _feed_empty_elements(over, PRIMARY_MAX_ELEMENTS)
+    assert caught.value.category == "resource_limit"
 
 
 def test_limit_constants_match_the_specification() -> None:
-    assert POOL_PRIMARY_MAX_DEPTH == 16
-    assert POOL_PRIMARY_MAX_ELEMENTS == 2_000_000
-    assert POOL_PRIMARY_MAX_PACKAGES == 100_000
+    assert PRIMARY_MAX_DEPTH == 16
+    assert PRIMARY_MAX_ELEMENTS == 8_000_000
+    assert PRIMARY_MAX_PACKAGES == 100_000
 
 
 # --- Interning (D6) -------------------------------------------------------------------

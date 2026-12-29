@@ -1,19 +1,20 @@
-"""Incremental validation of a pool repository's `primary.xml`.
+"""Incremental validation of a repository's `primary.xml`.
 
 Implements docs/features/integrations/product-repository-downloads.md:
 
 - Primary Document: the set of source RPM file names that the binary
-  packages of the repository were built from, the pool contents of
+  packages of the repository were built from, such as the pool contents of
   docs/features/packages/ibs-product-release-detection.md (Product GA
   Evidence > Pool Examination);
 - the primary rows of Resource and XML Safety (depth, total elements,
-  `package` elements in the `common` namespace).
+  `package` elements in the `common` namespace), which apply to every
+  primary.
 
 The parser receives the decompressed document in chunks and keeps only the
 validated source RPM file names, never the document. Every violation fails
-the complete pool with `RepositoryDataError` (`xml_structure`, or
+the complete examination with `RepositoryDataError` (`xml_structure`, or
 `resource_limit` for a limit); no entry is skipped, because a skipped entry
-could hide the build that the Product shipped. Unknown non-consumed
+could hide a build that the repository ships. Unknown non-consumed
 elements and attributes, and the content of source (`src`, `nosrc`)
 entries, are ignored.
 
@@ -41,9 +42,9 @@ from app.services.xml_safety import (
 COMMON_NAMESPACE: Final = "http://linux.duke.edu/metadata/common"
 RPM_NAMESPACE: Final = "http://linux.duke.edu/metadata/rpm"
 
-POOL_PRIMARY_MAX_DEPTH: Final = 16
-POOL_PRIMARY_MAX_ELEMENTS: Final = 2_000_000
-POOL_PRIMARY_MAX_PACKAGES: Final = 100_000
+PRIMARY_MAX_DEPTH: Final = 16
+PRIMARY_MAX_ELEMENTS: Final = 8_000_000
+PRIMARY_MAX_PACKAGES: Final = 100_000
 
 _ROOT: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}metadata"
 _PACKAGE: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}package"
@@ -51,10 +52,10 @@ _ARCH: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}arch"
 _FORMAT: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}format"
 _SOURCERPM: Final = f"{RPM_NAMESPACE}{NAMESPACE_SEPARATOR}sourcerpm"
 
-POOL_PRIMARY_LIMITS: Final = XMLLimits(
-    max_depth=POOL_PRIMARY_MAX_DEPTH,
-    max_elements=POOL_PRIMARY_MAX_ELEMENTS,
-    max_element_counts=frozendict({_PACKAGE: POOL_PRIMARY_MAX_PACKAGES}),
+PRIMARY_LIMITS: Final = XMLLimits(
+    max_depth=PRIMARY_MAX_DEPTH,
+    max_elements=PRIMARY_MAX_ELEMENTS,
+    max_element_counts=frozendict({_PACKAGE: PRIMARY_MAX_PACKAGES}),
 )
 
 _SOURCE_ARCHITECTURES: Final = frozenset({"src", "nosrc"})
@@ -175,18 +176,18 @@ class _PrimaryHandler:
 
 
 class PrimaryParser:
-    """Incremental parser of one decompressed pool `primary.xml` document.
+    """Incremental parser of one decompressed `primary.xml` document.
 
-    `close()` returns the pool contents: the source RPM file names of every
-    binary entry. `interner`, when given, is shared by the parsers of one
-    invocation: each retained name is replaced by the instance it already
-    holds for an equal name, so pools that ship the same builds share their
-    strings.
+    `close()` returns the source RPM file names of every binary entry, for
+    a pool its contents. `interner`, when given, is shared by the parsers
+    of one invocation: each retained name is replaced by the instance it
+    already holds for an equal name, so repositories that ship the same
+    builds share their strings.
     """
 
     def __init__(self, *, interner: dict[str, str] | None = None) -> None:
         self._handler = _PrimaryHandler(interner)
-        self._parser = SafeXMLParser(self._handler, limits=POOL_PRIMARY_LIMITS)
+        self._parser = SafeXMLParser(self._handler, limits=PRIMARY_LIMITS)
 
     def feed(self, data: bytes) -> None:
         """Parse the next decompressed chunk."""
@@ -196,7 +197,7 @@ class PrimaryParser:
             raise _document_error(exc) from None
 
     def close(self) -> frozenset[str]:
-        """Finalize the document and return the pool contents."""
+        """Finalize the document and return its source RPM file names."""
         try:
             self._parser.close()
         except XMLSafetyError as exc:

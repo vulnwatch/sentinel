@@ -1295,20 +1295,22 @@ class TestGzipIntegrity:
             ("sha256", "open-checksum"),
             ("sha", "checksum"),
             ("sha", "open-checksum"),
+            ("sha512", "checksum"),
+            ("sha512", "open-checksum"),
         ],
     )
     async def test_checksum_mismatch_is_checksum(
         self, checksum_type: str, field: str
     ) -> None:
         item = _artifact(checksum_type)
-        length = {"sha256": 64, "sha": 40}[checksum_type]
+        length = {"sha512": 128, "sha256": 64, "sha": 40}[checksum_type]
         server = _server(item)
         markup = f'<{field} type="{checksum_type}">{"0" * length}</{field}>'
         server.script(_repomd_url(server), _xml(_repomd(item, **{field: markup})))
 
         _assert_incomplete(await _observe(server), "checksum")
 
-    @pytest.mark.parametrize("checksum_type", ["sha256", "sha"])
+    @pytest.mark.parametrize("checksum_type", ["sha512", "sha256", "sha"])
     async def test_valid_checksums_match_in_either_case(
         self, checksum_type: str
     ) -> None:
@@ -1403,7 +1405,7 @@ class TestRepomdStructure:
         _assert_incomplete(await _observe(server), "unsafe_path")
         assert len(server.requests) == 1
 
-    @pytest.mark.parametrize("algorithm", ["md5", "sha512", "SHA256", ""])
+    @pytest.mark.parametrize("algorithm", ["md5", "sha384", "SHA512", "SHA256", ""])
     async def test_unsupported_checksum_is_checksum_without_artifact(
         self, algorithm: str
     ) -> None:

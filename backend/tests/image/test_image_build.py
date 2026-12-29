@@ -24,6 +24,7 @@ _INSPECT_TIMEOUT = 30.0
 _RUNTIME_MANIFEST_SCRIPT = """
 import shutil
 import ssl
+from compression import zstd
 from importlib.metadata import files as distribution_files
 from importlib.metadata import version
 from importlib.resources import files as package_files
@@ -57,6 +58,9 @@ subjects = [
 names = {subject.get("commonName") for subject in subjects}
 assert "SUSE Trust Root" in names, sorted(name for name in names if name)
 assert build_tls_context().verify_mode.name == "CERT_REQUIRED"
+# The Product repository readers decompress zstd artifacts with the
+# standard library, which needs the base image's libzstd.
+assert zstd.decompress(zstd.compress(b"probe")) == b"probe"
 print("RUNTIME-MANIFEST-OK")
 """
 

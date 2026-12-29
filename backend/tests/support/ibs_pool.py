@@ -52,8 +52,8 @@ from tests.support.ibs_download import (
     REPOMD_NAMESPACE,
     Artifact,
     Responder,
+    artifact_response,
     gzip_member,
-    gzip_response,
     redirect_response,
     unread_response,
     xml_response,
@@ -273,7 +273,7 @@ class PoolServer:
                 return xml_response(pool_repomd(data))
             if item is not None and path == f"{root}/{item.href}":
                 if request.url.host == REDIRECT_HOST or pool in self.direct:
-                    return gzip_response(item.compressed)
+                    return artifact_response(item)
                 return redirect_response(
                     f"https://{REDIRECT_HOST}{request.url.raw_path.decode()}"
                 )

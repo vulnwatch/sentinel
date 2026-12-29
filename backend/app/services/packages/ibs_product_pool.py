@@ -15,8 +15,11 @@ Redis, or filesystem access:
   to the `primary` entry, Checksums, Resource and XML Safety with the
   primary limits, Snapshot Consistency over the primary identity tuple,
   and the Primary Document (`ibs_primary`). HTTP 404 for `repomd.xml`,
-  and a primary location that does not end with `.gz`, are complete pools
-  that ship nothing, the latter without an artifact request;
+  and a primary location that does not end with `.gz`, such as a zstd
+  primary, are complete pools that ship nothing, the latter without an
+  artifact request: the shared rules read zstd, and this pool rule keeps
+  the pool evidence on gzip primaries on purpose (Accepted Limitations,
+  Other compressions);
 - Pool Builds and Reuse and Cost: each pool is examined at most once per
   invocation; a complete or failed result is reused and never repeated;
 - Fetcher: Request Delay: every request, a redirect and a consistency
@@ -44,7 +47,7 @@ from app.config import settings
 from app.services.packages.ibs_primary import PrimaryParser
 from app.services.packages.ibs_product_download import RequestSpacer
 from app.services.packages.ibs_repodata import (
-    POOL_PRIMARY_MAX_COMPRESSED_BYTES,
+    PRIMARY_MAX_COMPRESSED_BYTES,
     ArtifactIdentity,
     NonGzipPrimary,
     RepositoryDataError,
@@ -62,7 +65,7 @@ class PoolContents:
     """A complete pool examination: the source RPM file names it ships.
 
     Empty for a pool whose `repomd.xml` answered HTTP 404 or whose primary
-    artifact is not gzip-compressed.
+    location does not end with `.gz`.
     """
 
     source_rpms: frozenset[str]
@@ -172,7 +175,7 @@ class ProductPoolExaminations:
                 root,
                 first,
                 PrimaryParser(interner=self._interner),
-                max_compressed=POOL_PRIMARY_MAX_COMPRESSED_BYTES,
+                max_compressed=PRIMARY_MAX_COMPRESSED_BYTES,
             )
             second = await self._fetch_repomd(root)
             if second == first:
