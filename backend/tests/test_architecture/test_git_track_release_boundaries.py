@@ -4,8 +4,9 @@ codestream boundaries.
 - `_apply_locally()` in `app/services/packages/git_track_release.py` is
   the only function of the detector that takes the Ticket row lock, and
   `apply_git_track_observation()` the only other function that takes it.
-  `_apply_locally()` is called only by `_Run._apply()`. Both, and
-  `_write_observation()`, which performs their writes under that lock,
+  `_apply_locally()` is called only by `_Run._apply()`, and
+  `_write_observation()`, which performs their writes under that lock, only
+  by the two of them. All three
   perform no HTTP, Redis, or Celery I/O, make no `SuseGitClient` or
   `_Reads` call, and never commit, roll back, or close the session they
   are given
@@ -347,6 +348,31 @@ class TestTicketLockPlacement:
                     )
 
         assert sites == [("services/packages/git_track_release.py", _APPLY)]
+
+    def test_shared_writer_is_called_only_by_the_lock_owners(self) -> None:
+        """`_write_observation()` writes under the Ticket lock that its caller
+        holds (Data Model: each row is written only under the lock of its own
+        Ticket), so only the two lock owners call it."""
+        callers = sorted(
+            str(_qualified_function(node, parents))
+            for path in sorted(APP_ROOT.rglob("*.py"))
+            for tree in [_tree(path)]
+            for parents in [_parents(tree)]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id == _WRITER)
+                or (isinstance(node.func, ast.Attribute) and node.func.attr == _WRITER)
+            )
+        )
+        referenced_in = {
+            str(path.relative_to(APP_ROOT))
+            for path in sorted(APP_ROOT.rglob("*.py"))
+            if _WRITER in _referenced_names(_tree(path))
+        }
+
+        assert callers == sorted([_LOCKING, _TRUSTED])
+        assert referenced_in == {"services/packages/git_track_release.py"}
 
 
 @pytest.mark.unit

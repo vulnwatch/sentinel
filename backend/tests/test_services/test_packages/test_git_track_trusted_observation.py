@@ -278,7 +278,9 @@ class TestValidation:
     """Every rejection: the stored open row 1 and its track are unchanged,
     and the valid new pull request beside the invalid one is not inserted."""
 
-    async def test_negative_fix_count(self, db_session: AsyncSession) -> None:
+    async def test_negative_fix_count_raises_without_write(
+        self, db_session: AsyncSession
+    ) -> None:
         track = await _track(db_session, stored=((1, OPEN),))
 
         await _rejects(
@@ -331,7 +333,7 @@ class TestValidation:
             ),
         ],
     )
-    async def test_open_row_violating_a_constraint(
+    async def test_open_row_violating_a_constraint_raises_without_write(
         self, db_session: AsyncSession, changes: dict[str, Any], match: str
     ) -> None:
         track = await _track(db_session, stored=((1, OPEN),))
@@ -356,7 +358,7 @@ class TestValidation:
             ),
         ],
     )
-    async def test_finished_row_violating_a_constraint(
+    async def test_finished_row_violating_a_constraint_raises_without_write(
         self,
         db_session: AsyncSession,
         state: GitPullRequestState,
@@ -369,7 +371,7 @@ class TestValidation:
             db_session, track, _obs(_pr(1), _pr(2), _pr(3, state, **changes)), match
         )
 
-    async def test_two_rows_differing_only_in_letter_case(
+    async def test_two_rows_differing_only_in_letter_case_raises_without_write(
         self, db_session: AsyncSession
     ) -> None:
         track = await _track(db_session, stored=((1, OPEN),))
@@ -381,7 +383,9 @@ class TestValidation:
             "same repository and number",
         )
 
-    async def test_missing_track(self, db_session: AsyncSession) -> None:
+    async def test_missing_track_raises_without_write(
+        self, db_session: AsyncSession
+    ) -> None:
         track = await _track(db_session, stored=((1, OPEN),))
 
         await _rejects(
@@ -392,7 +396,9 @@ class TestValidation:
             track_id=uuid.uuid7(),
         )
 
-    async def test_ibs_track(self, db_session: AsyncSession) -> None:
+    async def test_ibs_track_raises_without_write(
+        self, db_session: AsyncSession
+    ) -> None:
         track = await _track(db_session, workflow=WorkflowType.IBS)
 
         await _rejects(db_session, track, _obs(_pr(2)), "not a Git track")
@@ -401,20 +407,22 @@ class TestValidation:
         "status",
         [TicketStatus.RESOLVED, TicketStatus.IGNORED, TicketStatus.DUPLICATED],
     )
-    async def test_inactive_ticket(
+    async def test_inactive_ticket_raises_without_write(
         self, db_session: AsyncSession, status: TicketStatus
     ) -> None:
         track = await _track(db_session, ticket_status=status, stored=((1, OPEN),))
 
         await _rejects(db_session, track, _obs(_pr(1), _pr(2)), "not active")
 
-    async def test_ticket_without_a_cve(self, db_session: AsyncSession) -> None:
+    async def test_ticket_without_a_cve_raises_without_write(
+        self, db_session: AsyncSession
+    ) -> None:
         track = await _track(db_session, with_cve=False, stored=((1, OPEN),))
 
         await _rejects(db_session, track, _obs(_pr(1), _pr(2)), "has no CVE")
 
     @pytest.mark.parametrize("state", [MERGED, CLOSED])
-    async def test_observation_lacking_a_stored_finished_row(
+    async def test_observation_lacking_a_stored_finished_row_raises_without_write(
         self, db_session: AsyncSession, state: GitPullRequestState
     ) -> None:
         track = await _track(
