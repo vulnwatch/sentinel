@@ -1255,6 +1255,18 @@ _DEADLINE_CASES: Final = [
         id="git-track-observed",
     ),
     pytest.param(
+        # The `qa` of a Git track is observed, so the release evidence of
+        # its Products completes its submission (Monotonicity).
+        {
+            "created_at": OLD,
+            "workflow": WorkflowType.GIT,
+            "products": (Prod(released=True),),
+        },
+        OLD + SUBMISSION_OFFSET_30,
+        MilestoneStatus.DONE,
+        id="git-track-done-by-later-qa-evidence",
+    ),
+    pytest.param(
         {"created_at": OLD, "cve": False},
         OLD + SUBMISSION_OFFSET_30,
         None,

@@ -55,7 +55,7 @@ _MILESTONE_VALUES = (
     "past), `overdue` (not completed and its due date is past), "
     "`not_applicable` (the phase does not apply to this track), or `null` "
     "(no SLA applies, or Sentinel cannot observe the phase for this track: "
-    "every later phase of a Ticket without a CVE, and `qa` of a Git track). "
+    "every later phase of a Ticket without a CVE). "
     "A milestone `pending` "
     "is unrelated to `delivery_status = pending`."
 )

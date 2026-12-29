@@ -124,7 +124,7 @@ class ProductEvidence:
     date (otherwise it is in General Support). `excluded`: the occurrence's
     own `deleted_at` is set. `released`: release evidence of the kind
     `evidence` is recorded, with a `released_at` unless the evidence is
-    `product_ga` or `codestream_ga`, which have no time.
+    `product_ga`, `codestream_ga`, or `shipped_build`, which have no time.
     """
 
     eligible: bool = True
@@ -254,7 +254,6 @@ class DeadlineCase:
         """Keyword arguments of `resolve_track_milestones()` except `due_dates`."""
         return {
             "ticket_has_cve": self.ticket_has_cve,
-            "workflow_type": self.workflow_type,
             "track_status": self.track_status,
             "track_actionable": self.track_actionable,
             "has_actionable_eligible_product": self.has_actionable_eligible_product,
@@ -325,6 +324,9 @@ _RELEASED_BY_PRODUCT_GA = ProductEvidence(
 )
 _RELEASED_BY_GA = ProductEvidence(
     released=True, evidence=ProductReleaseEvidence.CODESTREAM_GA
+)
+_RELEASED_BY_SHIPPED_BUILD = ProductEvidence(
+    released=True, evidence=ProductReleaseEvidence.SHIPPED_BUILD
 )
 _NOT_ELIGIBLE = ProductEvidence(eligible=False)
 _EOL = ProductEvidence(eol=True)
@@ -493,15 +495,16 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         expected_current_phase=CurrentPhase.DONE,
     ),
     # --- Observability: Git tracks and CVE-less Tickets ---------------------
-    # A Git track observes `submission` and `um`; its `qa` is `null`
-    # (ticket-deadlines.md, Observability of Later Phases).
+    # A Git track observes every later phase, under the same rules as an
+    # IBS track; its `qa` is observed through the release evidence of its
+    # Products (ticket-deadlines.md, Observability of Later Phases).
     DeadlineCase(
         id="git_track_untriaged_later_phases_pending",
         workflow_type=WorkflowType.GIT,
         track_status=PackageStatus.ANALYSIS,
         evaluation_instant=AFTER_TRIAGE_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(O, P, P, N),
+        expected_statuses=(O, P, P, P),
         expected_current_phase=CurrentPhase.TRIAGE,
     ),
     DeadlineCase(
@@ -510,19 +513,43 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         track_status=PackageStatus.AFFECTED,
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, O, O, N),
+        expected_statuses=(D, O, O, O),
         expected_current_phase=CurrentPhase.SUBMISSION,
     ),
     DeadlineCase(
-        # Released Products are `qa` evidence, but the `null` `qa` of a Git
-        # track lends no evidence to the earlier phases (Monotonicity).
-        id="git_track_released_products_lend_no_evidence",
+        # `advisory` evidence of every actionable eligible Product completes
+        # `qa`, and `submission` and `um` through Monotonicity, without
+        # delivery or pull request evidence.
+        id="git_track_advisory_completes_every_phase",
         workflow_type=WorkflowType.GIT,
         products=(_RELEASED,),
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, O, O, N),
-        expected_current_phase=CurrentPhase.SUBMISSION,
+        expected_statuses=(D, D, D, D),
+        expected_current_phase=CurrentPhase.DONE,
+    ),
+    DeadlineCase(
+        # `shipped_build` evidence has no `released_at` and completes `qa`
+        # like every other kind of evidence, also on an `ANALYSIS` track.
+        id="git_track_shipped_build_completes_every_phase",
+        workflow_type=WorkflowType.GIT,
+        track_status=PackageStatus.ANALYSIS,
+        products=(_RELEASED_BY_SHIPPED_BUILD, _RELEASED),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, D),
+        expected_current_phase=CurrentPhase.DONE,
+    ),
+    DeadlineCase(
+        id="git_track_one_actionable_eligible_product_unreleased",
+        workflow_type=WorkflowType.GIT,
+        track_status=PackageStatus.FIXED,
+        delivery_status=DeliveryStatus.RELEASED,
+        products=(_RELEASED_BY_SHIPPED_BUILD, _UNRELEASED),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, O),
+        expected_current_phase=CurrentPhase.QA,
     ),
     DeadlineCase(
         id="git_track_package_pull_request_only_completes_submission",
@@ -533,7 +560,7 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         ),
         evaluation_instant=AFTER_UM_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, D, O, N),
+        expected_statuses=(D, D, O, P),
         expected_current_phase=CurrentPhase.UM,
     ),
     # One codestream pull request of the track per state.
@@ -545,8 +572,8 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
             pull_requests=(PullRequestEvidence(state=state),),
             evaluation_instant=AFTER_ALL_DUE,
             expected_offsets_days=_T30,
-            expected_statuses=(D, D, D, N),
-            expected_current_phase=None,
+            expected_statuses=(D, D, D, O),
+            expected_current_phase=CurrentPhase.QA,
         )
         for state in sorted(ACTIVE_CODESTREAM_PULL_REQUEST_STATES)
     ),
@@ -556,7 +583,7 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         delivery_status=DeliveryStatus.IN_PROGRESS,
         pull_requests=(PullRequestEvidence(state=GitPullRequestState.CLOSED),),
         expected_offsets_days=_T30,
-        expected_statuses=(D, D, P, N),
+        expected_statuses=(D, D, P, P),
         expected_current_phase=CurrentPhase.UM,
     ),
     DeadlineCase(
@@ -566,7 +593,7 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         pull_requests=(PullRequestEvidence(correlated=False),),
         evaluation_instant=AFTER_UM_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, D, O, N),
+        expected_statuses=(D, D, O, P),
         expected_current_phase=CurrentPhase.UM,
     ),
     DeadlineCase(
@@ -578,27 +605,29 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         pull_requests=(PullRequestEvidence(),),
         evaluation_instant=AFTER_TRIAGE_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, D, D, N),
-        expected_current_phase=None,
+        expected_statuses=(D, D, D, P),
+        expected_current_phase=CurrentPhase.QA,
     ),
     DeadlineCase(
-        id="git_track_released_null_reached_first",
+        # A `RELEASED` track whose Products have no release evidence waits
+        # in `qa`, which is overdue after the final deadline.
+        id="git_track_released_delivery_qa_overdue",
         workflow_type=WorkflowType.GIT,
         track_status=PackageStatus.FIXED,
         delivery_status=DeliveryStatus.RELEASED,
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, D, D, N),
-        expected_current_phase=None,
+        expected_statuses=(D, D, D, O),
+        expected_current_phase=CurrentPhase.QA,
     ),
     DeadlineCase(
-        id="git_track_not_affected_null_reached_first",
+        id="git_track_not_affected_later_phases_not_applicable",
         workflow_type=WorkflowType.GIT,
         track_status=PackageStatus.NOT_AFFECTED,
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, NA, NA, N),
-        expected_current_phase=None,
+        expected_statuses=(D, NA, NA, NA),
+        expected_current_phase=CurrentPhase.DONE,
     ),
     DeadlineCase(
         id="git_track_without_actionable_eligible_product",
@@ -606,8 +635,8 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         products=(_NOT_ELIGIBLE,),
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, NA, NA, N),
-        expected_current_phase=None,
+        expected_statuses=(D, NA, NA, NA),
+        expected_current_phase=CurrentPhase.DONE,
     ),
     DeadlineCase(
         id="git_track_cve_less_later_phases_null",
@@ -1225,12 +1254,19 @@ _ALL_DONE = TrackEvidence(
 _ALL_DONE_AFFECTED = TrackEvidence(products=(_RELEASED,))
 _OPEN_TRIAGE = TrackEvidence(track_status=PackageStatus.ANALYSIS)
 _NOT_AFFECTED = TrackEvidence(track_status=PackageStatus.NOT_AFFECTED)
-_UNOBSERVABLE = TrackEvidence(
+_GIT_OPEN_QA = TrackEvidence(
     workflow_type=WorkflowType.GIT,
     track_status=PackageStatus.FIXED,
     delivery_status=DeliveryStatus.RELEASED,
 )
-"""A Git track with `submission` and `um` done: only its `qa` is `null`."""
+"""A released Git track whose Product has no release evidence: `qa` open."""
+_GIT_ALL_DONE = TrackEvidence(
+    workflow_type=WorkflowType.GIT,
+    track_status=PackageStatus.FIXED,
+    delivery_status=DeliveryStatus.RELEASED,
+    products=(_RELEASED, _RELEASED_BY_SHIPPED_BUILD),
+)
+"""A released Git track whose Products are released: every phase done."""
 _GIT_OPEN_SUBMISSION = TrackEvidence(workflow_type=WorkflowType.GIT)
 _GIT_OPEN_UM = TrackEvidence(
     workflow_type=WorkflowType.GIT, delivery_status=DeliveryStatus.IN_PROGRESS
@@ -1241,9 +1277,7 @@ _GIT_UM_DONE = TrackEvidence(
     pull_requests=(PullRequestEvidence(),),
 )
 _EXCLUDED_OPEN = TrackEvidence(track_excluded=True)
-_NON_ACTIONABLE_UNOBSERVABLE = TrackEvidence(
-    workflow_type=WorkflowType.GIT, products=(_EOL,)
-)
+_NON_ACTIONABLE_GIT = TrackEvidence(workflow_type=WorkflowType.GIT, products=(_EOL,))
 _AT_SUBMISSION_DUE = CREATED_AT + timedelta(days=18)
 
 TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
@@ -1378,8 +1412,8 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
         expected_milestone=O,
     ),
     TicketPhaseCase(
-        id="null_member_does_not_hold_back_an_open_phase",
-        tracks=(_UNOBSERVABLE, _OPEN_QA),
+        id="git_track_qa_open_like_an_ibs_track",
+        tracks=(_GIT_OPEN_QA, _ALL_DONE),
         evaluation_instant=AFTER_ALL_DUE,
         expected_phase=CurrentPhase.QA,
         expected_milestone=O,
@@ -1417,7 +1451,7 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
     ),
     TicketPhaseCase(
         id="git_track_um_pending",
-        tracks=(_GIT_OPEN_UM, _UNOBSERVABLE),
+        tracks=(_GIT_OPEN_UM, _GIT_OPEN_QA),
         expected_phase=CurrentPhase.UM,
         expected_milestone=P,
     ),
@@ -1428,19 +1462,19 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
         expected_phase=CurrentPhase.UM,
         expected_milestone=O,
     ),
-    # --- Rules 3 and 4: no open phase ----------------------------------------
     TicketPhaseCase(
-        id="git_track_um_done_through_codestream_pull_request_is_null",
+        id="git_track_um_done_through_codestream_pull_request_opens_qa",
         tracks=(_GIT_UM_DONE,),
         evaluation_instant=AFTER_ALL_DUE,
-        expected_phase=None,
-        expected_milestone=None,
+        expected_phase=CurrentPhase.QA,
+        expected_milestone=O,
     ),
+    # --- Rules 3 and 4: no open phase ----------------------------------------
     TicketPhaseCase(
-        id="analyzed_null_member_without_open_phase",
-        tracks=(_ALL_DONE, _UNOBSERVABLE),
+        id="analyzed_git_and_ibs_tracks_released_is_done",
+        tracks=(_ALL_DONE, _GIT_ALL_DONE),
         evaluation_instant=AFTER_ALL_DUE,
-        expected_phase=None,
+        expected_phase=CurrentPhase.DONE,
         expected_milestone=None,
     ),
     TicketPhaseCase(
@@ -1473,7 +1507,7 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
         # a later phase is open only for a Ticket that is not `Resolved`.
         id="resolved_with_open_later_phases_is_done",
         ticket_status=TicketStatus.RESOLVED,
-        tracks=(_OPEN_SUBMISSION, _OPEN_QA, _UNOBSERVABLE),
+        tracks=(_OPEN_SUBMISSION, _OPEN_QA, _GIT_OPEN_QA),
         evaluation_instant=AFTER_ALL_DUE,
         expected_phase=CurrentPhase.DONE,
         expected_milestone=None,
@@ -1500,7 +1534,7 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
     ),
     TicketPhaseCase(
         id="non_actionable_tracks_open_no_phase_and_have_no_null_member",
-        tracks=(_EXCLUDED_OPEN, _NON_ACTIONABLE_UNOBSERVABLE, _ALL_DONE_AFFECTED),
+        tracks=(_EXCLUDED_OPEN, _NON_ACTIONABLE_GIT, _ALL_DONE_AFFECTED),
         evaluation_instant=AFTER_ALL_DUE,
         expected_phase=CurrentPhase.DONE,
         expected_milestone=None,
@@ -1542,8 +1576,9 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
         expected_milestone=O,
     ),
     TicketPhaseCase(
-        id="crd_unobservable_track_without_open_phase_is_null",
-        tracks=(_ALL_DONE, _UNOBSERVABLE),
+        id="crd_cve_less_without_open_phase_is_null",
+        ticket_has_cve=False,
+        tracks=(_ALL_DONE,),
         coordinated_release_at=CREATED_AT + timedelta(days=7),
         evaluation_instant=AFTER_ALL_DUE,
         expected_phase=None,

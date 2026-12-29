@@ -775,20 +775,22 @@ ADVISORY_RELEASE: Final = ProductReleaseEvidence.ADVISORY.value
 TRACK_RELEASE: Final = ProductReleaseEvidence.TRACK_RELEASE.value
 PRODUCT_GA_RELEASE: Final = ProductReleaseEvidence.PRODUCT_GA.value
 GA_RELEASE: Final = ProductReleaseEvidence.CODESTREAM_GA.value
-RELEASE_DAYS_AGO: Final[dict[str, int | None]] = {
-    "": None,
-    ADVISORY_RELEASE: 2,
-    TRACK_RELEASE: 3,
-    PRODUCT_GA_RELEASE: None,
-    GA_RELEASE: None,
-}
-"""Tickets, `SNTL-14`: the `released_at` of each release evidence, in days
-before `T` (the advisory at `T - 2d`, the track release of `900003` at its
-acceptance time `T - 3d`), or `None`: not released, or `product_ga` or
-`codestream_ga` evidence, which have no time."""
+SHIPPED_BUILD_RELEASE: Final = ProductReleaseEvidence.SHIPPED_BUILD.value
 
 TrackKey = tuple[int, str, str]
 """(SNTL number, package, track reference)."""
+
+RELEASED_DAYS_AGO: Final[dict[tuple[TrackKey, str], int]] = {
+    ((14, "fictional-libxml", SP7_UPDATE), SERVER_15_SP7): 2,
+    ((14, "fictional-libxml", SP7_UPDATE), LTSS_15_SP5): 3,
+    ((26, "fictional-libidn", GIT_16), MICRO_6_2): 22,
+}
+"""Tickets, `SNTL-14` and `SNTL-26`: the `released_at` of each occurrence
+released with a time, in days before `T` (on `SNTL-14` the advisory at
+`T - 2d` and the track release of `900003` at its acceptance time
+`T - 3d`; on `SNTL-26` the advisory `SUSE-FLES-Micro-6.2-1` at `T - 22d`).
+Every other occurrence is not released or has `product_ga`,
+`codestream_ga`, or `shipped_build` evidence, which have no time."""
 
 SNTL_11_MORE_PACKAGES: Final = (
     "fictional-expat",
@@ -937,7 +939,7 @@ TRACKS: Final[
         GIT,
         FIXED,
         P_RELEASED,
-        {SERVER_16: (True, "")},
+        {SERVER_16: (True, SHIPPED_BUILD_RELEASE), MICRO_6_2: (True, ADVISORY_RELEASE)},
     ),
     (27, "fictional-bind", SP7_UPDATE): (
         IBS,
@@ -1347,6 +1349,7 @@ ATTRIBUTED_TICKET_EVENTS: Final = frozenset(
         (26, "track_status_changed", "bwilson"),
         (26, "cvss_assessment_changed", "bwilson"),
         (26, "track_status_changed", "jdoe"),  # FIXED with admin_ticket_ops
+        (26, "product_released", None),  # Git Product release detection
         (27, "package_added", "asmith"),
         (27, "track_status_changed", "asmith"),
         (27, "cvss_assessment_changed", "asmith"),
@@ -2617,8 +2620,9 @@ class TestTickets:
         released = [
             (n, detail) for n, kind, _, detail in events if kind == "product_released"
         ]
-        # Tickets, `SNTL-14`: one release of each kind of evidence, with
-        # its context (ticket-audit-log.md, `product_released`).
+        # Tickets, `SNTL-14` and `SNTL-26`: one release of each kind of
+        # evidence, with its context (ticket-audit-log.md,
+        # `product_released`).
         assert sorted(released, key=lambda row: str(row[1])) == sorted(
             [
                 (
@@ -2663,6 +2667,28 @@ class TestTickets:
                         "product_cpe": MICRO_6_2,
                         "evidence": "codestream_ga",
                         "ga_project": "SUSE:FLES-Micro-6.2:GA",
+                    },
+                ),
+                (
+                    26,
+                    {
+                        "track": GIT_16,
+                        "package": "fictional-libidn",
+                        "product_name": "Fictional Linux Enterprise Micro 6.2",
+                        "product_cpe": MICRO_6_2,
+                        "evidence": "advisory",
+                        "advisory_id": "SUSE-FLES-Micro-6.2-1",
+                    },
+                ),
+                (
+                    26,
+                    {
+                        "track": GIT_16,
+                        "package": "fictional-libidn",
+                        "product_name": "Fictional Linux Enterprise Server 16.0",
+                        "product_cpe": SERVER_16,
+                        "evidence": "shipped_build",
+                        "advisory_id": "SUSE-FLES-Micro-6.2-1",
                     },
                 ),
             ],
@@ -3200,6 +3226,63 @@ class TestAgedTickets:
         assert state == "accepted"
         assert released_at == accepted_at == loaded.ago(3)
 
+    def test_sntl_26_git_products_are_released_and_it_stays_analyzed(
+        self, loaded: Loaded
+    ) -> None:
+        """Tickets (SNTL-26): after the Git observations, Product release
+        detection records the advisory `SUSE-FLES-Micro-6.2-1` of `Micro
+        6.2` at `T - 22d` and then the shipped build of the same advisory
+        for `Server 16.0`, without a time; the Ticket stays `Analyzed`
+        through its `AFFECTED` IBS track (git-product-release-detection.md,
+        Release Evidence)."""
+
+        async def reader(db: AsyncSession) -> list[tuple[Any, ...]]:
+            rows = await db.execute(
+                select(
+                    TicketAuditEvent.event_type,
+                    TicketAuditEvent.user_id,
+                    TicketAuditEvent.new_value,
+                    TicketAuditEvent.detail["product_cpe"].astext,
+                    TicketAuditEvent.detail["evidence"].astext,
+                )
+                .join(Ticket, Ticket.id == TicketAuditEvent.ticket_id)
+                .where(
+                    Ticket.sequence_id == 26,
+                    TicketAuditEvent.event_type.in_(
+                        ["product_released", "status_change"]
+                    ),
+                )
+                .order_by(TicketAuditEvent.created_at, TicketAuditEvent.id)
+            )
+            return [tuple(row) for row in rows]
+
+        events = read(loaded.url, reader)
+        first_release = next(
+            i for i, row in enumerate(events) if row[0] == "product_released"
+        )
+        issued = loaded.ago(22).isoformat().replace("+00:00", "Z")
+        assert events[first_release:] == [
+            ("product_released", None, issued, MICRO_6_2, "advisory"),
+            ("product_released", None, None, SERVER_16, "shipped_build"),
+        ]
+        assert events[first_release - 1][2] == "Analyzed"
+
+    def test_every_release_evidence_value_occurs(self, loaded: Loaded) -> None:
+        """Tickets (SNTL-14): with the shipped build evidence of `SNTL-26`,
+        a client can show each `release_evidence` value."""
+
+        async def reader(db: AsyncSession) -> set[str]:
+            rows = await db.scalars(
+                select(TicketPackageProduct.release_evidence)
+                .where(TicketPackageProduct.release_evidence.is_not(None))
+                .distinct()
+            )
+            return {str(value) for value in rows}
+
+        assert read(loaded.url, reader) == {
+            member.value for member in ProductReleaseEvidence
+        }
+
 
 class TestEmbargoes:
     def test_due_dates_divide_the_coordinated_release_window(
@@ -3387,7 +3470,7 @@ class TestPackages:
             )
             for key, (_, _, _, occurrences) in TRACKS.items()
             for cpe, (eligible, evidence) in occurrences.items()
-            for days in (RELEASE_DAYS_AGO[evidence],)
+            for days in (RELEASED_DAYS_AGO.get((key, cpe)),)
         }
 
     def test_sntl_16_package_tree_actionability(self, loaded: Loaded) -> None:
@@ -3634,8 +3717,9 @@ class TestPackages:
         CVE, has due dates and a `null` current phase. Aged Tickets: the Git
         track of `SNTL-12` has its submission done through its pull request
         and its `um` pending until `T + 1d`, and the `FIXED` Git track of
-        `SNTL-26` has both done; the `qa` of a Git track is `null`
-        (ticket-deadlines.md, Track Milestones; Ticket Current Phase)."""
+        `SNTL-26` has both done and its `qa` done through the release of its
+        two Products (ticket-deadlines.md, Track Milestones; Ticket Current
+        Phase)."""
 
         async def reader(db: AsyncSession) -> dict[str, Any]:
             caller = await _caller(db, "jdoe")
@@ -3668,9 +3752,9 @@ class TestPackages:
 
         done, pending = MilestoneStatus.DONE, MilestoneStatus.PENDING
         assert read(loaded.url, reader) == {
-            "SNTL-12": (done, done, pending, None, CurrentPhase.UM),
+            "SNTL-12": (done, done, pending, pending, CurrentPhase.UM),
             "SNTL-22": (None, None, None, None, None),
-            "SNTL-26": (done, done, done, None, None),
+            "SNTL-26": (done, done, done, done, CurrentPhase.DONE),
             "SNTL-30": (done, None, None, None, None),
             "SNTL-30 detail": (True, TicketCurrentPhase(None, None)),
         }

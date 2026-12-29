@@ -48,6 +48,7 @@ from app.core.enums import (
     MilestonePhase,
     MilestoneStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Severity,
     TicketStatus,
     WorkflowType,
@@ -446,6 +447,16 @@ class TestSharedMatrixStructure:
             for c in cases
         )
         assert {c.workflow_type for c in cases if c.pull_requests} == set(WorkflowType)
+        # `qa` completion for each `release_evidence` value, on both
+        # workflows (ticket-deadlines.md, Testing Requirement 5).
+        released = [
+            (c.workflow_type, p.evidence)
+            for c in cases
+            for p in c.products
+            if p.released and p.eligible and not p.excluded and not p.eol
+        ]
+        assert {evidence for _, evidence in released} == set(ProductReleaseEvidence)
+        assert {workflow for workflow, _ in released} == set(WorkflowType)
         assert any(c.package_excluded for c in cases)
         assert any(c.track_excluded for c in cases)
         assert any(c.products and all(p.eol for p in c.products) for c in cases)

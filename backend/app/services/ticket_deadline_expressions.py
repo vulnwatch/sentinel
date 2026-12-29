@@ -79,7 +79,6 @@ from app.core.enums import (
     MilestoneStatus,
     Severity,
     TicketStatus,
-    WorkflowType,
 )
 from app.models.git_track_pull_request import GitTrackPullRequest
 from app.models.ibs_request import IBSRequest
@@ -412,14 +411,14 @@ def track_milestone_status_expression(
     of ticket-deadlines.md (Track Milestones), identically to
     `resolve_track_milestones()`: NULL when no SLA applies (the phase's due
     date is NULL); `not_applicable` for a non-actionable track
-    (`track_actionable_expression()`); NULL when the Ticket has no CVE, and
-    NULL for `qa` of a Git track; `not_applicable` unless the track status
-    is `ANALYSIS`, `AFFECTED`, or `FIXED` and at least one actionable
-    Product of the track has persisted `eligible = true`. Otherwise the
-    phase is `done` when it or a later observable phase has completion
+    (`track_actionable_expression()`); NULL when the Ticket has no CVE;
+    `not_applicable` unless the track status is `ANALYSIS`, `AFFECTED`, or
+    `FIXED` and at least one actionable Product of the track has persisted
+    `eligible = true`. The rules are the same for both workflows.
+    Otherwise the phase is `done` when it or a later phase has completion
     evidence (`submission`: delivery `IN_PROGRESS` or `RELEASED`; `um`:
-    `um_evidence_exists()` or delivery `RELEASED`; `qa`, only for an IBS
-    track: no actionable eligible Product has `release_evidence IS NULL`),
+    `um_evidence_exists()` or delivery `RELEASED`; `qa`: no actionable
+    eligible Product has `release_evidence IS NULL`),
     `overdue` when its due date is strictly before `evaluation_instant`,
     and `pending` otherwise.
 
@@ -447,14 +446,12 @@ def track_milestone_status_expression(
     )
 
     released = track.delivery_status == DeliveryStatus.RELEASED.value
-    git = track.workflow_type == WorkflowType.GIT.value
     evidence: dict[MilestonePhase, ColumnElement[bool]] = {
         MilestonePhase.SUBMISSION: track.delivery_status.in_(
             _sorted_values(SUBMITTED_DELIVERY_STATUSES)
         ),
         MilestonePhase.UM: or_(um_evidence_exists(track=track), released),
-        # The `qa` of a Git track is NULL, so it lends no evidence.
-        MilestonePhase.QA: and_(~git, ~has_unreleased_actionable_eligible),
+        MilestonePhase.QA: ~has_unreleased_actionable_eligible,
     }
     completed = or_(*(evidence[p] for p in _LATER_PHASES[_LATER_PHASES.index(phase) :]))
     due_at = due.for_phase(phase)
@@ -465,12 +462,7 @@ def track_milestone_status_expression(
             ~track_actionable_expression(evaluation_date, package=package, track=track),
             literal(MilestoneStatus.NOT_APPLICABLE.value),
         ),
-        (
-            ticket.cve_id.is_(None)
-            if phase is not MilestonePhase.QA
-            else or_(ticket.cve_id.is_(None), git),
-            null(),
-        ),
+        (ticket.cve_id.is_(None), null()),
         (
             ~and_(
                 track.status.in_(_sorted_values(LATER_PHASE_APPLICABLE_STATUSES)),
@@ -542,19 +534,15 @@ def _track_phase_code(
     - a non-actionable track has every later member `not_applicable`;
     - on a Ticket without a CVE, an actionable track has every later
       member `null`;
-    - an actionable Git track has `qa` `null`. Its `submission` and `um`
-      are `not_applicable` unless its status is applicable and it has an
-      actionable eligible Product, `done` with `um` evidence (the request
-      or pull request evidence of `um_evidence_exists()`, or delivery
-      `RELEASED`), and otherwise open: `um` with only `submission`
-      evidence (delivery `IN_PROGRESS`), else `submission`;
-    - an IBS track has a later phase open exactly when its status is
-      applicable and it has an actionable eligible Product without
-      `release_evidence`; otherwise its later members are
+    - otherwise a track of either workflow has a later phase open exactly
+      when its status is applicable and it has an actionable eligible
+      Product without `release_evidence`; otherwise its later members are
       `not_applicable` or, with `qa` evidence, all `done` (Monotonicity).
       Such a Product also makes the track actionable. With `qa` open, the
       remaining evidence selects the earliest open phase: `qa` with `um`
-      evidence, `um` with only `submission` evidence left, otherwise
+      evidence (the request or pull request evidence of
+      `um_evidence_exists()`, or delivery `RELEASED`), `um` with only
+      `submission` evidence left (delivery `IN_PROGRESS`), otherwise
       `submission`.
 
     An open phase yields its `overdue` code when its due date is strictly
@@ -583,26 +571,8 @@ def _track_phase_code(
     unobservable_code: ColumnElement[int] = case(
         (actionable, _NULL_MEMBER_CODE), else_=_NO_OPEN_PHASE_CODE
     )
-    git_code: ColumnElement[int] = case(
-        (~actionable, _NO_OPEN_PHASE_CODE),
-        (
-            ~and_(
-                applicable_status,
-                exists(
-                    _actionable_eligible_products(
-                        evaluation_date, package=package, track=track
-                    )
-                ),
-            ),
-            _NULL_MEMBER_CODE,
-        ),
-        (um_done, _NULL_MEMBER_CODE),
-        (submitted, open_code(MilestonePhase.UM)),
-        else_=open_code(MilestonePhase.SUBMISSION),
-    )
     code: ColumnElement[int] = case(
         (ticket.cve_id.is_(None), unobservable_code),
-        (track.workflow_type == WorkflowType.GIT.value, git_code),
         (~applicable_status, _NO_OPEN_PHASE_CODE),
         (
             ~exists(
