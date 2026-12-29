@@ -22,16 +22,18 @@ Owning specifications:
   Concurrency Testing; Audit Trail Testing).
 - docs/features/packages/package-service.md (`add_package_to_ticket()`
   step 9 and Error handling (Step 9): the API transaction dependency runs
-  the package-add IBS request catch-up only after its commit) and
-  ibs-submission-tracking.md (Accelerators > Package Addition; Structured
-  Logs: `ibs_request_catch_up_dispatch_failed`).
+  the package-add IBS request and Git track release catch-ups only after
+  its commit), ibs-submission-tracking.md (Accelerators > Package Addition;
+  Structured Logs: `ibs_request_catch_up_dispatch_failed`), and
+  git-track-release-detection.md (Triggers; Structured Logs:
+  `git_track_release_catch_up_dispatch_failed`).
 
 These tests cover the HTTP boundary only: authentication and the
 `manage_packages` check before any Ticket lookup, the identical not-found
 bodies, request validation before any SMELT request, the documented
 success bodies, the mapping of every service exception (with fixed,
 sanitized details) in the documented public precedence, the drain of a
-`Resolved` regression and the step-9 request catch-up of a new IBS track by
+`Resolved` regression and the step-9 catch-ups of a new IBS or Git track by
 the API transaction owner, and OpenAPI. The
 orchestrator matrices (every SMELT failure category, every guard and
 outcome combination, the complete race matrix) are proven in
@@ -118,12 +120,16 @@ from app.services.session_service import create_session
 from tests.support.cvss_chain import DEFAULT_VERSION
 from tests.support.inadmissible import INADMISSIBLE_CHARACTERS
 from tests.support.package_addition import (
+    GIT_TRACK_CATCH_UP_FAILED,
     REQUEST_CATCH_UP_FAILED,
     PackageSmelt,
     Pause,
     Respond,
+    by_fetcher,
     codestream,
     fail,
+    git_track_catch_up,
+    git_track_catch_up_failed,
     maintained,
     maintainership,
     not_found,
@@ -232,6 +238,7 @@ FEATURE_EVENTS = {
     "ticket_convergence_publication_failed",
     "ticket_convergence_dispatch_failed",
     REQUEST_CATCH_UP_FAILED,
+    GIT_TRACK_CATCH_UP_FAILED,
     "post_commit_callback_failed",
 }
 """The feature-owned and generic callback events these tests account for."""
@@ -920,8 +927,9 @@ class TestSuccess:
         """package-model.md, Idempotency: the repeat performs both SMELT
         requests again, reports every resolved record as skipped with zero
         created counts, and changes nothing. The first addition's new IBS
-        track published the one request catch-up; the no-op repeat
-        publishes nothing more."""
+        track published the one request catch-up and its new Git track the
+        one Git track release catch-up; the no-op repeat publishes nothing
+        more."""
         caller = await api.caller(Role.VULNERABILITY_ANALYST)
         ticket = await cveless(ticket_factory, assignee_id=caller.user.id)
         p1, p2, p3 = await _current(api.db, 3)
@@ -932,7 +940,8 @@ class TestSuccess:
         )
         first = await api.post(ticket, caller=caller)
         assert first.status_code == 201, first.text
-        assert broker.calls == [request_catch_up(ticket.id)]
+        first_calls = [git_track_catch_up(ticket.id), request_catch_up(ticket.id)]
+        assert by_fetcher(broker.calls) == first_calls
         after_first = await _state(api.db, ticket)
 
         repeated = await api.post(ticket, caller=caller)
@@ -941,7 +950,7 @@ class TestSuccess:
         assert repeated.json() == _data(0, 2, 0, 3)
         assert api.smelt.kinds == BOTH * 2
         assert await _state(api.db, ticket) == after_first
-        assert broker.calls == [request_catch_up(ticket.id)]
+        assert by_fetcher(broker.calls) == first_calls
 
     async def test_maintainer_only_outcome_exposes_no_maintainer_in_the_body(
         self, api: _Api, ticket_factory: TicketFactory, broker: _Publish
@@ -1395,22 +1404,24 @@ class TestConvergence:
 
 
 # ---------------------------------------------------------------------------
-# 7b. Package-add IBS request catch-up through the API transaction owner
-# (package-service.md, `add_package_to_ticket()` step 9 and Error handling
-# (Step 9); ibs-submission-tracking.md, Accelerators > Package Addition)
+# 7b. Package-add IBS request and Git track release catch-ups through the
+# API transaction owner (package-service.md, `add_package_to_ticket()` step
+# 9 and Error handling (Step 9); ibs-submission-tracking.md, Accelerators >
+# Package Addition; git-track-release-detection.md, Triggers)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.e2e
 class TestRequestCatchUp:
-    async def test_ibs_track_addition_publishes_one_catch_up_after_commit(
+    async def test_ibs_and_git_track_addition_publishes_both_after_commit(
         self, committed: _Committed
     ) -> None:
-        """A new IBS track (beside a new Git track) publishes exactly one
-        request catch-up with the default queue, and only after `get_db()`
-        committed: at the attempt no request session is in a transaction,
-        and an independent session reads the committed tree and acquires
-        `FOR UPDATE NOWAIT` on the Ticket row. No feature log."""
+        """A new IBS track beside a new Git track publishes exactly one
+        request catch-up and one Git track release catch-up, each with the
+        default queue, and only after `get_db()` committed: at each attempt
+        no request session is in a transaction, and an independent session
+        reads the committed tree and acquires `FOR UPDATE NOWAIT` on the
+        Ticket row. No feature log."""
         world = committed.world
         user = await world.user(role=Role.VULNERABILITY_ANALYST)
         headers = await committed.headers(user)
@@ -1451,24 +1462,23 @@ class TestRequestCatchUp:
 
         assert response.status_code == 201, response.text
         assert response.json() == _data(2, 0, 2, 0, package_name=pkg)
-        assert committed.broker.calls == [request_catch_up(ticket.id)]
-        assert committed.broker.in_transaction == [False]
-        assert observed == [
-            (
-                True,
-                Tree(
-                    None,
-                    {
-                        IBS_REF: NEW_TRACK[WorkflowType.IBS],
-                        GIT_REF: NEW_TRACK[WorkflowType.GIT],
-                    },
-                    {
-                        (IBS_REF, p1.id): new_occurrence(True),
-                        (GIT_REF, p2.id): new_occurrence(True),
-                    },
-                ),
-            )
+        assert by_fetcher(committed.broker.calls) == [
+            git_track_catch_up(ticket.id),
+            request_catch_up(ticket.id),
         ]
+        assert committed.broker.in_transaction == [False, False]
+        tree = Tree(
+            None,
+            {
+                IBS_REF: NEW_TRACK[WorkflowType.IBS],
+                GIT_REF: NEW_TRACK[WorkflowType.GIT],
+            },
+            {
+                (IBS_REF, p1.id): new_occurrence(True),
+                (GIT_REF, p2.id): new_occurrence(True),
+            },
+        )
+        assert observed == [(True, tree), (True, tree)]
         assert _feature_logs(logs) == []
 
     async def test_publication_failure_keeps_the_201_with_one_warning(
@@ -1508,6 +1518,51 @@ class TestRequestCatchUp:
             None,
             {IBS_REF: NEW_TRACK[WorkflowType.IBS]},
             {(IBS_REF, product.id): new_occurrence(True)},
+        )
+        assert await ticket_events_by_id(api.db, ticket.id) == [
+            package_added_event(PKG, caller.user)
+        ]
+        rendered = repr(logs) + response.text
+        for fragment in (MARKER, "fictional-secret", "broker.example.test"):
+            assert fragment not in rendered
+
+    async def test_git_track_publication_failure_keeps_the_201_with_one_warning(
+        self,
+        api: _Api,
+        ticket_factory: TicketFactory,
+        broker: _Publish,
+    ) -> None:
+        """git-track-release-detection.md, Triggers and Structured Logs: a
+        failed Git track release catch-up publication changes neither the
+        201 body nor the committed addition: exactly one sanitized
+        `git_track_release_catch_up_dispatch_failed` WARNING (with the bound
+        request correlation), no request catch-up, and no generic
+        `post_commit_callback_failed` ERROR; no exception text reaches a log
+        or the response."""
+        caller = await api.caller(Role.VULNERABILITY_ANALYST)
+        ticket = await cveless(ticket_factory, assignee_id=caller.user.id)
+        (product,) = await _current(api.db)
+        _serve(api.smelt, codestream(GIT_REF, "SLFO", product.cpe))
+        error = RuntimeError(MARKER)
+        broker.error = error
+
+        with capture_logs(processors=[merge_contextvars]) as logs:
+            response = await api.post(ticket, caller=caller)
+
+        assert response.status_code == 201, response.text
+        assert response.json() == _data(1, 0, 1, 0)
+        assert broker.calls == [git_track_catch_up(ticket.id)]
+        assert broker.in_transaction == [False]
+        assert _feature_logs(logs) == [
+            {
+                **git_track_catch_up_failed(ticket.id, type(error).__name__),
+                "request_id": response.headers["X-Request-ID"],
+            }
+        ]
+        assert await package_tree(api.db, ticket.id, PKG) == Tree(
+            None,
+            {GIT_REF: NEW_TRACK[WorkflowType.GIT]},
+            {(GIT_REF, product.id): new_occurrence(True)},
         )
         assert await ticket_events_by_id(api.db, ticket.id) == [
             package_added_event(PKG, caller.user)

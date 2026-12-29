@@ -27,6 +27,10 @@ which lets a workflow owner that commits its own session (rather than
 commit and session close (docs/conventions.md, Caller-Owned Service
 Transactions), is covered on the same fake session.
 
+Also covers `commit_definitely_failed()`, the classification of a failed
+commit as definitely rejected or ambiguous that the IBS request and Git
+track release reconciliations share, on fictional driver exceptions.
+
 Also covers the `scope="function"` requirement itself
 (docs/conventions.md, API Transaction Dependency Scope): the tests
 above and `httpx.ASGITransport` both wait for the entire ASGI
@@ -50,11 +54,13 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app import database
 from app.database import (
+    commit_definitely_failed,
     detach_post_commit_callbacks,
     engine,
     engine_connect_args,
@@ -603,3 +609,100 @@ class TestCommitFailureWithPostCommitCallback:
         # Rollback (and the decision to skip the callback) completes
         # strictly before the error response is transmitted.
         assert order.index("rollback") < order.index(response_start)
+
+
+class _DriverError(Exception):
+    """A fictional driver exception, optionally carrying an asyncpg-style
+    `sqlstate` and a psycopg-style `pgcode`."""
+
+    def __init__(
+        self, *, sqlstate: object = None, pgcode: object = None, omit: bool = False
+    ) -> None:
+        super().__init__("fictional driver failure")
+        if not omit:
+            self.sqlstate = sqlstate
+            self.pgcode = pgcode
+
+
+def _commit_error(
+    orig: BaseException, *, connection_invalidated: bool = False
+) -> DBAPIError:
+    return OperationalError(
+        "COMMIT", None, orig, connection_invalidated=connection_invalidated
+    )
+
+
+@pytest.mark.unit
+class TestCommitDefinitelyFailed:
+    """`commit_definitely_failed()`: a commit is definitely rejected only
+    when the server reported an error with an SQLSTATE outside the
+    connection-exception class `08` on a connection that is still valid;
+    every other commit failure is ambiguous (git-track-release-detection.md,
+    Local Outcome: definite and ambiguous commit failures;
+    ibs-submission-tracking.md, Algorithm: the same rule for a scope
+    commit). The specifications name a connection failure during `COMMIT`
+    as ambiguous; the SQLSTATE classification is the helper's contract."""
+
+    @pytest.mark.parametrize(
+        "sqlstate",
+        [
+            pytest.param("40001", id="serialization-failure"),
+            pytest.param("23505", id="unique-violation"),
+            pytest.param("40P01", id="deadlock"),
+            pytest.param("57014", id="query-canceled"),
+            pytest.param("XX000", id="internal-error"),
+        ],
+    )
+    def test_server_error_on_a_valid_connection_is_definite(
+        self, sqlstate: str
+    ) -> None:
+        assert commit_definitely_failed(_commit_error(_DriverError(sqlstate=sqlstate)))
+
+    @pytest.mark.parametrize(
+        "sqlstate",
+        [
+            pytest.param("08000", id="connection-exception"),
+            pytest.param("08003", id="connection-does-not-exist"),
+            pytest.param("08006", id="connection-failure"),
+            pytest.param("08P01", id="protocol-violation"),
+        ],
+    )
+    def test_connection_class_sqlstate_is_ambiguous(self, sqlstate: str) -> None:
+        assert not commit_definitely_failed(
+            _commit_error(_DriverError(sqlstate=sqlstate))
+        )
+
+    def test_invalidated_connection_is_ambiguous_whatever_the_sqlstate(
+        self,
+    ) -> None:
+        assert not commit_definitely_failed(
+            _commit_error(_DriverError(sqlstate="40001"), connection_invalidated=True)
+        )
+
+    @pytest.mark.parametrize(
+        "orig",
+        [
+            pytest.param(_DriverError(omit=True), id="no-attribute"),
+            pytest.param(_DriverError(), id="none"),
+            pytest.param(_DriverError(sqlstate=""), id="empty"),
+            pytest.param(_DriverError(sqlstate=40001), id="not-a-string"),
+            pytest.param(RuntimeError("fictional"), id="foreign-exception"),
+        ],
+    )
+    def test_missing_sqlstate_is_ambiguous(self, orig: BaseException) -> None:
+        assert not commit_definitely_failed(_commit_error(orig))
+
+    def test_pgcode_is_the_fallback_without_sqlstate(self) -> None:
+        assert commit_definitely_failed(_commit_error(_DriverError(pgcode="40001")))
+        assert not commit_definitely_failed(_commit_error(_DriverError(pgcode="08006")))
+        assert not commit_definitely_failed(
+            _commit_error(_DriverError(pgcode="40001"), connection_invalidated=True)
+        )
+
+    def test_sqlstate_takes_precedence_over_pgcode(self) -> None:
+        assert not commit_definitely_failed(
+            _commit_error(_DriverError(sqlstate="08006", pgcode="40001"))
+        )
+        assert commit_definitely_failed(
+            _commit_error(_DriverError(sqlstate="40001", pgcode="08006"))
+        )

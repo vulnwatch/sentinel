@@ -208,9 +208,13 @@ sources together:
 Steps 1 to 3 find package pull requests. When the package is a directory, they
 find codestream pull requests, and step 4 does not apply.
 
-When `src.suse.de` no longer serves the head commit or the merge base of an open
-pull request (HTTP 404), the comparison is not possible, and no new row is
-created for it.
+When `src.suse.de` no longer serves the head commit or the merge base of a pull
+request that step 1 or 2 compares (HTTP 404), the comparison is not possible:
+no new row is created for it, and the track does not fail. The same applies
+when the package is a directory, and the package entry at the head commit or
+the merge base is absent or is not a directory, for example because the pull
+request turns the directory into a submodule. The package entry at each commit
+is read with the same request as the package files.
 
 ## Data Model
 
@@ -692,9 +696,13 @@ trigger the fetcher.
 - **Pull requests from before the track are not listed**, unless they were still
   open when the track was first observed. The fix itself is found.
 - **A merged pull request can be missing from the list** when more than 50
-  closed pull requests were updated after it, or when it created the package
-  branch, so that its head equals its merge base. The state of the track is not
+  closed pull requests were updated after it, when it created the package
+  branch, so that its head equals its merge base, or when `src.suse.de` no
+  longer serves its head commit or merge base. The state of the track is not
   affected.
+- **A pull request that turns a package directory into a submodule is not
+  recorded**, nor one that adds or removes the package directory. Its fix is
+  found after its merge.
 - **A correction by an analyst can be undone once**, when the detector sees the
   current fix count for the first time after the correction. Examples are an
   entry for the CVE that landed after the track was settled, a settled
@@ -767,7 +775,9 @@ Tests MUST cover:
    base branch, a pull request that merged between two runs, one that merged
    before the track was created, a new head commit that no longer names the
    CVE, a closed, a reopened, a retargeted, and a deleted one, an unreadable
-   head commit with and without an existing row, a codestream pull request that
+   head commit of an open pull request with and without an existing row and of
+   a merged one, a package directory that is absent, a submodule, or another
+   entry type at the head commit or merge base, a codestream pull request that
    replaces a closed one, a body that names another pull request with a similar
    number or the repository in another letter case, a renamed repository, and a
    package in a directory.

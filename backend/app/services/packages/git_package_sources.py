@@ -94,6 +94,20 @@ class Changelog:
         pattern = re.compile(re.escape(cve_id) + r"(?![0-9])")
         return sum(1 for entry in self.entries if pattern.search(entry))
 
+    def entry_counts(self) -> dict[str, int]:
+        """The entry count of every CVE ID that an entry names, in one pass.
+
+        Equal to `entry_count(cve_id)` for each canonical ID: the pattern
+        takes every digit of the sequence number, so an ID is never found
+        inside a longer one, and an ID that no entry names is absent. It
+        lets a caller keep only the counts instead of the entries.
+        """
+        counts: dict[str, int] = {}
+        for entry in self.entries:
+            for cve_id in set(_CVE_ID.findall(entry)):
+                counts[cve_id] = counts.get(cve_id, 0) + 1
+        return counts
+
 
 def resolve_submodule_url(codestream: GitRepository, url: str) -> GitRepository | None:
     """The repository that a submodule address names, or `None`.

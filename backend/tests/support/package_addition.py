@@ -25,6 +25,9 @@ Resolution). These helpers provide:
   publication and WARNING of the step-9 package-add IBS request catch-up
   (package-service.md, `add_package_to_ticket()` step 9;
   ibs-submission-tracking.md, Accelerators > Package Addition and
+  Structured Logs), and `git_track_catch_up()` and
+  `git_track_catch_up_failed()`, those of the step-9 package-add Git track
+  release catch-up (git-track-release-detection.md, Triggers and
   Structured Logs).
 
 `SNAPSHOT_AT` lies far in the future, so a published Product is current
@@ -78,6 +81,10 @@ MAINTAINERSHIP_SUFFIX = "/maintainership"
 
 REQUEST_CATCH_UP_FAILED = "ibs_request_catch_up_dispatch_failed"
 """The WARNING of a failed package-add request catch-up publication."""
+
+GIT_TRACK_CATCH_UP_FAILED = "git_track_release_catch_up_dispatch_failed"
+"""The WARNING of a failed package-add Git track release catch-up
+publication (git-track-release-detection.md, Structured Logs)."""
 
 
 # ---------------------------------------------------------------------------
@@ -346,5 +353,45 @@ def request_catch_up_failed(ticket_id: uuid.UUID, cause: str) -> dict[str, Any]:
         "log_level": "warning",
         "ticket_id": str(ticket_id),
         "fetcher_name": "sync_ibs_requests",
+        "cause": cause,
+    }
+
+
+def git_track_catch_up(
+    ticket_id: uuid.UUID, queue: str | None = None
+) -> dict[str, Any]:
+    """The one `task_publication.publish_task` call, as recorded
+    `{"task_name": ..., **options}`, of the generic
+    `run_catch_up("detect_git_track_releases", ticket_id)` with the fetcher
+    class's `queue` (`None` today)."""
+    return {
+        "task_name": "run_catch_up",
+        "kwargs": {
+            "fetcher_name": "detect_git_track_releases",
+            "ticket_id": str(ticket_id),
+        },
+        "queue": queue,
+    }
+
+
+def by_fetcher(calls: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Recorded `run_catch_up` publications ordered by fetcher name and
+    Ticket: the specifications order no catch-up of one package addition
+    before another."""
+    return sorted(
+        calls,
+        key=lambda call: (call["kwargs"]["fetcher_name"], call["kwargs"]["ticket_id"]),
+    )
+
+
+def git_track_catch_up_failed(ticket_id: uuid.UUID, cause: str) -> dict[str, Any]:
+    """The complete sanitized WARNING of a failed Git track release catch-up
+    publication: the Ticket UUID, the fetcher name, and the exception class
+    name only."""
+    return {
+        "event": GIT_TRACK_CATCH_UP_FAILED,
+        "log_level": "warning",
+        "ticket_id": str(ticket_id),
+        "fetcher_name": "detect_git_track_releases",
         "cause": cause,
     }

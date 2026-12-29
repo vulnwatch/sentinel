@@ -15,6 +15,7 @@ from app.models.cve_ssvc_assessment import CVESSVCAssessment
 from app.models.fetcher_audit_event import FetcherAuditEvent
 from app.models.fetcher_config import FetcherConfig
 from app.models.fetcher_run import FetcherRun
+from app.models.git_track_pull_request import GitTrackPullRequest
 from app.models.ibs_request import IBSRequest
 from app.models.ibs_request_action import IBSRequestAction
 from app.models.ibs_request_action_track import IBSRequestActionTrack
@@ -55,6 +56,7 @@ __all__ = [
     "FetcherAuditEvent",
     "FetcherConfig",
     "FetcherRun",
+    "GitTrackPullRequest",
     "IBSRequest",
     "IBSRequestAction",
     "IBSRequestActionTrack",

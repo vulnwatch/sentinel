@@ -1804,8 +1804,9 @@ class TestIOThenLock:
         free preliminary read runs (none for a system call); the
         orchestrator's own catalog reads are lock-free; every row lock
         belongs to the delegated boundary, entered after maintainership.
-        No Redis or broker work occurs: the new IBS track only registers
-        the one step-9 post-commit callback, which is not run here
+        No Redis or broker work occurs: the new IBS track and the new Git
+        track only register their two step-9 post-commit callbacks, which
+        are not run here
         (`tests/test_services/test_package_add_request_catch_up.py`)."""
         brokered: list[str] = []
 
@@ -1859,7 +1860,7 @@ class TestIOThenLock:
         delegated = [text for kind, text in events[entered:] if kind == "sql"]
         assert any(m in t for t in delegated for m in LOCK_MARKERS)
         assert brokered == []
-        assert len(detach_post_commit_callbacks(db_session)) == 1
+        assert len(detach_post_commit_callbacks(db_session)) == 2
 
 
 # ---------------------------------------------------------------------------

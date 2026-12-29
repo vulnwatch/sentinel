@@ -272,6 +272,98 @@ class TestEntries:
         assert repr(changelog) == "Changelog(<4 entries>)"
 
 
+_TRICKY_ENTRIES: list[bytes] = [
+    b"prefix CVE-2026-1000 and its extension CVE-2026-10001",
+    b"only the extension CVE-2026-10002",
+    b"followed by a letter CVE-2026-1003a",
+    b"inside a longer token XCVE-2026-1004Y/suffix",
+    b"lower case cve-2026-1005 and mixed Cve-2026-1005",
+    b"twice CVE-2026-1006, again CVE-2026-1006",
+    b"several CVE-2026-1000 CVE-2026-1006 (CVE-2026-1007).",
+    b"equal entry CVE-2026-1008",
+    b"not valid UTF-8 caf\xe9 CVE-2026-1009 \xff\xfe",
+    b"no CVE at all, a short CVE-2026-100 and CVE-26-1010",
+]
+"""Entries that each test one way an ID can be found or missed;
+`_tricky_changelog()` adds a second copy of the equal entry, which counts
+once."""
+
+_CANDIDATE_IDS = [
+    "CVE-2026-1000",
+    "CVE-2026-10001",
+    "CVE-2026-10002",
+    "CVE-2026-1001",
+    "CVE-2026-1003",
+    "CVE-2026-1004",
+    "CVE-2026-1005",
+    "CVE-2026-1006",
+    "CVE-2026-1007",
+    "CVE-2026-1008",
+    "CVE-2026-1009",
+    "CVE-2026-1010",
+    "CVE-2026-0100",
+]
+"""Every ID that an entry above names or nearly names."""
+
+
+def _tricky_changelog() -> Changelog:
+    content = b"".join(SEPARATOR + entry + b"\n" for entry in _TRICKY_ENTRIES)
+    duplicate = SEPARATOR + b"  equal entry CVE-2026-1008  \n"
+    return Changelog(entries=parse_entries([content, duplicate]))
+
+
+@pytest.mark.unit
+class TestEntryCounts:
+    """`Changelog.entry_counts()` equals `entry_count()` for every
+    canonical ID (Changelog Entries: an entry names a CVE when it contains
+    the canonical ID in upper case not followed by another digit; equal
+    entries count once)."""
+
+    def test_counts_are_the_entry_count_of_every_named_id(self) -> None:
+        assert _tricky_changelog().entry_counts() == {
+            "CVE-2026-1000": 2,
+            "CVE-2026-10001": 1,
+            "CVE-2026-10002": 1,
+            "CVE-2026-1003": 1,
+            "CVE-2026-1004": 1,
+            "CVE-2026-1006": 2,
+            "CVE-2026-1007": 1,
+            "CVE-2026-1008": 1,
+            "CVE-2026-1009": 1,
+        }
+
+    @pytest.mark.parametrize("cve_id", _CANDIDATE_IDS)
+    def test_count_equals_entry_count(self, cve_id: str) -> None:
+        changelog = _tricky_changelog()
+
+        assert changelog.entry_counts().get(cve_id, 0) == changelog.entry_count(cve_id)
+
+    def test_every_key_is_a_canonical_id_with_its_entry_count(self) -> None:
+        changelog = _tricky_changelog()
+
+        for cve_id, count in changelog.entry_counts().items():
+            assert changelog.entry_count(cve_id) == count
+
+    def test_id_absent_from_every_entry_is_not_a_key(self) -> None:
+        counts = _tricky_changelog().entry_counts()
+
+        for cve_id in ("CVE-2026-1001", "CVE-2026-1005", "CVE-2026-1010"):
+            assert cve_id not in counts
+
+    def test_fixture_changelog_matches_entry_count(self) -> None:
+        changelog = Changelog(entries=parse_entries([load_changelog()]))
+        counts = changelog.entry_counts()
+
+        assert counts["CVE-2026-0001"] == changelog.entry_count("CVE-2026-0001") == 2
+        assert counts["CVE-2026-0002"] == changelog.entry_count("CVE-2026-0002") == 1
+        assert counts["CVE-2026-00011"] == changelog.entry_count("CVE-2026-00011") == 1
+        assert "CVE-2026-0003" not in counts
+
+    def test_empty_changelog_has_no_counts(self) -> None:
+        assert Changelog(entries=frozenset()).entry_counts() == {}
+        assert Changelog(entries=parse_entries([SEPARATOR])).entry_counts() == {}
+
+
 @pytest.mark.unit
 class TestReadChangelog:
     REPOSITORY = GitRepository("pool", "kernel-source")

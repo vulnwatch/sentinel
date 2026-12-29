@@ -1093,6 +1093,35 @@ class WorkflowType(StrEnum):
     GIT = "git"
 
 
+class GitPullRequestType(StrEnum):
+    """Role of a `GitTrackPullRequest` in the Git maintenance process.
+
+    Category B — classification (Python Enum only). Adding a value requires
+    only a code change. See `docs/data-model.md` (GitPullRequestType Enum)
+    and `docs/features/packages/git-track-release-detection.md` (Pull
+    Requests).
+    """
+
+    PACKAGE = "package"
+    CODESTREAM = "codestream"
+
+
+class GitPullRequestState(StrEnum):
+    """State of a `GitTrackPullRequest` at the last observation.
+
+    Category A — state-machine (VARCHAR + CHECK constraint
+    `chk_git_track_pull_request_state_valid` on `git_track_pull_request.state`).
+    Adding a value requires an Alembic migration. `OPEN` includes a draft;
+    `CLOSED` means closed without a merge and can be reopened. See
+    `docs/data-model.md` (GitPullRequestState Enum) and
+    `docs/features/packages/git-track-release-detection.md` (Data Model).
+    """
+
+    OPEN = "open"
+    MERGED = "merged"
+    CLOSED = "closed"
+
+
 class MilestonePhase(StrEnum):
     """Actor phase of the remediation SLA window, in execution order.
 

@@ -11,13 +11,15 @@ Owning specifications:
   transactions with its outcome table; Resource lifecycle; Audit and
   observability; `add_package_to_ticket()` `audit_comment`,
   `active_ticket_only`, and `allow_excluded_reresolution`; step 9, the
-  package-add IBS request catch-up that a unit attempts after its commit,
-  session close, and Ticket-lock release (Per-package workflow and
-  transactions step 4); Architectural Test Requirement bullets
-  "Maintainership acquisition", "Package audit comments", and "Package-add
-  request catch-up").
+  package-add IBS request and Git track release catch-ups that a unit
+  attempts after its commit, session close, and Ticket-lock release
+  (Per-package workflow and transactions step 4); Architectural Test
+  Requirement bullets "Maintainership acquisition", "Package audit
+  comments", and "Package-add catch-up").
 - docs/features/packages/ibs-submission-tracking.md (Accelerators >
   Package Addition; Structured Logs: `ibs_request_catch_up_dispatch_failed`).
+- docs/features/packages/git-track-release-detection.md (Triggers;
+  Structured Logs: `git_track_release_catch_up_dispatch_failed`).
 - docs/features/tickets/ticket-audit-log.md (`package_added` with
   `user_id = NULL` and the `CVE package resolution` comment;
   `package_maintainer_added`; the workflow creates no event of its own).
@@ -42,7 +44,9 @@ in-process fake behind the substituted `package_service.create_http_client()`;
 creating a client without installing it fails the test.
 `task_publication.publish_task` is substituted by a recorder: a unit that
 creates at least one IBS track publishes exactly one `run_catch_up` for
-`sync_ibs_requests` (`request_catch_up()`), any other outcome none.
+`sync_ibs_requests` (`request_catch_up()`), one that creates at least one
+Git track exactly one for `detect_git_track_releases`
+(`git_track_catch_up()`), and any other outcome none.
 
 Unless a test states otherwise: a Ticket is a committed unassigned CVE-less
 `Analysis` Ticket with `severity_manual = High`; a catalog Product is in
@@ -85,9 +89,13 @@ from app.services.package_service import (
 )
 from app.services.ticket_audit_log import TicketAuditLog
 from tests.support.package_addition import (
+    GIT_TRACK_CATCH_UP_FAILED,
     REQUEST_CATCH_UP_FAILED,
+    by_fetcher,
     codestream,
     fail,
+    git_track_catch_up,
+    git_track_catch_up_failed,
     maintained,
     not_found,
     reply,
@@ -1133,7 +1141,7 @@ def _git_tree(product: Product) -> Tree:
 
 @pytest.mark.integration
 class TestRequestCatchUp:
-    async def test_ibs_and_git_track_creation_publishes_one_request_catch_up(
+    async def test_ibs_and_git_track_creation_publishes_both_catch_ups(
         self,
         world: CommittedWorld,
         sessions: Sessions,
@@ -1141,23 +1149,34 @@ class TestRequestCatchUp:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A unit that creates both an IBS and a Git track commits them with
-        one `package_added` and publishes exactly one request catch-up for
-        the Ticket, with the default queue; the workflow detaches no Ticket
-        convergence effect (issue #786, Convergence)."""
+        one `package_added` and, after its commit and session close,
+        publishes exactly one request catch-up and one Git track release
+        catch-up for the Ticket, each with the default queue; the workflow
+        detaches no Ticket convergence effect (issue #786, Convergence)."""
         ticket = await seed_ticket(world)
         p1, p2 = await current_product(world), await current_product(world)
         (a,) = package_names("a")
+        published.events = sessions.events
         smelt = Smelt(
             {
                 a: resolves(
                     codestream(IBS_REF, "IBS", p1.cpe),
                     codestream(GIT_REF, "SLFO", p2.cpe),
                 )
-            }
+            },
+            sessions.events,
         )
         smelt.install(monkeypatch)
 
         await resolve(sessions, ticket.id, a)
+
+        assert sessions.events == [
+            *http_events(a),
+            ("commit", "0"),
+            ("close", "0"),
+            ("publish", "run_catch_up"),
+            ("publish", "run_catch_up"),
+        ]
 
         assert await committed(world, ticket.id, a) == Committed(
             (ANALYSIS, None),
@@ -1177,21 +1196,29 @@ class TestRequestCatchUp:
             },
             [],
         )
-        assert published.calls == [request_catch_up(ticket.id)]
+        assert by_fetcher(published.calls) == [
+            git_track_catch_up(ticket.id),
+            request_catch_up(ticket.id),
+        ]
 
-    async def test_git_only_track_creation_publishes_nothing(
+    async def test_git_only_track_creation_publishes_one_git_track_catch_up(
         self,
         world: CommittedWorld,
         sessions: Sessions,
         published: Publish,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A package-tree change that creates only a Git track commits it
-        and completes normally without any publication."""
+        """A package-tree change that creates only a Git track commits it,
+        completes normally, and publishes exactly one Git track release
+        catch-up for the Ticket after its commit and session close, and no
+        request catch-up."""
         ticket = await seed_ticket(world)
         product = await current_product(world)
         (a,) = package_names("a")
-        smelt = Smelt({a: resolves(codestream(GIT_REF, "SLFO", product.cpe))})
+        published.events = sessions.events
+        smelt = Smelt(
+            {a: resolves(codestream(GIT_REF, "SLFO", product.cpe))}, sessions.events
+        )
         smelt.install(monkeypatch)
 
         with capture_logs() as logs:
@@ -1201,7 +1228,58 @@ class TestRequestCatchUp:
         assert await committed(world, ticket.id, a) == Committed(
             (ANALYSIS, None), [added(a)], {a: _git_tree(product)}, []
         )
-        assert published.calls == []
+        assert sessions.events == [
+            *http_events(a),
+            ("commit", "0"),
+            ("close", "0"),
+            ("publish", "run_catch_up"),
+        ]
+        assert published.calls == [git_track_catch_up(ticket.id)]
+
+    async def test_git_track_publication_failure_is_logged_and_never_fails_the_unit(
+        self,
+        world: CommittedWorld,
+        sessions: Sessions,
+        published: Publish,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The Git track release catch-up publication raises a broker error
+        carrying a private marker: the unit stays committed, exactly one
+        sanitized `git_track_release_catch_up_dispatch_failed` WARNING is
+        logged, the terminal event is that of a successful invocation, no
+        generic callback error is logged, and no exception text reaches a
+        log."""
+        ticket = await seed_ticket(world)
+        product = await current_product(world)
+        (a,) = package_names("a")
+        error = BrokerOperationalError(
+            f"amqp://sentinel:{MARKER}@broker.example.test//"
+        )
+        published.error = error
+        Smelt({a: resolves(codestream(GIT_REF, "SLFO", product.cpe))}).install(
+            monkeypatch
+        )
+
+        with capture_logs() as logs:
+            await resolve(sessions, ticket.id, a)
+
+        assert [
+            e
+            for e in logs
+            if e["event"] in {GIT_TRACK_CATCH_UP_FAILED, REQUEST_CATCH_UP_FAILED}
+            or str(e["event"]).startswith("ticket_package_resolution_")
+            or e["event"] == "post_commit_callback_failed"
+        ] == [
+            git_track_catch_up_failed(ticket.id, "OperationalError"),
+            completed(ticket.id, 1, package_tree_changed=1),
+        ]
+        assert published.calls == [git_track_catch_up(ticket.id)]
+        assert await committed(world, ticket.id, a) == Committed(
+            (ANALYSIS, None), [added(a)], {a: _git_tree(product)}, []
+        )
+        rendered = repr(logs)
+        for forbidden in (MARKER, "broker.example.test", "amqp://"):
+            assert forbidden not in rendered
 
     async def test_each_ibs_track_creating_unit_publishes_after_commit_and_release(
         self,

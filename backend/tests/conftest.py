@@ -43,6 +43,8 @@ os.environ.setdefault(
 from app.api.dependencies import SESSION_COOKIE_NAME
 from app.api.health import get_readiness_redis_urls
 from app.core.enums import (
+    GitPullRequestState,
+    GitPullRequestType,
     IBSRequestActionType,
     IBSRequestState,
     ProductReleaseEvidence,
@@ -74,6 +76,7 @@ from app.models import (
     FetcherAuditEvent,
     FetcherConfig,
     FetcherRun,
+    GitTrackPullRequest,
     IBSRequest,
     IBSRequestAction,
     IBSRequestActionTrack,
@@ -2307,6 +2310,70 @@ def ibs_request_action_track_factory(
                 await ticket_package_track_factory()
             ).id
         instance = IBSRequestActionTrack(**overrides)
+        db_session.add(instance)
+        await db_session.flush()
+        return instance
+
+    return _create
+
+
+@pytest.fixture
+def git_track_pull_request_factory(
+    db_session: AsyncSession,
+    ticket_package_track_factory: Callable[..., Awaitable[TicketPackageTrack]],
+) -> Callable[..., Awaitable[GitTrackPullRequest]]:
+    """Factory fixture for `GitTrackPullRequest` model instances.
+
+    See docs/features/platform/testing-strategy.md (Model Factory
+    Fixtures) for the canonical shape this fixture follows.
+
+    Bypasses Git track release detection on purpose: model-layer tests
+    exercise the raw persistence contract, so `pull_request_type` is not
+    validated against `GitPullRequestType` and no pull request is matched
+    against the track at this layer.
+
+    Defaults:
+    - `ticket_package_track_id`: a freshly created Git track (fictional
+      codestream `EXAMPLE:Git:<n>`), when not overridden.
+    - `pull_request_type`: `package`.
+    - `repository`: `pool/example-<n>` and `number`: `<n>`, both derived
+      from a per-fixture counter, so repeated calls on one track don't
+      collide on the `(ticket_package_track_id, repository, number)`
+      UNIQUE constraint.
+    - `state`: `open`.
+    - `upstream_created_at`: a fixed fictional UTC time.
+    - `upstream_closed_at`: `NULL` for an `open` pull request and one hour
+      after `upstream_created_at` otherwise, when not overridden
+      (`chk_git_track_pull_request_closed_at_coherence`).
+    """
+
+    counter = itertools.count(1)
+    created_at = datetime(2099, 1, 1, 9, 0, tzinfo=UTC)
+
+    async def _create(**overrides: Any) -> GitTrackPullRequest:
+        n = next(counter)
+        if "ticket_package_track_id" not in overrides:
+            overrides["ticket_package_track_id"] = (
+                await ticket_package_track_factory(
+                    workflow_type=WorkflowType.GIT.value,
+                    reference=f"EXAMPLE:Git:{n}",
+                )
+            ).id
+        defaults: dict[str, Any] = {
+            "pull_request_type": GitPullRequestType.PACKAGE.value,
+            "repository": f"pool/example-{n}",
+            "number": n,
+            "state": GitPullRequestState.OPEN.value,
+            "upstream_created_at": created_at,
+        }
+        defaults.update(overrides)
+        if "upstream_closed_at" not in overrides:
+            defaults["upstream_closed_at"] = (
+                None
+                if defaults["state"] == GitPullRequestState.OPEN.value
+                else defaults["upstream_created_at"] + timedelta(hours=1)
+            )
+        instance = GitTrackPullRequest(**defaults)
         db_session.add(instance)
         await db_session.flush()
         return instance

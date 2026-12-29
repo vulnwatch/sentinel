@@ -1325,6 +1325,9 @@ operations produce; `None` is the system actor."""
 TABLE_EXCEPTIONS: Final = frozenset(
     {
         "api_key",  # API keys are out of scope (example-dataset.md, Scope)
+        # Temporary: work item 2c of #1548 adds the Git pull requests of the
+        # dataset, and #1555 removes this exception.
+        "git_track_pull_request",
         "session",  # sessions are out of scope
         "track_release_checkpoint",  # IBS track release checkpoints are out of scope
     }
