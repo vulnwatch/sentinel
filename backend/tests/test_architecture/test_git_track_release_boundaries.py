@@ -2,15 +2,22 @@
 codestream boundaries.
 
 - `_apply_locally()` in `app/services/packages/git_track_release.py` is
-  the only function of the detector that takes the Ticket row lock; it is
-  called only by `_Run._apply()`, performs no HTTP, Redis, or Celery I/O,
-  makes no `SuseGitClient` or `_Reads` call, and never commits, rolls back,
-  or closes the unit session it is given
+  the only function of the detector that takes the Ticket row lock, and
+  `apply_git_track_observation()` the only other function that takes it.
+  `_apply_locally()` is called only by `_Run._apply()`, and
+  `_write_observation()`, which performs their writes under that lock, only
+  by the two of them. All three
+  perform no HTTP, Redis, or Celery I/O, make no `SuseGitClient` or
+  `_Reads` call, and never commit, roll back, or close the session they
+  are given
   (docs/features/packages/git-track-release-detection.md, Shared
   Reconciliation, Algorithm: no network request, Redis command, or task
   publication while a Ticket lock is held; Local Outcome;
   docs/features/packages/package-service.md, Module invariant:
   I/O-then-Lock pattern).
+- The example dataset loader is the only module that references
+  `apply_git_track_observation()` (Trusted Observation Application: its
+  only caller). A self-test proves that every reference form is found.
 - No other function of `git_track_release.py` and no function of the
   fetcher module `detect_git_track_releases.py` takes a lock, and the
   selection and snapshot reads never write or end their transaction
@@ -54,12 +61,18 @@ _FETCHER = _PACKAGES / "detect_git_track_releases.py"
 _PACKAGE = "app.services.packages"
 
 _LOCKING: Final = "_apply_locally"
+_TRUSTED: Final = "apply_git_track_observation"
+_TRUSTED_CALLER: Final = "services/example_dataset.py"
+_WRITER: Final = "_write_observation"
 _APPLY: Final = "_Run._apply"
 _SELECTION: Final = "select_git_track_ids"
 _SNAPSHOT: Final = "load_git_track_snapshots"
 _FETCHER_CLASS: Final = "DetectGitTrackReleases"
 
-_LOCK_OWNERS: Final[dict[Path, list[str]]] = {_BOUNDARY: [_LOCKING], _FETCHER: []}
+_LOCK_OWNERS: Final[dict[Path, list[str]]] = {
+    _BOUNDARY: [_LOCKING, _TRUSTED],
+    _FETCHER: [],
+}
 """Every detector module and the qualified functions allowed to take a
 row lock in it (the fetcher module joins with none)."""
 
@@ -301,11 +314,14 @@ class TestTicketLockPlacement:
     def test_every_other_function_of_the_boundary_takes_no_lock(self) -> None:
         functions = _functions(_tree(_BOUNDARY))
 
-        assert {_LOCKING, _APPLY, _SELECTION, _SNAPSHOT} <= set(functions)
+        assert {_LOCKING, _TRUSTED, _WRITER, _APPLY, _SELECTION, _SNAPSHOT} <= set(
+            functions
+        )
         assert [
             name
             for name, body in functions.items()
-            if name != _LOCKING and "with_for_update" in _referenced_names(body)
+            if name not in {_LOCKING, _TRUSTED}
+            and "with_for_update" in _referenced_names(body)
         ] == []
 
     def test_locking_function_is_called_only_by_apply(self) -> None:
@@ -333,16 +349,43 @@ class TestTicketLockPlacement:
 
         assert sites == [("services/packages/git_track_release.py", _APPLY)]
 
+    def test_shared_writer_is_called_only_by_the_lock_owners(self) -> None:
+        """`_write_observation()` writes under the Ticket lock that its caller
+        holds (Data Model: each row is written only under the lock of its own
+        Ticket), so only the two lock owners call it."""
+        callers = sorted(
+            str(_qualified_function(node, parents))
+            for path in sorted(APP_ROOT.rglob("*.py"))
+            for tree in [_tree(path)]
+            for parents in [_parents(tree)]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id == _WRITER)
+                or (isinstance(node.func, ast.Attribute) and node.func.attr == _WRITER)
+            )
+        )
+        referenced_in = {
+            str(path.relative_to(APP_ROOT))
+            for path in sorted(APP_ROOT.rglob("*.py"))
+            if _WRITER in _referenced_names(_tree(path))
+        }
+
+        assert callers == sorted([_LOCKING, _TRUSTED])
+        assert referenced_in == {"services/packages/git_track_release.py"}
+
 
 @pytest.mark.unit
 class TestLockingFunctionBody:
-    def test_performs_no_http_git_broker_or_redis_io(self) -> None:
-        body = _functions(_tree(_BOUNDARY))[_LOCKING]
+    @pytest.mark.parametrize("name", [_LOCKING, _TRUSTED, _WRITER])
+    def test_performs_no_http_git_broker_or_redis_io(self, name: str) -> None:
+        body = _functions(_tree(_BOUNDARY))[name]
 
         assert _referenced_names(body) & _IO_NAMES == set()
 
-    def test_never_commits_rolls_back_or_closes_the_unit(self) -> None:
-        body = _functions(_tree(_BOUNDARY))[_LOCKING]
+    @pytest.mark.parametrize("name", [_LOCKING, _TRUSTED, _WRITER])
+    def test_never_commits_rolls_back_or_closes_the_session(self, name: str) -> None:
+        body = _functions(_tree(_BOUNDARY))[name]
 
         assert _called_attributes(body) & {"commit", "rollback", "close"} == set()
 
@@ -353,6 +396,46 @@ class TestLockingFunctionBody:
         body = _functions(_tree(_BOUNDARY))[name]
 
         assert _session_calls(body, "db") & _SESSION_WRITES == set()
+
+
+def _references(tree: ast.AST, name: str) -> bool:
+    """Whether `tree` references `name` through a name, an attribute, or an
+    import alias."""
+    return any(
+        (isinstance(node, ast.Name) and node.id == name)
+        or (isinstance(node, ast.Attribute) and node.attr == name)
+        or (isinstance(node, ast.alias) and node.name == name)
+        for node in ast.walk(tree)
+    )
+
+
+@pytest.mark.unit
+class TestTrustedObservationApplication:
+    def test_only_the_example_dataset_loader_references_it(self) -> None:
+        """The defining module only defines it, so it is not among the
+        referencing modules."""
+        modules = {
+            str(path.relative_to(APP_ROOT))
+            for path in sorted(APP_ROOT.rglob("*.py"))
+            if _references(_tree(path), _TRUSTED)
+        }
+
+        assert modules == {_TRUSTED_CALLER}
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            (f"from x import {_TRUSTED} as renamed\n", True),
+            (f"import x\nx.{_TRUSTED}()\n", True),
+            (f"{_TRUSTED}()\n", True),
+            ("from x import apply_git_track\n", False),
+        ],
+        ids=["import-alias", "attribute", "name", "other-name"],
+    )
+    def test_reference_detection_finds_every_form(
+        self, source: str, expected: bool
+    ) -> None:
+        assert _references(ast.parse(source), _TRUSTED) is expected
 
 
 @pytest.mark.unit

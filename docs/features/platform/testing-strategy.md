@@ -3041,12 +3041,12 @@ visibility predicate.
 - Ticket lists, the assignees of the visible Tickets, CVE lists, the global
   CVE source listing, cross-Ticket package search, Ticket audit lists, the
   caller's own Ticket audit events across Tickets, submission/release lists,
-  and maintainer workbench lists are
+  pull request lists, and maintainer workbench lists are
   exercised with mixed visible and invisible Tickets. No
   returned item may derive from an invisible Ticket, and every paginated
   `meta.total` excludes invisible rows.
-  A scoped audit or submission/release request for an invisible Ticket returns
-  the resource-appropriate 404 rather than an empty collection.
+  A scoped audit, submission/release, or pull request read for an invisible
+  Ticket returns the resource-appropriate 404 rather than an empty collection.
 - Visibility is part of the database selection before sorting and pagination.
   Count and items derive from one coherent database view, not merely the same
   caller predicate evaluated by independently observed statements.
@@ -3065,8 +3065,9 @@ visibility predicate.
 **Single, nested, and assembled reads:**
 
 - Parameterize Ticket detail, package tree, references, Ticket audit, Ticket
-  actors, submission requests, release requests, CVSS assessments, and per-CVE
-  source status over missing, visible, and inaccessible resources and over
+  actors, submission requests, release requests, pull requests, CVSS
+  assessments, and per-CVE source status over missing, visible, and
+  inaccessible resources and over
   concurrent confidentiality, grant, included-package, and CVE-to-Ticket
   association changes where the resource is CVE-derived. Maintainer
   per-Ticket detail is included and evaluates accessibility before status or

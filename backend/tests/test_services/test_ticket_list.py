@@ -1959,12 +1959,14 @@ class TestOverdueFilter:
             status=TicketStatus.NEW.value, created_at=CREATED_AT
         )
         await deadline_world.build(
-            # Git later phases are unobservable (`null`); `Analyzed` has
-            # completed triage.
+            # A released Git track has `submission` and `um` done and an
+            # unobservable (`null`) `qa`; `Analyzed` has completed triage.
             _overdue_track_case(
                 "git",
                 workflow_type=WorkflowType.GIT,
                 ticket_status=TicketStatus.ANALYZED,
+                track_status=PackageStatus.FIXED,
+                delivery_status=DeliveryStatus.RELEASED,
             )
         )
 
@@ -1972,6 +1974,9 @@ class TestOverdueFilter:
         assert set(await _ids(db_session, overdue=both)) == _set(
             [submission.ticket, triage_only]
         )
+        assert await _ids(db_session, overdue=[MilestonePhase.QA]) == [
+            _sntl(submission.ticket)
+        ]
         assert await _ids(db_session, overdue=both, status=[TicketStatus.NEW]) == [
             _sntl(triage_only)
         ]

@@ -171,12 +171,13 @@ _TRIAGE_DUE_DESCRIPTION = (
 )
 _SUBMISSION_DUE_DESCRIPTION = (
     "Due date (UTC) of the submission milestone, in which the maintainer "
-    "prepares the fix and submits it to IBS (submission request, SR)."
+    "prepares the fix and submits it: a submission request (SR) in IBS, or a "
+    "pull request that carries the fix for a Git track."
 )
 _UM_DUE_DESCRIPTION = (
     "Due date (UTC) of the UM milestone, in which the UM (SUSE maintenance "
-    "update team) prepares the maintenance update and creates the release "
-    "request (RR)."
+    "update team) prepares the maintenance update: a release request (RR) in "
+    "IBS, or a pull request to the codestream repository for a Git track."
 )
 _QA_DUE_DESCRIPTION = (
     "Due date (UTC) of the QA milestone, in which QA (quality assurance) "
@@ -193,7 +194,7 @@ _CURRENT_PHASE_DESCRIPTION = (
     "Sentinel observes: `triage` (the VA, Vulnerability Analyst, decides "
     "affectedness) while the Ticket is `new` or `analysis`; otherwise "
     "`submission` (the maintainer submits the fix), `um` (the UM, SUSE "
-    "maintenance update team, creates the release request), or `qa` (QA, "
+    "maintenance update team, prepares the maintenance update), or `qa` (QA, "
     "quality assurance, tests the update before publication) when the Ticket "
     "is not `resolved` and at least one track has that milestone `pending` "
     "or `overdue`. A phase that a track reports as `null` (not observable) "

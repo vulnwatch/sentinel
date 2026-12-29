@@ -10,7 +10,7 @@ Owning specifications:
   Architectural Test Requirement bullets "Ticket convergence workflow",
   "Maintainership acquisition" (convergence path), "Package audit
   comments", and the convergence half of "Concurrent direct mutations").
-- docs/features/packages/package-model.md (IBS Workflow Applicability and
+- docs/features/packages/package-model.md (Workflow Applicability and
   Convergence > Ticket Convergence; Acceleration and permanent recovery
   ownership).
 - docs/features/packages/package-maintainership.md (Acquisition Workflow >

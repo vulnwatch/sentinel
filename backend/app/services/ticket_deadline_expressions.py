@@ -73,6 +73,7 @@ from app.core.enums import (
     MANUAL_ZONE_TICKET_STATUSES,
     CurrentPhase,
     DeliveryStatus,
+    GitPullRequestType,
     IBSRequestActionType,
     MilestonePhase,
     MilestoneStatus,
@@ -80,6 +81,7 @@ from app.core.enums import (
     TicketStatus,
     WorkflowType,
 )
+from app.models.git_track_pull_request import GitTrackPullRequest
 from app.models.ibs_request import IBSRequest
 from app.models.ibs_request_action import IBSRequestAction
 from app.models.ibs_request_action_track import IBSRequestActionTrack
@@ -93,6 +95,7 @@ from app.services.package_actionability import (
     track_actionable_expression,
 )
 from app.services.ticket_deadlines import (
+    ACTIVE_CODESTREAM_PULL_REQUEST_STATES,
     ACTIVE_RELEASE_REQUEST_STATES,
     LATER_PHASE_APPLICABLE_STATUSES,
     PHASE_SHARES,
@@ -309,6 +312,47 @@ def active_release_request_exists(
     )
 
 
+def active_codestream_pull_request_exists(
+    *, track: TrackEntity = TicketPackageTrack
+) -> ColumnElement[bool]:
+    """Build the codestream pull request `um` evidence of `track`.
+
+    True exactly when `track` has a `GitTrackPullRequest` of type
+    `codestream` whose state is in `ACTIVE_CODESTREAM_PULL_REQUEST_STATES`
+    (`open`, `merged`). Uses existence semantics over the persisted rows;
+    it never writes or reconciles them. Raises no exception.
+    """
+    return exists(
+        select(GitTrackPullRequest.id)
+        .where(
+            GitTrackPullRequest.ticket_package_track_id == track.id,
+            GitTrackPullRequest.pull_request_type
+            == GitPullRequestType.CODESTREAM.value,
+            GitTrackPullRequest.state.in_(
+                _sorted_values(ACTIVE_CODESTREAM_PULL_REQUEST_STATES)
+            ),
+        )
+        .correlate_except(GitTrackPullRequest)
+    )
+
+
+def um_evidence_exists(
+    *, track: TrackEntity = TicketPackageTrack
+) -> ColumnElement[bool]:
+    """Build the request or pull request `um` evidence of `track`
+    (ticket-deadlines.md, Completion Evidence): an active correlated
+    release request (`active_release_request_exists()`) or an active
+    codestream pull request (`active_codestream_pull_request_exists()`),
+    for either workflow. The `RELEASED` delivery, the third kind of `um`
+    evidence, is a column of the track and is not included. Raises no
+    exception.
+    """
+    return or_(
+        active_release_request_exists(track=track),
+        active_codestream_pull_request_exists(track=track),
+    )
+
+
 def _actionable_eligible_products(
     evaluation_date: date,
     *,
@@ -368,15 +412,16 @@ def track_milestone_status_expression(
     of ticket-deadlines.md (Track Milestones), identically to
     `resolve_track_milestones()`: NULL when no SLA applies (the phase's due
     date is NULL); `not_applicable` for a non-actionable track
-    (`track_actionable_expression()`); NULL when the Ticket has no CVE or
-    the track is a Git track; `not_applicable` unless the track status is
-    `ANALYSIS`, `AFFECTED`, or `FIXED` and at least one actionable Product
-    of the track has persisted `eligible = true`. Otherwise the phase is
-    `done` when it or a later phase has completion evidence (`submission`:
-    delivery `IN_PROGRESS` or `RELEASED`; `um`: an active correlated
-    release request or delivery `RELEASED`; `qa`: no actionable eligible
-    Product has `release_evidence IS NULL`), `overdue` when its due date is
-    strictly before `evaluation_instant`, and `pending` otherwise.
+    (`track_actionable_expression()`); NULL when the Ticket has no CVE, and
+    NULL for `qa` of a Git track; `not_applicable` unless the track status
+    is `ANALYSIS`, `AFFECTED`, or `FIXED` and at least one actionable
+    Product of the track has persisted `eligible = true`. Otherwise the
+    phase is `done` when it or a later observable phase has completion
+    evidence (`submission`: delivery `IN_PROGRESS` or `RELEASED`; `um`:
+    `um_evidence_exists()` or delivery `RELEASED`; `qa`, only for an IBS
+    track: no actionable eligible Product has `release_evidence IS NULL`),
+    `overdue` when its due date is strictly before `evaluation_instant`,
+    and `pending` otherwise.
 
     Raises:
         ValueError: `phase` is `triage` (the Ticket-level `overdue=triage`
@@ -402,12 +447,14 @@ def track_milestone_status_expression(
     )
 
     released = track.delivery_status == DeliveryStatus.RELEASED.value
+    git = track.workflow_type == WorkflowType.GIT.value
     evidence: dict[MilestonePhase, ColumnElement[bool]] = {
         MilestonePhase.SUBMISSION: track.delivery_status.in_(
             _sorted_values(SUBMITTED_DELIVERY_STATUSES)
         ),
-        MilestonePhase.UM: or_(active_release_request_exists(track=track), released),
-        MilestonePhase.QA: ~has_unreleased_actionable_eligible,
+        MilestonePhase.UM: or_(um_evidence_exists(track=track), released),
+        # The `qa` of a Git track is NULL, so it lends no evidence.
+        MilestonePhase.QA: and_(~git, ~has_unreleased_actionable_eligible),
     }
     completed = or_(*(evidence[p] for p in _LATER_PHASES[_LATER_PHASES.index(phase) :]))
     due_at = due.for_phase(phase)
@@ -419,10 +466,9 @@ def track_milestone_status_expression(
             literal(MilestoneStatus.NOT_APPLICABLE.value),
         ),
         (
-            or_(
-                ticket.cve_id.is_(None),
-                track.workflow_type == WorkflowType.GIT.value,
-            ),
+            ticket.cve_id.is_(None)
+            if phase is not MilestonePhase.QA
+            else or_(ticket.cve_id.is_(None), git),
             null(),
         ),
         (
@@ -493,18 +539,23 @@ def _track_phase_code(
     existence checks instead of theirs (ticket-deadlines.md, Track
     Milestones):
 
-    - an unobservable track (a Ticket without a CVE, or a Git track) has
-      every later member `null` when it is actionable and
-      `not_applicable` otherwise;
-    - an observable track has a later phase open exactly when its status
-      is applicable and it has an actionable eligible Product without
-      `release_evidence`; otherwise its later members are `not_applicable` or,
-      with `qa` evidence, all `done` (Monotonicity). Such a Product also
-      makes the track actionable;
-    - with `qa` open, the remaining evidence selects the earliest open
-      phase: `qa` with `um` evidence (an active correlated release
-      request or delivery `RELEASED`), `um` with only `submission`
-      evidence left (delivery `IN_PROGRESS`), otherwise `submission`.
+    - a non-actionable track has every later member `not_applicable`;
+    - on a Ticket without a CVE, an actionable track has every later
+      member `null`;
+    - an actionable Git track has `qa` `null`. Its `submission` and `um`
+      are `not_applicable` unless its status is applicable and it has an
+      actionable eligible Product, `done` with `um` evidence (the request
+      or pull request evidence of `um_evidence_exists()`, or delivery
+      `RELEASED`), and otherwise open: `um` with only `submission`
+      evidence (delivery `IN_PROGRESS`), else `submission`;
+    - an IBS track has a later phase open exactly when its status is
+      applicable and it has an actionable eligible Product without
+      `release_evidence`; otherwise its later members are
+      `not_applicable` or, with `qa` evidence, all `done` (Monotonicity).
+      Such a Product also makes the track actionable. With `qa` open, the
+      remaining evidence selects the earliest open phase: `qa` with `um`
+      evidence, `um` with only `submission` evidence left, otherwise
+      `submission`.
 
     An open phase yields its `overdue` code when its due date is strictly
     before `instant`, otherwise its `pending` code.
@@ -517,25 +568,42 @@ def _track_phase_code(
         )
         return code
 
+    actionable = track_actionable_expression(
+        evaluation_date, package=package, track=track
+    )
+    applicable_status = track.status.in_(
+        _sorted_values(LATER_PHASE_APPLICABLE_STATUSES)
+    )
+    um_done = or_(
+        track.delivery_status == DeliveryStatus.RELEASED.value,
+        um_evidence_exists(track=track),
+    )
+    submitted = track.delivery_status.in_(_sorted_values(SUBMITTED_DELIVERY_STATUSES))
+
     unobservable_code: ColumnElement[int] = case(
+        (actionable, _NULL_MEMBER_CODE), else_=_NO_OPEN_PHASE_CODE
+    )
+    git_code: ColumnElement[int] = case(
+        (~actionable, _NO_OPEN_PHASE_CODE),
         (
-            track_actionable_expression(evaluation_date, package=package, track=track),
+            ~and_(
+                applicable_status,
+                exists(
+                    _actionable_eligible_products(
+                        evaluation_date, package=package, track=track
+                    )
+                ),
+            ),
             _NULL_MEMBER_CODE,
         ),
-        else_=_NO_OPEN_PHASE_CODE,
+        (um_done, _NULL_MEMBER_CODE),
+        (submitted, open_code(MilestonePhase.UM)),
+        else_=open_code(MilestonePhase.SUBMISSION),
     )
     code: ColumnElement[int] = case(
-        (
-            or_(
-                ticket.cve_id.is_(None),
-                track.workflow_type == WorkflowType.GIT.value,
-            ),
-            unobservable_code,
-        ),
-        (
-            ~track.status.in_(_sorted_values(LATER_PHASE_APPLICABLE_STATUSES)),
-            _NO_OPEN_PHASE_CODE,
-        ),
+        (ticket.cve_id.is_(None), unobservable_code),
+        (track.workflow_type == WorkflowType.GIT.value, git_code),
+        (~applicable_status, _NO_OPEN_PHASE_CODE),
         (
             ~exists(
                 _actionable_eligible_products(
@@ -544,17 +612,8 @@ def _track_phase_code(
             ),
             _NO_OPEN_PHASE_CODE,
         ),
-        (
-            or_(
-                track.delivery_status == DeliveryStatus.RELEASED.value,
-                active_release_request_exists(track=track),
-            ),
-            open_code(MilestonePhase.QA),
-        ),
-        (
-            track.delivery_status.in_(_sorted_values(SUBMITTED_DELIVERY_STATUSES)),
-            open_code(MilestonePhase.UM),
-        ),
+        (um_done, open_code(MilestonePhase.QA)),
+        (submitted, open_code(MilestonePhase.UM)),
         else_=open_code(MilestonePhase.SUBMISSION),
     )
     return code

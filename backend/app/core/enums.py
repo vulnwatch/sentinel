@@ -538,6 +538,20 @@ class IBSRequestSortField(StrEnum):
     UPSTREAM_UPDATED_AT = "upstream_updated_at"
 
 
+class GitPullRequestSortField(StrEnum):
+    """Sortable fields for the Ticket pull request list.
+
+    Category B — classification (Python Enum only; never stored in the
+    database). See `docs/features/packages/git-track-release-detection.md`
+    (List Pull Requests): both fields are the upstream times of the pull
+    request, never the local row chronology; `upstream_closed_at` is
+    nullable and sorts `NULL` last.
+    """
+
+    UPSTREAM_CREATED_AT = "upstream_created_at"
+    UPSTREAM_CLOSED_AT = "upstream_closed_at"
+
+
 class CatalogPresence(StrEnum):
     """Derived membership of a Product in the latest complete SMELT snapshot.
 

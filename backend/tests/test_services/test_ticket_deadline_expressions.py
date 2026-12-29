@@ -41,6 +41,8 @@ import tests.test_services.test_ticket_list as list_tests
 from app.core.enums import (
     CurrentPhase,
     DeliveryStatus,
+    GitPullRequestState,
+    GitPullRequestType,
     IBSRequestActionType,
     IBSRequestState,
     MilestonePhase,
@@ -48,6 +50,7 @@ from app.core.enums import (
     PackageStatus,
     Severity,
     TicketStatus,
+    WorkflowType,
 )
 from app.models.ticket import Ticket
 from app.models.ticket_audit_event import TicketAuditEvent
@@ -56,20 +59,26 @@ from app.models.ticket_package_track import TicketPackageTrack
 from app.services import ticket_deadline_expressions
 from app.services.ticket_deadline_expressions import (
     TicketDueDateExpressions,
+    active_codestream_pull_request_exists,
     active_release_request_exists,
     sla_days_expression,
     ticket_current_due_date_expression,
     ticket_current_phase_expressions,
     ticket_due_date_expressions,
     track_milestone_status_expression,
+    um_evidence_exists,
 )
 from app.services.ticket_deadlines import (
+    ACTIVE_CODESTREAM_PULL_REQUEST_STATES,
     ACTIVE_RELEASE_REQUEST_STATES,
     TRIAGE_OPEN_TICKET_STATUSES,
     TicketCurrentPhase,
     compute_due_dates,
     resolve_ticket_current_phase,
     resolve_track_milestones,
+)
+from tests.support.deadline_matrix import (
+    ACTIVE_CODESTREAM_PULL_REQUEST_STATES as MATRIX_ACTIVE_PULL_REQUEST_STATES,
 )
 from tests.support.deadline_matrix import (
     ACTIVE_RELEASE_REQUEST_STATES as MATRIX_ACTIVE_STATES,
@@ -87,6 +96,7 @@ from tests.support.deadline_matrix import (
     TICKET_PHASE_EXPECTATION_FIELDS,
     DeadlineCase,
     ProductEvidence,
+    PullRequestEvidence,
     RequestEvidence,
     TicketPhaseCase,
     TrackEvidence,
@@ -396,6 +406,9 @@ class TestSharedMatrixStructure:
 
     def test_matrix_active_states_match_the_specification_constant(self) -> None:
         assert MATRIX_ACTIVE_STATES == ACTIVE_RELEASE_REQUEST_STATES
+        assert MATRIX_ACTIVE_PULL_REQUEST_STATES == (
+            ACTIVE_CODESTREAM_PULL_REQUEST_STATES
+        )
 
     def test_matrix_covers_every_required_evidence_dimension(self) -> None:
         cases = DEADLINE_CASES
@@ -416,6 +429,23 @@ class TestSharedMatrixStructure:
             c.requests and all(r.action_type is INCIDENT for r in c.requests)
             for c in cases
         )
+        correlated_codestream_states = {
+            pr.state
+            for c in cases
+            for pr in c.pull_requests
+            if pr.pull_request_type is GitPullRequestType.CODESTREAM and pr.correlated
+        }
+        assert correlated_codestream_states == set(GitPullRequestState)
+        assert any(not pr.correlated for c in cases for pr in c.pull_requests)
+        assert any(
+            c.pull_requests
+            and all(
+                pr.pull_request_type is GitPullRequestType.PACKAGE
+                for pr in c.pull_requests
+            )
+            for c in cases
+        )
+        assert {c.workflow_type for c in cases if c.pull_requests} == set(WorkflowType)
         assert any(c.package_excluded for c in cases)
         assert any(c.track_excluded for c in cases)
         assert any(c.products and all(p.eol for p in c.products) for c in cases)
@@ -742,6 +772,42 @@ class TestMilestoneFilteringAndCounting:
 
         assert rows == {with_rr.track.id: True, sibling.track.id: False}
 
+    async def test_codestream_pull_request_evidence_is_scoped_to_the_given_track(
+        self,
+        db_session: AsyncSession,
+        deadline_world: DeadlineWorld,
+    ) -> None:
+        with_pr = await deadline_world.build(
+            dataclasses.replace(
+                _overdue_case("pr"), pull_requests=(PullRequestEvidence(),)
+            )
+        )
+        sibling = await deadline_world.build(
+            _overdue_case("sibling"), ticket=with_pr.ticket
+        )
+        with_rr = await deadline_world.build(
+            dataclasses.replace(_overdue_case("rr"), requests=(RequestEvidence(),)),
+            ticket=with_pr.ticket,
+        )
+        track = aliased(TicketPackageTrack)
+
+        result = await db_session.execute(
+            select(
+                track.id,
+                active_codestream_pull_request_exists(track=track),
+                um_evidence_exists(track=track),
+            ).where(
+                track.id.in_([with_pr.track.id, sibling.track.id, with_rr.track.id])
+            )
+        )
+        rows = {row[0]: (row[1], row[2]) for row in result}
+
+        assert rows == {
+            with_pr.track.id: (True, True),
+            sibling.track.id: (False, False),
+            with_rr.track.id: (False, True),
+        }
+
     async def test_evaluation_writes_no_row_and_creates_no_event(
         self,
         db_session: AsyncSession,
@@ -821,6 +887,20 @@ class TestMilestoneExpressionGuards:
                 state in ACTIVE_RELEASE_REQUEST_STATES
             )
 
+    def test_codestream_pull_request_evidence_matches_type_and_states(self) -> None:
+        compiled = str(
+            select(active_codestream_pull_request_exists()).compile(
+                compile_kwargs={"literal_binds": True}
+            )
+        )
+
+        assert f"'{GitPullRequestType.CODESTREAM.value}'" in compiled
+        assert f"'{GitPullRequestType.PACKAGE.value}'" not in compiled
+        for state in GitPullRequestState:
+            assert (f"'{state.value}'" in compiled) is (
+                state in ACTIVE_CODESTREAM_PULL_REQUEST_STATES
+            )
+
 
 # ---------------------------------------------------------------------------
 # Module boundary
@@ -854,6 +934,8 @@ class TestModuleBoundary:
             ticket_due_date_expressions,
             track_milestone_status_expression,
             active_release_request_exists,
+            active_codestream_pull_request_exists,
+            um_evidence_exists,
             ticket_current_phase_expressions,
             ticket_current_due_date_expression,
         ):

@@ -1,10 +1,10 @@
 """The Git track release reconciliation.
 
 Implements docs/features/packages/git-track-release-detection.md (Scope;
-Sources of a Track; Evidence; Derivation; Shared Reconciliation, without
-Trusted Observation Application; Error Handling; Metrics; Structured Logs)
-for the periodic fetcher and the per-Ticket catch-up of
-`detect_git_track_releases`:
+Sources of a Track; Evidence; Derivation; Shared Reconciliation; Trusted
+Observation Application; Error Handling; Metrics; Structured Logs) for the
+periodic fetcher and the per-Ticket catch-up of `detect_git_track_releases`,
+and for the example dataset loader:
 
 - `select_git_track_ids()` is the read-only selection of the tracks in
   Scope: Git tracks of active Tickets with a CVE that are not settled.
@@ -15,9 +15,15 @@ for the periodic fetcher and the per-Ticket catch-up of
 - `reconcile_git_track_releases()` is the shared operation. It reads the
   sources and pull requests of every track from SMELT and `src.suse.de`
   outside every transaction, then applies each complete observation in one
-  transaction of its own (`_apply_locally()`), the only function that takes
-  the Ticket row lock. No request, wait, or publication occurs while that
-  lock is held.
+  transaction of its own (`_apply_locally()`). No request, wait, or
+  publication occurs while the Ticket row lock is held.
+- `apply_git_track_observation()` applies one complete observation that
+  its only caller, the example dataset loader, supplies, in that caller's
+  transaction and without a network request.
+
+`_apply_locally()` and `apply_git_track_observation()` are the only
+functions that take the Ticket row lock; both write through
+`_write_observation()` (Local Outcome steps 4 to 7).
 
 Reads are reused within one invocation: every codestream location and
 branch commit, package entry, package state, pull request list, pull
@@ -56,6 +62,7 @@ from app.core.enums import (
     WorkflowType,
 )
 from app.core.exceptions import TicketNotMutableError
+from app.core.external_strings import contains_inadmissible_character
 from app.database import (
     async_session_factory,
     commit_definitely_failed,
@@ -904,10 +911,82 @@ async def _apply_locally(
         )
         return _LocalResult() if already else _LocalResult(concurrent=True)
 
+    writes = await _write_observation(
+        db,
+        ticket_id=snapshot.ticket_id,
+        package_id=snapshot.package_id,
+        track=track,
+        stored=stored,
+        rows=observation.rows,
+        target=target,
+        fixed=fixed,
+        fix_count=fix_count,
+    )
+    return _LocalResult(kind=writes.kind, wrote=writes.wrote)
+
+
+@dataclass(frozen=True, slots=True)
+class _Writes:
+    """What `_write_observation()` changed."""
+
+    inserted: int
+    changed: int
+    delivery_changed: bool
+    status_changed: bool
+    evidence_changed: bool
+
+    @property
+    def kind(self) -> Literal["created", "updated", "no_op"]:
+        """`created` with an inserted row; `updated` with a changed or
+        deleted row, delivery, or status; otherwise `no_op` (Metrics)."""
+        if self.inserted:
+            return "created"
+        if self.changed or self.delivery_changed or self.status_changed:
+            return "updated"
+        return "no_op"
+
+    @property
+    def wrote(self) -> bool:
+        return bool(self.kind != "no_op" or self.evidence_changed)
+
+
+async def _write_observation(
+    db: AsyncSession,
+    *,
+    ticket_id: uuid.UUID,
+    package_id: uuid.UUID,
+    track: TicketPackageTrack,
+    stored: Sequence[GitTrackPullRequest],
+    rows: Mapping[_Key, PullRequestRow],
+    target: DeliveryStatus,
+    fixed: bool,
+    fix_count: int,
+) -> _Writes:
+    """Local Outcome steps 4 to 7 under the Ticket lock that the caller holds.
+
+    `track` is the locked-current track, `stored` its pull request rows,
+    `rows` the wanted rows by key, `target` the derived delivery (the
+    persisted `RELEASED` is kept by the caller), and `fixed` the
+    affectedness request. Inserts, updates, and deletes the rows; requests
+    the delivery through `package_service.set_track_delivery_status()`
+    (both forward transitions from `PENDING` to `RELEASED`); requests
+    `FIXED` through `package_service.set_track_status()` as the system;
+    and stores the fix count when the track is now `FIXED`. Flushes, never
+    commits, takes no lock of its own, and performs no I/O.
+
+    Raises:
+        RuntimeError: a stored row that is not `open` would be deleted, or
+            the system `FIXED` request is rejected; both are prevented by
+            the callers' guards.
+        InvalidDeliveryStatusTransition, TicketNotMutableError, and
+            database exceptions propagate.
+    """
+    delivery = DeliveryStatus(track.delivery_status)
+
     # Step 4: the rows.
     inserted = changed = 0
     by_key = {(row.repository.casefold(), row.number): row for row in stored}
-    for key, wanted in sorted(observation.rows.items()):
+    for key, wanted in sorted(rows.items()):
         existing = by_key.pop(key, None)
         if existing is None:
             db.add(
@@ -949,9 +1028,9 @@ async def _apply_locally(
         for step in steps:
             result = await package_service.set_track_delivery_status(
                 db,
-                ticket_id=snapshot.ticket_id,
-                package_id=snapshot.package_id,
-                track_id=snapshot.track_id,
+                ticket_id=ticket_id,
+                package_id=package_id,
+                track_id=track.id,
                 delivery_status=step,
             )
             delivery_changed |= (
@@ -964,9 +1043,9 @@ async def _apply_locally(
         outcome = (
             await package_service.set_track_status(
                 db,
-                ticket_id=snapshot.ticket_id,
-                package_id=snapshot.package_id,
-                track_id=snapshot.track_id,
+                ticket_id=ticket_id,
+                package_id=package_id,
+                track_id=track.id,
                 status=PackageStatus.FIXED,
                 acting_user_id=None,
                 caller=package_service.SYSTEM_INVOCATION,
@@ -977,25 +1056,20 @@ async def _apply_locally(
             raise RuntimeError(msg)
         status_changed = outcome is package_service.MutationOutcome.CHANGED
         now = await db.scalar(
-            select(TicketPackageTrack.status).where(
-                TicketPackageTrack.id == snapshot.track_id
-            )
+            select(TicketPackageTrack.status).where(TicketPackageTrack.id == track.id)
         )
         if now == PackageStatus.FIXED.value:
             track.fix_evidence_count = fix_count
             evidence_changed = True
             await db.flush()
 
-    if inserted:
-        kind: Literal["created", "updated", "no_op"] = "created"
-    elif changed or delivery_changed or status_changed:
-        kind = "updated"
-    else:
-        kind = "no_op"
-    wrote = bool(
-        inserted or changed or delivery_changed or status_changed or evidence_changed
+    return _Writes(
+        inserted=inserted,
+        changed=changed,
+        delivery_changed=delivery_changed,
+        status_changed=status_changed,
+        evidence_changed=evidence_changed,
     )
-    return _LocalResult(kind=kind, wrote=wrote)
 
 
 # ---------------------------------------------------------------------------
@@ -1265,3 +1339,180 @@ async def reconcile_git_track_releases(
     context = {} if ticket_id is None else {"ticket_id": str(ticket_id)}
     logger.info(RUN_COMPLETED_EVENT, selected=len(snapshots), **totals, **context)
     return outcomes
+
+
+# ---------------------------------------------------------------------------
+# Trusted observation application (example dataset loader)
+# ---------------------------------------------------------------------------
+
+_POSTGRES_INTEGER_MAX: Final = 2_147_483_647
+_REPOSITORY_MAX_LENGTH: Final = 255
+
+
+@dataclass(frozen=True, slots=True)
+class GitTrackObservation:
+    """One complete observation of a Git track that a trusted caller
+    supplies (Trusted Observation Application).
+
+    `fix_count` is the fix count of the track, and `pull_requests` the
+    complete set of its pull requests after the observation, with their
+    stored fields.
+    """
+
+    fix_count: int
+    pull_requests: tuple[PullRequestRow, ...]
+
+
+def _validate_trusted_pull_requests(
+    pull_requests: Sequence[PullRequestRow],
+) -> dict[_Key, PullRequestRow]:
+    """The rows by key; `ValueError` for a row that violates the
+    constraints of `GitTrackPullRequest`, or two rows with one key."""
+    by_key: dict[_Key, PullRequestRow] = {}
+    for row in pull_requests:
+        if not isinstance(row.pull_request_type, GitPullRequestType):
+            raise ValueError("A pull request has an invalid type.")
+        if not isinstance(row.state, GitPullRequestState):
+            raise ValueError("A pull request has an invalid state.")
+        if (
+            not row.repository
+            or len(row.repository) > _REPOSITORY_MAX_LENGTH
+            or contains_inadmissible_character(row.repository)
+        ):
+            raise ValueError("A pull request has an invalid repository.")
+        if (
+            isinstance(row.number, bool)
+            or not isinstance(row.number, int)
+            or not 1 <= row.number <= _POSTGRES_INTEGER_MAX
+        ):
+            raise ValueError("A pull request has an invalid number.")
+        closed_at = row.upstream_closed_at
+        if row.upstream_created_at.utcoffset() is None or (
+            closed_at is not None and closed_at.utcoffset() is None
+        ):
+            raise ValueError("A pull request time is naive.")
+        if (row.state is GitPullRequestState.OPEN) != (closed_at is None):
+            raise ValueError(
+                "A pull request has a closing time exactly when it is not open."
+            )
+        if row.key in by_key:
+            raise ValueError("Two pull requests have the same repository and number.")
+        by_key[row.key] = row
+    return by_key
+
+
+async def apply_git_track_observation(
+    db: AsyncSession,
+    *,
+    track_id: uuid.UUID,
+    observation: GitTrackObservation,
+) -> Literal["created", "updated", "no_op"]:
+    """Apply one complete trusted observation to a Git track, without a
+    network request (git-track-release-detection.md, Trusted Observation
+    Application).
+
+    Its only caller is the example dataset loader; a structural test
+    verifies it. Q1: `track_id` is a Git track of an active Ticket with a
+    CVE; `observation` holds a non-negative fix count and the complete set
+    of the track's pull requests.
+
+    Q2: before any write, raises `ValueError` when the fix count is
+    negative, a pull request violates the constraints of
+    `GitTrackPullRequest` (type, state, repository, number, timezone-aware
+    times, closing time exactly when not `open`), two pull requests share
+    a repository (without regard to letter case) and number, the track
+    does not exist, its workflow is not `git`, its Ticket is not active or
+    has no CVE, or the set lacks a stored `merged` or `closed` row.
+
+    Q3: in the caller's transaction, locks the Ticket, reloads the track
+    and its rows, derives the delivery (the persisted `RELEASED` is kept)
+    and the affectedness request (Derivation), performs Local Outcome
+    steps 4 to 7 (`_write_observation()`; a stored `open` row that the set
+    does not contain is deleted), and flushes. Never commits or rolls
+    back.
+
+    Q4: creates only the audit events of `package_service.set_track_status()`
+    (`track_status_changed`, and a resulting system `status_change`); none
+    of its own.
+
+    Q5: returns `created` when it inserted a row; `updated` when it
+    inserted none but changed or deleted one, or changed the delivery or
+    the status; otherwise `no_op`. The same observation applied again
+    returns `no_op`.
+
+    Q6: `ValueError` as in Q2. Database exceptions propagate, and the
+    caller rolls back.
+    """
+    if observation.fix_count < 0:
+        raise ValueError("The fix count is negative.")
+    rows = _validate_trusted_pull_requests(observation.pull_requests)
+
+    scope = (
+        await db.execute(
+            select(TicketPackage.ticket_id, TicketPackage.id)
+            .join(
+                TicketPackageTrack,
+                TicketPackageTrack.ticket_package_id == TicketPackage.id,
+            )
+            .where(TicketPackageTrack.id == track_id)
+        )
+    ).one_or_none()
+    if scope is None:
+        raise ValueError("The track does not exist.")
+    ticket_id, package_id = scope
+    ticket = (
+        await db.execute(
+            select(Ticket)
+            .where(Ticket.id == ticket_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    track = (
+        await db.execute(
+            select(TicketPackageTrack)
+            .where(
+                TicketPackageTrack.id == track_id,
+                TicketPackageTrack.ticket_package_id == package_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    if track.workflow_type != WorkflowType.GIT.value:
+        raise ValueError("The track is not a Git track.")
+    if ticket.status not in ACTIVE_TICKET_STATUSES:
+        raise ValueError("The Ticket of the track is not active.")
+    if ticket.cve_id is None:
+        raise ValueError("The Ticket of the track has no CVE.")
+    stored = list(
+        await db.scalars(
+            select(GitTrackPullRequest)
+            .where(GitTrackPullRequest.ticket_package_track_id == track.id)
+            .execution_options(populate_existing=True)
+        )
+    )
+    if any(
+        row.state != GitPullRequestState.OPEN.value
+        and (row.repository.casefold(), row.number) not in rows
+        for row in stored
+    ):
+        raise ValueError("The observation lacks a stored merged or closed row.")
+
+    delivery = DeliveryStatus(track.delivery_status)
+    target = (
+        delivery
+        if delivery is DeliveryStatus.RELEASED
+        else derive_delivery_status(observation.fix_count, rows.values())
+    )
+    writes = await _write_observation(
+        db,
+        ticket_id=ticket_id,
+        package_id=package_id,
+        track=track,
+        stored=stored,
+        rows=rows,
+        target=target,
+        fixed=requests_fixed(observation.fix_count, track.fix_evidence_count),
+        fix_count=observation.fix_count,
+    )
+    return writes.kind

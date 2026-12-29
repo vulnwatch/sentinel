@@ -3,7 +3,8 @@
 Builds, through the model factory fixtures, exactly the persisted evidence
 a `tests.support.deadline_matrix.DeadlineCase` describes: one Ticket (with
 a CVE carrying the case severity, or CVE-less with `severity_manual`), one
-package, one track, its Product occurrences, and its IBS request actions.
+package, one track, its Product occurrences, its IBS request actions, and
+its Git pull requests.
 A `TicketPhaseCase` is persisted as its Ticket plus one package and track
 per `TrackEvidence`. The persistence-backed consumers of the matrices use
 it: the package-tree projection test, the SQL/pure parity tests, and the
@@ -46,6 +47,7 @@ PERSISTED_INPUT_FIELDS: Final = frozenset(
         "track_excluded",
         "products",
         "requests",
+        "pull_requests",
         "created_at",
         "coordinated_release_at",
     }
@@ -67,6 +69,7 @@ _FACTORIES: Final = (
     "ibs_request_factory",
     "ibs_request_action_factory",
     "ibs_request_action_track_factory",
+    "git_track_pull_request_factory",
 )
 
 
@@ -138,6 +141,15 @@ class DeadlineWorld:
                 link["ticket_package_track_id"] = track.id
             # Without a track id the factory links a fresh unrelated track.
             await self._f["ibs_request_action_track_factory"](**link)
+        for pull_request in case.pull_requests:
+            row: dict[str, Any] = {
+                "pull_request_type": pull_request.pull_request_type.value,
+                "state": pull_request.state.value,
+            }
+            if pull_request.correlated:
+                row["ticket_package_track_id"] = track.id
+            # Without a track id the factory stores it for a fresh Git track.
+            await self._f["git_track_pull_request_factory"](**row)
         return PersistedCase(ticket=ticket, package=package, track=track)
 
     async def build_ticket(self, case: TicketPhaseCase) -> Ticket:

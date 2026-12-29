@@ -47,6 +47,8 @@ from app.core.enums import (
     DeliveryStatus,
     ExploitationEvidenceKind,
     ExploitationLevel,
+    GitPullRequestState,
+    GitPullRequestType,
     LifecyclePhase,
     MilestonePhase,
     MilestoneStatus,
@@ -78,6 +80,7 @@ from app.models.cve_ssvc_assessment import CVESSVCAssessment
 from app.models.fetcher_audit_event import FetcherAuditEvent
 from app.models.fetcher_config import FetcherConfig
 from app.models.fetcher_run import FetcherRun
+from app.models.git_track_pull_request import GitTrackPullRequest
 from app.models.ibs_request import IBSRequest
 from app.models.ibs_request_action import IBSRequestAction
 from app.models.ibs_request_action_track import IBSRequestActionTrack
@@ -757,7 +760,7 @@ SHARES: Final = {"triage": 10, "submission": 60, "um": 70, "qa": 100, "release":
 """ticket-deadlines.md, Phase Shares: the cumulative milestone of each due
 date, in percent of the deadline window."""
 
-GIT_16: Final = "fles-16.0"
+GIT_16: Final = "SUSE:FLFO:16.0"
 SP7_UPDATE: Final = "SUSE:FLES-15-SP7:Update"
 SP5_UPDATE: Final = "SUSE:FLES-15-SP5:Update"
 SP4_UPDATE: Final = "SUSE:FLES-15-SP4:Update"
@@ -839,7 +842,7 @@ TRACKS: Final[
     (12, "fictional-zlib", GIT_16): (
         GIT,
         AFFECTED,
-        P_PENDING,
+        P_IN_PROGRESS,
         {SERVER_16: (True, ""), MICRO_6_2: (True, "")},
     ),
     (13, "fictional-httpd", SP7_UPDATE): (
@@ -933,7 +936,7 @@ TRACKS: Final[
     (26, "fictional-libidn", GIT_16): (
         GIT,
         FIXED,
-        P_PENDING,
+        P_RELEASED,
         {SERVER_16: (True, "")},
     ),
     (27, "fictional-bind", SP7_UPDATE): (
@@ -1026,6 +1029,55 @@ IBS_REQUESTS: Final[dict[int, tuple[str, int, int, str, int]]] = {
 """IBS Requests: number -> (type, SNTL number, upstream created in days
 before `T`, final state, upstream update of the final state in days before
 `T`, from the last observation that holds the request)."""
+
+GIT_PULL_REQUESTS: Final[
+    dict[tuple[str, int], tuple[str, int, str, int, str, int | None]]
+] = {
+    ("fictional-pool/fictional-zlib", 21): (
+        "package",
+        12,
+        "fictional-zlib",
+        2,
+        "open",
+        None,
+    ),
+    ("fictional-pool/fictional-libidn", 22): (
+        "package",
+        26,
+        "fictional-libidn",
+        30,
+        "merged",
+        22,
+    ),
+    ("fictional-products/FLFO", 901): (
+        "codestream",
+        26,
+        "fictional-libidn",
+        28,
+        "closed",
+        25,
+    ),
+    ("fictional-products/FLFO", 902): (
+        "codestream",
+        26,
+        "fictional-libidn",
+        25,
+        "merged",
+        22,
+    ),
+}
+"""Git Pull Requests: (repository, number) -> (type, SNTL number, package,
+opened in days before `T`, final state, merged or closed in days before
+`T`). Every row belongs to the `SUSE:FLFO:16.0` track of its package."""
+
+GIT_FIX_EVIDENCE_COUNTS: Final[dict[tuple[int, str], int | None]] = {
+    (12, "fictional-zlib"): None,
+    (26, "fictional-libidn"): 1,
+}
+"""Git Pull Requests: the last observation of `SNTL-26` proves the fix
+while `jdoe` had already set its track to `FIXED`, so the detector records
+its fix count; the open pull request of `SNTL-12` proves none
+(git-track-release-detection.md, Fix Evidence Count)."""
 
 IBS_ACTIONS: Final[
     dict[
@@ -1325,9 +1377,6 @@ operations produce; `None` is the system actor."""
 TABLE_EXCEPTIONS: Final = frozenset(
     {
         "api_key",  # API keys are out of scope (example-dataset.md, Scope)
-        # Temporary: work item 2c of #1548 adds the Git pull requests of the
-        # dataset, and #1555 removes this exception.
-        "git_track_pull_request",
         "session",  # sessions are out of scope
         "track_release_checkpoint",  # IBS track release checkpoints are out of scope
     }
@@ -1340,6 +1389,8 @@ ENUM_EXCEPTIONS: Final[dict[str, frozenset[str]]] = {
     "PackageStatus": frozenset(),
     "DeliveryStatus": frozenset(),
     "WorkflowType": frozenset(),
+    "GitPullRequestType": frozenset(),
+    "GitPullRequestState": frozenset(),
     "Severity": frozenset(),
     "LifecyclePhase": frozenset(),
     "ExploitationLevel": frozenset(),
@@ -3579,11 +3630,12 @@ class TestPackages:
 
     def test_track_states_of_the_ticket_screen(self, loaded: Loaded) -> None:
         """Packages, Tracks, and Maintainers: the track of the `Duplicated`
-        `SNTL-22` has every
-        milestone `null`; the `FIXED` Git track of `SNTL-26` has its later
-        milestones `null`; `SNTL-30`, `Analyzed` without a CVE, has due
-        dates and a `null` current phase (ticket-deadlines.md, Track
-        Milestones; Ticket Current Phase)."""
+        `SNTL-22` has every milestone `null`; `SNTL-30`, `Analyzed` without a
+        CVE, has due dates and a `null` current phase. Aged Tickets: the Git
+        track of `SNTL-12` has its submission done through its pull request
+        and its `um` pending until `T + 1d`, and the `FIXED` Git track of
+        `SNTL-26` has both done; the `qa` of a Git track is `null`
+        (ticket-deadlines.md, Track Milestones; Ticket Current Phase)."""
 
         async def reader(db: AsyncSession) -> dict[str, Any]:
             caller = await _caller(db, "jdoe")
@@ -3604,6 +3656,7 @@ class TestPackages:
                 db, ticket_id="SNTL-30", caller=caller
             )
             return {
+                "SNTL-12": await milestones("SNTL-12", "fictional-zlib"),
                 "SNTL-22": await milestones("SNTL-22", "fictional-lz4"),
                 "SNTL-26": await milestones("SNTL-26", "fictional-libidn"),
                 "SNTL-30": await milestones("SNTL-30", "fictional-libarchive"),
@@ -3613,10 +3666,11 @@ class TestPackages:
                 ),
             }
 
-        done = MilestoneStatus.DONE
+        done, pending = MilestoneStatus.DONE, MilestoneStatus.PENDING
         assert read(loaded.url, reader) == {
+            "SNTL-12": (done, done, pending, None, CurrentPhase.UM),
             "SNTL-22": (None, None, None, None, None),
-            "SNTL-26": (done, None, None, None, None),
+            "SNTL-26": (done, done, done, None, None),
             "SNTL-30": (done, None, None, None, None),
             "SNTL-30 detail": (True, TicketCurrentPhase(None, None)),
         }
@@ -3731,11 +3785,11 @@ class TestPackages:
             pytest.param(
                 "ghill",
                 (
+                    {("SNTL-12", "fictional-openssl", SP7_UPDATE)},
                     {
-                        ("SNTL-12", "fictional-openssl", SP7_UPDATE),
                         ("SNTL-12", "fictional-zlib", GIT_16),
+                        ("SNTL-26", "fictional-glibc", SP7_UPDATE),
                     },
-                    {("SNTL-26", "fictional-glibc", SP7_UPDATE)},
                     set(),
                 ),
                 id="ghill",
@@ -3918,6 +3972,79 @@ class TestIBSRequests:
         }
 
 
+class TestGitPullRequests:
+    def test_pull_requests(self, loaded: Loaded) -> None:
+        async def reader(db: AsyncSession) -> dict[tuple[str, int], tuple[Any, ...]]:
+            rows = await db.execute(
+                select(
+                    GitTrackPullRequest.repository,
+                    GitTrackPullRequest.number,
+                    GitTrackPullRequest.pull_request_type,
+                    Ticket.sequence_id,
+                    TicketPackage.package_name,
+                    TicketPackageTrack.reference,
+                    GitTrackPullRequest.upstream_created_at,
+                    GitTrackPullRequest.state,
+                    GitTrackPullRequest.upstream_closed_at,
+                )
+                .join(
+                    TicketPackageTrack,
+                    TicketPackageTrack.id
+                    == GitTrackPullRequest.ticket_package_track_id,
+                )
+                .join(
+                    TicketPackage,
+                    TicketPackage.id == TicketPackageTrack.ticket_package_id,
+                )
+                .join(Ticket, Ticket.id == TicketPackage.ticket_id)
+            )
+            return {(row[0], row[1]): tuple(row[2:]) for row in rows}
+
+        assert read(loaded.url, reader) == {
+            key: (
+                kind,
+                ticket,
+                package,
+                GIT_16,
+                loaded.ago(opened),
+                state,
+                None if closed is None else loaded.ago(closed),
+            )
+            for key, (kind, ticket, package, opened, state, closed) in (
+                GIT_PULL_REQUESTS.items()
+            )
+        }
+
+    def test_fix_evidence_counts(self, loaded: Loaded) -> None:
+        async def reader(db: AsyncSession) -> dict[tuple[int, str], int | None]:
+            rows = await db.execute(
+                select(
+                    Ticket.sequence_id,
+                    TicketPackage.package_name,
+                    TicketPackageTrack.fix_evidence_count,
+                )
+                .join(
+                    TicketPackage,
+                    TicketPackage.id == TicketPackageTrack.ticket_package_id,
+                )
+                .join(Ticket, Ticket.id == TicketPackage.ticket_id)
+                .where(TicketPackageTrack.workflow_type == WorkflowType.GIT.value)
+            )
+            return {(n, name): count for n, name, count in rows}
+
+        counts = read(loaded.url, reader)
+
+        assert {
+            key: count
+            for key, count in counts.items()
+            if key in GIT_FIX_EVIDENCE_COUNTS
+        } == GIT_FIX_EVIDENCE_COUNTS
+        # No other Git track was observed (Git Pull Requests).
+        assert {
+            count for key, count in counts.items() if key not in GIT_FIX_EVIDENCE_COUNTS
+        } == {None}
+
+
 def test_references(loaded: Loaded) -> None:
     async def reader(
         db: AsyncSession,
@@ -4006,6 +4133,8 @@ class Covered:
     package_statuses: set[str]
     delivery_statuses: set[str]
     workflow_types: set[str]
+    pull_request_types: set[str]
+    pull_request_states: set[str]
     severities: set[str | None]
     phases: set[LifecyclePhase | None]
     exploitation_levels: set[str]
@@ -4069,6 +4198,8 @@ def test_dataset_covers_every_table_and_enumeration(loaded: Loaded) -> None:
             package_statuses=await values(TicketPackageTrack.status),
             delivery_statuses=await values(TicketPackageTrack.delivery_status),
             workflow_types=await values(TicketPackageTrack.workflow_type),
+            pull_request_types=await values(GitTrackPullRequest.pull_request_type),
+            pull_request_states=await values(GitTrackPullRequest.state),
             severities=await values(resolved_severity_expression()),
             phases={
                 evaluate_product_lifecycle_phase(
@@ -4124,6 +4255,16 @@ def test_dataset_covers_every_table_and_enumeration(loaded: Loaded) -> None:
             members(WorkflowType),
             covered.workflow_types,
             ENUM_EXCEPTIONS["WorkflowType"],
+        ),
+        "GitPullRequestType": coverage_violations(
+            members(GitPullRequestType),
+            covered.pull_request_types,
+            ENUM_EXCEPTIONS["GitPullRequestType"],
+        ),
+        "GitPullRequestState": coverage_violations(
+            members(GitPullRequestState),
+            covered.pull_request_states,
+            ENUM_EXCEPTIONS["GitPullRequestState"],
         ),
         "Severity": coverage_violations(
             members(Severity),

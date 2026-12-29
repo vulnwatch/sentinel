@@ -170,7 +170,7 @@ from app.services.ticket_audit_log import (
     TicketAuditLog,
 )
 from app.services.ticket_convergence_publication import drain_ticket_convergence
-from app.services.ticket_deadline_expressions import active_release_request_exists
+from app.services.ticket_deadline_expressions import um_evidence_exists
 from app.services.ticket_deadlines import (
     DueDates,
     TrackMilestones,
@@ -417,8 +417,8 @@ def _tracks_json(evaluation_date: date) -> ColumnElement[Any]:
         TicketPackageTrack.deleted_at,
         _key("actionable"),
         track_actionable_expression(evaluation_date),
-        _key("has_active_release_request"),
-        active_release_request_exists(),
+        _key("has_um_evidence"),
+        um_evidence_exists(),
         _key("products"),
         _products_json(evaluation_date),
     )
@@ -473,9 +473,10 @@ def ticket_package_tree_column(
     tie-breaker. Every level carries its direct `deleted_at` and the SQL
     `actionable` value for `evaluation_date`; Products carry their
     lifecycle phase on that date and their eligibility override provenance
-    with the current profile of its setter; tracks carry the correlated `um`
-    release-request evidence; packages carry the current profile of each
-    associated maintainer, ordered by username code point. No email,
+    with the current profile of its setter; tracks carry the `um` evidence
+    of a correlated release request or codestream pull request; packages
+    carry the current profile of each associated maintainer, ordered by
+    username code point. No email,
     group, or association metadata is selected.
 
     Pass the result to `assemble_ticket_packages()`. Building the column
@@ -630,7 +631,7 @@ def _assemble_track(
             p.release_evidence is not None for p in actionable_eligible
         ),
         delivery_status=delivery_status,
-        has_active_release_request=raw["has_active_release_request"],
+        has_um_evidence=raw["has_um_evidence"],
         evaluation_instant=evaluation_instant,
     )
     return TrackProjection(
@@ -672,8 +673,8 @@ def assemble_ticket_packages(
     `compute_due_dates()` (identical for every track); and each track's
     `milestones` and `current_phase` through `resolve_track_milestones()`
     from its affectedness, delivery, actionability, actionable eligible
-    Products and their `release_evidence`, and the correlated `um` RR
-    evidence.
+    Products and their `release_evidence`, and the `um` evidence of a
+    correlated release request or codestream pull request.
     Keeps each package's maintainers in their selected order. Pure:
     performs no I/O and persists nothing.
 

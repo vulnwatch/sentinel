@@ -15,12 +15,13 @@ Each `DeadlineCase` describes one Ticket with one package and one track in
 terms of **persisted evidence**: Ticket severity, status, and CVE presence;
 the package and track exclusion markers; the track's workflow type,
 affectedness, and delivery status; its Product occurrences
-(`ProductEvidence`); and the IBS request actions linked to it or to another
-track (`RequestEvidence`). `tests/support/deadline_persistence.py` builds
-exactly these rows. The already-derived inputs of
+(`ProductEvidence`); the IBS request actions linked to it or to another
+track (`RequestEvidence`); and the Git pull requests stored for it or for
+another track (`PullRequestEvidence`). `tests/support/deadline_persistence.py`
+builds exactly these rows. The already-derived inputs of
 `resolve_track_milestones()` (`track_actionable`,
 `has_actionable_eligible_product`, `all_actionable_eligible_released`,
-`has_active_release_request`) are derived here from the same evidence by an
+`has_um_evidence`) are derived here from the same evidence by an
 oracle transcribed from the specifications (package-model.md, Derived
 Actionability; ticket-deadlines.md, Completion Evidence), never computed by
 the modules under test.
@@ -49,6 +50,8 @@ from typing import Any, Final
 from app.core.enums import (
     CurrentPhase,
     DeliveryStatus,
+    GitPullRequestState,
+    GitPullRequestType,
     IBSRequestActionType,
     IBSRequestState,
     MilestoneStatus,
@@ -88,6 +91,11 @@ INCIDENT = IBSRequestActionType.MAINTENANCE_INCIDENT
 
 ACTIVE_RELEASE_REQUEST_STATES: Final = frozenset(
     {IBSRequestState.NEW, IBSRequestState.REVIEW, IBSRequestState.ACCEPTED}
+)
+"""Transcribed from ticket-deadlines.md (Completion Evidence, `um`)."""
+
+ACTIVE_CODESTREAM_PULL_REQUEST_STATES: Final = frozenset(
+    {GitPullRequestState.OPEN, GitPullRequestState.MERGED}
 )
 """Transcribed from ticket-deadlines.md (Completion Evidence, `um`)."""
 
@@ -136,6 +144,16 @@ class RequestEvidence:
     correlated: bool = True
 
 
+@dataclass(frozen=True, slots=True)
+class PullRequestEvidence:
+    """One `GitTrackPullRequest` row of the case's track, or of another
+    track when `correlated` is false."""
+
+    pull_request_type: GitPullRequestType = GitPullRequestType.CODESTREAM
+    state: GitPullRequestState = GitPullRequestState.OPEN
+    correlated: bool = True
+
+
 Offset = int | timedelta
 """A due-date offset from `created_at`: whole days, or an exact duration."""
 
@@ -167,6 +185,7 @@ class DeadlineCase:
     track_excluded: bool = False
     products: tuple[ProductEvidence, ...] = (ProductEvidence(),)
     requests: tuple[RequestEvidence, ...] = ()
+    pull_requests: tuple[PullRequestEvidence, ...] = ()
     evaluation_instant: datetime = BEFORE_ANY_DUE
     created_at: datetime = field(default=CREATED_AT)
     coordinated_release_at: datetime | None = None
@@ -204,12 +223,20 @@ class DeadlineCase:
         return all(p.released for p in self._actionable_eligible())
 
     @property
-    def has_active_release_request(self) -> bool:
+    def has_um_evidence(self) -> bool:
+        """A correlated active release request or an active codestream pull
+        request of the track (Completion Evidence, `um`, without the
+        `RELEASED` delivery, which is a separate input)."""
         return any(
             r.correlated
             and r.action_type is RELEASE
             and r.state in ACTIVE_RELEASE_REQUEST_STATES
             for r in self.requests
+        ) or any(
+            pr.correlated
+            and pr.pull_request_type is GitPullRequestType.CODESTREAM
+            and pr.state in ACTIVE_CODESTREAM_PULL_REQUEST_STATES
+            for pr in self.pull_requests
         )
 
     # --- Function arguments -------------------------------------------------
@@ -233,7 +260,7 @@ class DeadlineCase:
             "has_actionable_eligible_product": self.has_actionable_eligible_product,
             "all_actionable_eligible_released": self.all_actionable_eligible_released,
             "delivery_status": self.delivery_status,
-            "has_active_release_request": self.has_active_release_request,
+            "has_um_evidence": self.has_um_evidence,
             "evaluation_instant": self.evaluation_instant,
         }
 
@@ -466,35 +493,142 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         expected_current_phase=CurrentPhase.DONE,
     ),
     # --- Observability: Git tracks and CVE-less Tickets ---------------------
+    # A Git track observes `submission` and `um`; its `qa` is `null`
+    # (ticket-deadlines.md, Observability of Later Phases).
     DeadlineCase(
-        id="git_track_untriaged_overdue",
+        id="git_track_untriaged_later_phases_pending",
         workflow_type=WorkflowType.GIT,
         track_status=PackageStatus.ANALYSIS,
         evaluation_instant=AFTER_TRIAGE_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(O, N, N, N),
+        expected_statuses=(O, P, P, N),
         expected_current_phase=CurrentPhase.TRIAGE,
     ),
     DeadlineCase(
-        id="git_track_triaged_null_reached_first",
+        id="git_track_without_submission_overdue",
         workflow_type=WorkflowType.GIT,
         track_status=PackageStatus.AFFECTED,
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
-        expected_statuses=(D, N, N, N),
+        expected_statuses=(D, O, O, N),
+        expected_current_phase=CurrentPhase.SUBMISSION,
+    ),
+    DeadlineCase(
+        # Released Products are `qa` evidence, but the `null` `qa` of a Git
+        # track lends no evidence to the earlier phases (Monotonicity).
+        id="git_track_released_products_lend_no_evidence",
+        workflow_type=WorkflowType.GIT,
+        products=(_RELEASED,),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, O, O, N),
+        expected_current_phase=CurrentPhase.SUBMISSION,
+    ),
+    DeadlineCase(
+        id="git_track_package_pull_request_only_completes_submission",
+        workflow_type=WorkflowType.GIT,
+        delivery_status=DeliveryStatus.IN_PROGRESS,
+        pull_requests=(
+            PullRequestEvidence(pull_request_type=GitPullRequestType.PACKAGE),
+        ),
+        evaluation_instant=AFTER_UM_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, O, N),
+        expected_current_phase=CurrentPhase.UM,
+    ),
+    # One codestream pull request of the track per state.
+    *(
+        DeadlineCase(
+            id=f"git_track_codestream_pull_request_{state.value}_is_um_evidence",
+            workflow_type=WorkflowType.GIT,
+            delivery_status=DeliveryStatus.IN_PROGRESS,
+            pull_requests=(PullRequestEvidence(state=state),),
+            evaluation_instant=AFTER_ALL_DUE,
+            expected_offsets_days=_T30,
+            expected_statuses=(D, D, D, N),
+            expected_current_phase=None,
+        )
+        for state in sorted(ACTIVE_CODESTREAM_PULL_REQUEST_STATES)
+    ),
+    DeadlineCase(
+        id="git_track_codestream_pull_request_closed_is_not_um_evidence",
+        workflow_type=WorkflowType.GIT,
+        delivery_status=DeliveryStatus.IN_PROGRESS,
+        pull_requests=(PullRequestEvidence(state=GitPullRequestState.CLOSED),),
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, P, N),
+        expected_current_phase=CurrentPhase.UM,
+    ),
+    DeadlineCase(
+        id="git_track_uncorrelated_codestream_pull_request_is_not_um_evidence",
+        workflow_type=WorkflowType.GIT,
+        delivery_status=DeliveryStatus.IN_PROGRESS,
+        pull_requests=(PullRequestEvidence(correlated=False),),
+        evaluation_instant=AFTER_UM_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, O, N),
+        expected_current_phase=CurrentPhase.UM,
+    ),
+    DeadlineCase(
+        # Monotonicity: the codestream pull request completes `submission`
+        # and `triage` on a track still in `ANALYSIS`, with delivery pending.
+        id="git_track_codestream_pull_request_completes_earlier_phases",
+        workflow_type=WorkflowType.GIT,
+        track_status=PackageStatus.ANALYSIS,
+        pull_requests=(PullRequestEvidence(),),
+        evaluation_instant=AFTER_TRIAGE_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, N),
         expected_current_phase=None,
     ),
     DeadlineCase(
-        id="git_track_later_evidence_ignored",
+        id="git_track_released_null_reached_first",
         workflow_type=WorkflowType.GIT,
-        track_status=PackageStatus.ANALYSIS,
+        track_status=PackageStatus.FIXED,
         delivery_status=DeliveryStatus.RELEASED,
-        requests=(_ACTIVE_RR,),
-        products=(_RELEASED,),
-        evaluation_instant=AFTER_TRIAGE_DUE,
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, N),
+        expected_current_phase=None,
+    ),
+    DeadlineCase(
+        id="git_track_not_affected_null_reached_first",
+        workflow_type=WorkflowType.GIT,
+        track_status=PackageStatus.NOT_AFFECTED,
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, NA, NA, N),
+        expected_current_phase=None,
+    ),
+    DeadlineCase(
+        id="git_track_without_actionable_eligible_product",
+        workflow_type=WorkflowType.GIT,
+        products=(_NOT_ELIGIBLE,),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, NA, NA, N),
+        expected_current_phase=None,
+    ),
+    DeadlineCase(
+        id="git_track_cve_less_later_phases_null",
+        workflow_type=WorkflowType.GIT,
+        ticket_has_cve=False,
+        track_status=PackageStatus.ANALYSIS,
+        delivery_status=DeliveryStatus.IN_PROGRESS,
+        pull_requests=(PullRequestEvidence(),),
+        evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
         expected_statuses=(O, N, N, N),
         expected_current_phase=CurrentPhase.TRIAGE,
+    ),
+    DeadlineCase(
+        # Completion Evidence names no workflow: an active codestream pull
+        # request is `um` evidence of an IBS track too.
+        id="ibs_track_codestream_pull_request_is_um_evidence",
+        pull_requests=(PullRequestEvidence(),),
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, P),
+        expected_current_phase=CurrentPhase.QA,
     ),
     DeadlineCase(
         id="cve_less_untriaged_pending",
@@ -1017,6 +1151,7 @@ class TrackEvidence:
     track_excluded: bool = False
     products: tuple[ProductEvidence, ...] = (ProductEvidence(),)
     requests: tuple[RequestEvidence, ...] = ()
+    pull_requests: tuple[PullRequestEvidence, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1068,6 +1203,7 @@ class TicketPhaseCase:
                 track_excluded=track.track_excluded,
                 products=track.products,
                 requests=track.requests,
+                pull_requests=track.pull_requests,
             )
             for index, track in enumerate(self.tracks)
         )
@@ -1089,7 +1225,21 @@ _ALL_DONE = TrackEvidence(
 _ALL_DONE_AFFECTED = TrackEvidence(products=(_RELEASED,))
 _OPEN_TRIAGE = TrackEvidence(track_status=PackageStatus.ANALYSIS)
 _NOT_AFFECTED = TrackEvidence(track_status=PackageStatus.NOT_AFFECTED)
-_UNOBSERVABLE = TrackEvidence(workflow_type=WorkflowType.GIT)
+_UNOBSERVABLE = TrackEvidence(
+    workflow_type=WorkflowType.GIT,
+    track_status=PackageStatus.FIXED,
+    delivery_status=DeliveryStatus.RELEASED,
+)
+"""A Git track with `submission` and `um` done: only its `qa` is `null`."""
+_GIT_OPEN_SUBMISSION = TrackEvidence(workflow_type=WorkflowType.GIT)
+_GIT_OPEN_UM = TrackEvidence(
+    workflow_type=WorkflowType.GIT, delivery_status=DeliveryStatus.IN_PROGRESS
+)
+_GIT_UM_DONE = TrackEvidence(
+    workflow_type=WorkflowType.GIT,
+    delivery_status=DeliveryStatus.IN_PROGRESS,
+    pull_requests=(PullRequestEvidence(),),
+)
 _EXCLUDED_OPEN = TrackEvidence(track_excluded=True)
 _NON_ACTIONABLE_UNOBSERVABLE = TrackEvidence(
     workflow_type=WorkflowType.GIT, products=(_EOL,)
@@ -1258,7 +1408,34 @@ TICKET_PHASE_CASES: tuple[TicketPhaseCase, ...] = (
         expected_phase=CurrentPhase.QA,
         expected_milestone=O,
     ),
+    TicketPhaseCase(
+        id="git_track_submission_earliest_across_tracks_is_overdue",
+        tracks=(_OPEN_QA, _GIT_OPEN_SUBMISSION),
+        evaluation_instant=AFTER_SUBMISSION_DUE,
+        expected_phase=CurrentPhase.SUBMISSION,
+        expected_milestone=O,
+    ),
+    TicketPhaseCase(
+        id="git_track_um_pending",
+        tracks=(_GIT_OPEN_UM, _UNOBSERVABLE),
+        expected_phase=CurrentPhase.UM,
+        expected_milestone=P,
+    ),
+    TicketPhaseCase(
+        id="git_track_um_overdue_before_ibs_qa",
+        tracks=(_OPEN_QA, _GIT_OPEN_UM),
+        evaluation_instant=AFTER_UM_DUE,
+        expected_phase=CurrentPhase.UM,
+        expected_milestone=O,
+    ),
     # --- Rules 3 and 4: no open phase ----------------------------------------
+    TicketPhaseCase(
+        id="git_track_um_done_through_codestream_pull_request_is_null",
+        tracks=(_GIT_UM_DONE,),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_phase=None,
+        expected_milestone=None,
+    ),
     TicketPhaseCase(
         id="analyzed_null_member_without_open_phase",
         tracks=(_ALL_DONE, _UNOBSERVABLE),

@@ -17,7 +17,7 @@ Owning specifications:
   dependent occurrence once); Request Delay (every wait precedes the first
   per-occurrence transaction); Catch-Up (an advisory predating the Ticket
   keeps its original issued time); Testing Requirements).
-- docs/features/packages/package-model.md (IBS Workflow Applicability and
+- docs/features/packages/package-model.md (Workflow Applicability and
   Convergence: strict workflow applicability; active Tickets only;
   exclusion, lifecycle, and EOL never narrow factual release observation).
 - docs/features/platform/testing-strategy.md (Audit Trail Testing;

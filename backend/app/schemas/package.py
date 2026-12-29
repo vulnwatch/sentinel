@@ -54,8 +54,9 @@ _MILESTONE_VALUES = (
     "`done` (completed), `pending` (not completed and its due date is not "
     "past), `overdue` (not completed and its due date is past), "
     "`not_applicable` (the phase does not apply to this track), or `null` "
-    "(no SLA applies, or Sentinel cannot observe the phase for this track, "
-    "such as a Git track or a Ticket without a CVE). A milestone `pending` "
+    "(no SLA applies, or Sentinel cannot observe the phase for this track: "
+    "every later phase of a Ticket without a CVE, and `qa` of a Git track). "
+    "A milestone `pending` "
     "is unrelated to `delivery_status = pending`."
 )
 
@@ -178,14 +179,15 @@ class TrackMilestones(BaseModel):
     submission: MilestoneStatusValue | None = Field(
         description=(
             "Submission phase: the maintainer prepares the fix and submits "
-            "it to IBS as a submission request (SR). " + _MILESTONE_VALUES
+            "it: a submission request (SR) in IBS, or a pull request that "
+            "carries the fix for a Git track. " + _MILESTONE_VALUES
         )
     )
     um: MilestoneStatusValue | None = Field(
         description=(
             "UM phase: the UM (SUSE maintenance update team) prepares the "
-            "maintenance update and creates the release request (RR). "
-            + _MILESTONE_VALUES
+            "maintenance update: a release request (RR) in IBS, or a pull "
+            "request to the codestream repository for a Git track. " + _MILESTONE_VALUES
         )
     )
     qa: MilestoneStatusValue | None = Field(
@@ -198,11 +200,16 @@ class TrackMilestones(BaseModel):
 
 
 class TrackDetail(BaseModel):
-    """One track (IBS codestream or Git branch) within a package."""
+    """One track (IBS or Git codestream) within a package."""
 
     id: UUID = Field(description="TicketPackageTrack identifier.")
     workflow_type: WorkflowTypeValue = Field(description="`ibs` or `git`.")
-    reference: str = Field(description="Codestream project name or branch reference.")
+    reference: str = Field(
+        description=(
+            "Codestream name: an IBS project such as `SUSE:SLE-15-SP6:Update`, "
+            "or a Git codestream such as `SUSE:SLFO:1.2`."
+        )
+    )
     status: PackageStatusValue = Field(
         description=(
             "Affectedness of the track: `analysis`, `affected`, "
@@ -247,12 +254,16 @@ class TrackDetail(BaseModel):
         )
     )
     submission_due_at: datetime | None = Field(
-        description="Due date (UTC) of the maintainer submission (SR) milestone."
+        description=(
+            "Due date (UTC) of the maintainer submission milestone: a "
+            "submission request (SR) in IBS, or a pull request for a Git track."
+        )
     )
     um_due_at: datetime | None = Field(
         description=(
             "Due date (UTC) of the UM (SUSE maintenance update team) "
-            "release-request (RR) milestone."
+            "milestone: a release request (RR) in IBS, or a codestream pull "
+            "request for a Git track."
         )
     )
     qa_due_at: datetime | None = Field(
@@ -402,7 +413,9 @@ class TrackStatusTrack(BaseModel):
 
     ticket_id: str = Field(description="Canonical Ticket identity (`SNTL-{n}`).")
     package_name: str = Field(description="Source package name.")
-    reference: str = Field(description="Codestream project name or branch reference.")
+    reference: str = Field(
+        description="Codestream name of the track (IBS project or Git codestream)."
+    )
     status: PackageStatusValue = Field(
         description=(
             "Current affectedness of the track: `analysis`, `affected`, "
@@ -469,7 +482,7 @@ class ProductEligibilityProduct(BaseModel):
     ticket_id: str = Field(description="Canonical Ticket identity (`SNTL-{n}`).")
     package_name: str = Field(description="Parent source package name.")
     reference: str = Field(
-        description="Parent track reference (codestream project name or branch)."
+        description="Parent track reference (IBS project or Git codestream name)."
     )
     id: UUID = Field(description="TicketPackageProduct occurrence identifier.")
     product_cpe: str = Field(
@@ -551,7 +564,7 @@ class TrackExclusionTrack(BaseModel):
     """The locked-current track returned by a track exclude or restore."""
 
     reference: str = Field(
-        description="Track reference (codestream project name or branch)."
+        description="Track reference (IBS project or Git codestream name)."
     )
     actionable: bool = Field(
         description=(
