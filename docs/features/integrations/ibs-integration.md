@@ -1416,7 +1416,8 @@ IBS-related data is stored in the following tables (see `docs/data-model.md`):
 - `ProductRepository.repo_name`: stores SMELT repository project names
   that map to anonymous IBS Product repository URLs: update repositories,
   whose names equal the target projects of release requests, and
-  `SUSE:Products:` pool repositories. Used by `detect_ibs_product_releases`.
+  `SUSE:Products:` pool repositories. Used by `detect_ibs_product_releases`,
+  and by `detect_git_product_releases` for the Products of Git tracks.
 - `TicketPackageProduct.release_evidence` and `released_at`: the Product release
   evidence recorded by `detect_ibs_product_releases`.
 
@@ -1640,7 +1641,9 @@ Product GA, and codestream GA evidence, the detector uses a separate
 document of update repositories and, for the Product GA evidence, the
 `primary` document of pool repositories (`SUSE:Products:`). The download
 boundary exposes complete, non-match, and bounded failure outcomes to the
-detector; it does not mutate local state.
+detector; it does not mutate local state. `detect_git_product_releases` reads
+the same download front door for the Products of Git tracks and never uses
+the IBS API (`docs/features/packages/git-product-release-detection.md`).
 
 `docs/features/integrations/product-repository-downloads.md` defines every
 field, resource limit, path constraint, redirect rule, and failure category of

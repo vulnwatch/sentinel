@@ -53,6 +53,7 @@ Out of scope, and defined by each consumer:
 | Consumer | Data types |
 |---|---|
 | `docs/features/packages/ibs-product-release-detection.md` | `updateinfo`, `primary` |
+| `docs/features/packages/git-product-release-detection.md` | `updateinfo`, `primary` |
 
 A rule of this specification applies to every consumer. A consumer that needs
 a rule that differs from it changes this specification. Only the data types
@@ -176,6 +177,7 @@ The accepted checksum names are:
 
 | Repomd name | Algorithm | Use |
 |---|---|---|
+| `sha512` | SHA-512 | Product repositories of SUSE Linux Enterprise 16, SUSE Linux Micro 6, and SUSE Multi-Linux Manager 5.1 and later |
 | `sha256` | SHA-256 | Normal current repositories |
 | `sha` | SHA-1 | Verified reachable legacy repositories only |
 
@@ -189,14 +191,33 @@ is not treated as collision-resistant artifact authenticity.
 
 The accepted artifact compressions are:
 
-| Compression | Base media types | Magic bytes | Representation |
-|---|---|---|---|
-| gzip | `application/gzip`, `application/x-gzip` | `1f 8b` | Exactly one complete gzip member with a valid header, trailer, CRC, and ISIZE |
+| Compression | Location suffix | Base media types | Magic bytes | Representation |
+|---|---|---|---|---|
+| gzip | Any other | `application/gzip`, `application/x-gzip` | `1f 8b` | Exactly one complete gzip member with a valid header, trailer, CRC, and ISIZE |
+| zstd | `.zst` | `application/zstd`, `application/x-download`, `text/xml` | `28 b5 2f fd` | Exactly one complete Zstandard frame (RFC 8878) without a dictionary ID and within the Zstandard window size limit ([Resource and XML Safety](#resource-and-xml-safety)). A frame content size, when the frame declares one, equals the repomd open size, and a frame content checksum, when present, is verified |
+
+The validated artifact location selects the row: a last segment ending in
+`.zst` selects zstd, and every other location selects gzip, as before zstd was
+accepted. The base media type and the magic bytes of the response must both
+belong to the selected row; otherwise the examination fails as a content-type
+failure. The media type never selects the row: the download
+front door serves a small zstd artifact itself with a generic media type, and
+only its redirect target answers `application/zstd`. Magic bytes, sizes,
+checksums, and the complete parse still validate the artifact.
+
+Every consumer accepts every row. A consumer that reads only some
+compressions decides that from the location alone, as the IBS pool
+examination does (`docs/features/packages/ibs-product-release-detection.md`,
+Pool Examination).
 
 An artifact of any other compression fails the examination. Decompression
-must reach end of stream and consume all compressed bytes. Concatenated
-members and any trailing data, including zero padding, fail the examination.
-Truncation or an interrupted stream never yields a result.
+must reach end of stream and consume all compressed bytes. A second gzip
+member, a second or skippable zstd frame, and any trailing data, including
+zero padding, fail the examination. Truncation or an interrupted stream never
+yields a result. A violation of a representation rule is a `gzip` or `zstd`
+failure, the category of the selected row; a declared frame content size, or
+a decompressed size or checksum, that differs from the repomd declaration is a
+size or checksum failure, and an oversized window a resource-limit failure.
 
 ## Resource and XML Safety
 
@@ -215,11 +236,12 @@ or fetcher settings:
 | Updateinfo `update` elements | 50,000 |
 | Updateinfo `package` elements | 500,000 |
 | Compressed primary | 32 MiB |
-| Open primary | 256 MiB |
+| Open primary | 512 MiB |
 | Primary XML depth | 16 |
-| Primary total elements | 2,000,000 |
+| Primary total elements | 8,000,000 |
 | Primary `package` elements | 100,000 |
 | Compression ratio of an artifact | 100:1 |
+| Zstandard window size | 128 MiB |
 
 For either response of an examination, `repomd.xml` or the artifact, one
 non-negative decimal `Content-Length` is accepted when present. Duplicate,
@@ -244,9 +266,21 @@ while parsing, and the parser must finalize the complete document. An
 overflow, malformed document, unsupported construct, or partial parse is a
 data failure of the examination, never a successful non-match.
 
-The primary limits exceed the largest gzip primary measured on 2026-12-16
-(External Contract Verification Status) about tenfold in size and fivefold in
-elements.
+A Zstandard frame whose window size exceeds its limit fails as a resource-limit
+failure before decompression, so the memory of one decompression stays
+bounded. The window size of a single-segment frame, which has no window
+descriptor, is its frame content size (RFC 8878, Frame Header).
+
+The primary of a Product repository of SUSE Linux Enterprise 16 holds every
+build that the Product has received since its first customer shipment, so it
+grows with each update. The largest one measured on 2026-12-29 had 292,022,422
+open bytes and 3,490,876 elements (External Contract Verification Status); the
+primary limits exceed it about 1.8-fold in size and 2.3-fold in elements, and
+the largest gzip primary measured on 2026-12-16 about twentyfold. A primary
+that outgrows them fails every examination as a resource-limit failure, which
+each run logs, until the limits change. The limits stay this low because the
+parser can buffer a whole unfinished token, whose size only the open-size
+limit bounds.
 
 ## Snapshot Consistency
 
@@ -281,14 +315,14 @@ An examination ends with exactly one of these outcomes:
 | No entry | A valid `repomd.xml` without an entry of the data type; the consumer defines its meaning |
 | Decided from location | A valid `repomd.xml` whose entry has a location from which the consumer decides alone ([Repomd Contract](#repomd-contract)); the consumer defines its meaning |
 | Complete | The validated snapshot and the complete parsed result of its artifact |
-| Failed | Transport failure, timeout, HTTP 403, another non-success response, unsafe redirect or path, declared content coding or wrong media type, malformed metadata, integrity failure, resource-limit failure, gzip failure, XML failure, or a repeated snapshot change |
+| Failed | Transport failure, timeout, HTTP 403, another non-success response, unsafe redirect or path, declared content coding or wrong media type, malformed metadata, integrity failure, resource-limit failure, decompression failure, XML failure, or a repeated snapshot change |
 
 A failed examination is never a successful non-match and yields no partial
 result. A consumer that defines one of the outcomes above as a failure names
 its category. A failure carries one bounded failure category: transport,
 timeout, HTTP status (with the status), redirect, unsafe path, content type,
-size, checksum, gzip, XML structure, resource limit, or snapshot changed. A
-failure category or a log never includes a response body, XML text, a URL
+size, checksum, gzip, zstd, XML structure, resource limit, or snapshot changed.
+A failure category or a log never includes a response body, XML text, a URL
 containing configuration, or a credential.
 
 ## Updateinfo Document
@@ -393,6 +427,17 @@ Implementation tests of the readers must cover:
   declared content coding, media type, magic, gzip CRC, truncation,
   concatenated members, trailing bytes, ratio overflow, DTD/entity,
   depth/count overflow, parser finalization, and interrupted body;
+- the compression row selected by the location: a `.gz` and a `.zst`
+  artifact with each accepted media type, a location with another suffix read
+  as gzip, a media type or magic bytes of the other row, and an artifact whose
+  media type alone would suggest another compression;
+- Zstandard frames: one frame with and without a declared content size and a
+  content checksum, a declared content size that differs from the open size, a
+  wrong content checksum, a dictionary ID, a window size over the limit, also
+  of a single-segment frame, a second frame, a skippable frame, trailing
+  bytes, and truncation, each with its failure category;
+- `sha512` checksums beside `sha256` and `sha`, including a value of another
+  algorithm's length;
 - a long media-type header that cannot match, rejected in time linear in its
   length;
 - every outcome of [Examination Outcomes](#examination-outcomes) and its
@@ -474,7 +519,46 @@ gzip updateinfo with `sha256` checksums). The `product` repositories of SUSE
 Linux Enterprise Server 16.0 and SUSE Linux Micro 6.2 hold both `primary` and
 `updateinfo` entries, each a zstd artifact with `sha512` checksums; their
 updateinfo artifact answers one same-path 302 to `dist.suse.de`, which serves
-it as `application/zstd`. This specification reads neither zstd nor SHA-512.
+it as `application/zstd`.
+
+A further sanitized read-only verification on 2026-12-29 examined the Product
+repositories of SUSE Linux Enterprise 16, SUSE Linux Micro 6, and SUSE
+Multi-Linux Manager 5.1 and later:
+
+- **Metadata.** 99 `SUSE:Products:` repositories of 27 Products: 95 answered
+  `repomd.xml` with HTTP 200 as `application/xml` with a `name` parameter, and
+  the 4 of one beta Product HTTP 404. Each reachable `repomd.xml` had exactly
+  one `primary` entry, a zstd artifact with `sha512` checksums; 79 had one
+  `updateinfo` entry of the same form, and the others, of SUSE Linux
+  Enterprise Base Container Images, SUSE Package Hub, and one beta Product,
+  none. A zstd primary of a Multi-Linux Manager client-tools pool of an IBS
+  Product had `sha256` checksums. Gzip update and pool repositories of IBS
+  Products, also of SUSE Multi-Linux Manager 5.2, were unchanged.
+- **Media types.** Large artifacts answered one same-path 302 to
+  `dist.suse.de`, which served them as `application/zstd`. The download front
+  door served small artifacts itself with HTTP 200, as
+  `application/x-download` with a `name` parameter, or, for that client-tools
+  primary, as `text/xml`; small gzip artifacts as `application/x-gzip` with a
+  `name` parameter.
+- **Frames.** The 17 zstd artifacts examined, primaries and updateinfo
+  documents of nine repositories, started with `28 b5 2f fd` and a frame
+  header without a dictionary ID, a declared content size, or a content
+  checksum; the 13 whose window was decoded declared 4 MiB. The 13 artifacts
+  of seven repositories that were decoded frame by frame were each one frame
+  without trailing bytes. For nine artifacts of five repositories, the
+  compressed and decompressed bytes matched the repomd sizes and `sha512`
+  checksums.
+- **Sizes.** The largest primary, of SUSE Linux Enterprise Server 16.0 for
+  aarch64, had 7,847,615 compressed and 292,022,422 open bytes, depth 5,
+  3,490,876 elements, and 17,455 packages; the highest ratio was 48.9:1. The
+  largest updateinfo had 1,810,956 compressed and 16,934,432 open bytes,
+  depth 6, 92,867 elements, 1,924 advisories, and 20,173 package entries.
+- **Documents.** The primaries had the `metadata` root in the `common`
+  namespace and one valid `sourcerpm` on every binary package. The
+  updateinfo documents of four Products had no duplicate advisory ID, a
+  canonical `src` path on every source entry, and issued times no later than
+  their repomd timestamp; some advisories, also of type `security`, had an
+  empty `references`, which makes them invalid.
 
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a
@@ -488,6 +572,8 @@ reader changes; it does not authorize fallback behavior.
 
 - `docs/features/packages/ibs-product-release-detection.md` — the repositories
   read for IBS Products and the meaning of their results
+- `docs/features/packages/git-product-release-detection.md` — the repositories
+  read for the Products of Git tracks and the meaning of their results
 - `docs/features/integrations/ibs-integration.md` — overview of the
   anonymous download boundary beside the authenticated IBS API
 - `docs/features/platform/networking.md` — shared HTTP/TLS defaults, response

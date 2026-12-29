@@ -10,7 +10,7 @@ package-model.md                      Status, eligibility, delivery, exclusion, 
 ├── ibs-track-release-detection.md       IBS track-level: existing-track reconciliation, expanded source diff, per-track checkpoint
 ├── ibs-product-release-detection.md     IBS product-level: validated updateinfo advisories, then track release, Product GA, and codestream GA evidence
 ├── git-track-release-detection.md       Git track-level: pull requests, delivery, and fix from package changelogs
-├── git-product-release-detection.md     Git product-level release detection (TBD)
+├── git-product-release-detection.md     Git product-level release detection
 └── product-lifecycle-transitions.md     Reactive Support and EOL reconciliation
 
 package-service.md                       package_service module contract (mutations, orchestration, queries)
@@ -26,8 +26,8 @@ maintainer.md                            Maintainer operations (pending fixes, i
 
 - `package-model.md` is the umbrella spec for the affectedness model.
   The four release-detection specs (IBS and Git, each at track and Product
-  level; the Git Product-level spec defines no mechanism) and the
-  lifecycle-transitions spec specify automation described there.
+  level) and the lifecycle-transitions spec specify automation described
+  there.
 - `product-catalog.md` owns the Product and ProductRepository entities,
   SMELT product sync, AIMAAS lifecycle/threshold sync, and the
   `GET /api/v1/products` endpoint. `package-model.md` consumes

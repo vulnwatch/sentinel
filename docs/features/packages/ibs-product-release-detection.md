@@ -72,8 +72,8 @@ it in a way that none of the four kinds observes
 ## Source Authority
 
 The advisory evidence uses the `ProductRepository` associations retained by
-the Product catalog and the RPM `repomd.xml` and `updateinfo.xml.gz` resources
-they identify, read under `../integrations/product-repository-downloads.md`;
+the Product catalog and the RPM `repomd.xml` and `updateinfo` resources they
+identify, read under `../integrations/product-repository-downloads.md`;
 [Advisory Attribution](#advisory-attribution) also uses the authenticated IBS
 API. The track and GA evidence use the authenticated IBS API
 operations of [Track Release Evidence](#track-release-evidence) and the same
@@ -88,8 +88,8 @@ An advisory release candidate is authoritative only when all of these
 conditions hold:
 
 1. the repository examination is complete: the repository and metadata
-   snapshot pass every path, HTTP, integrity, resource, gzip, and XML
-   validation of `../integrations/product-repository-downloads.md`;
+   snapshot pass every path, HTTP, integrity, resource, decompression, and
+   XML validation of `../integrations/product-repository-downloads.md`;
 2. the advisory has exact, case-sensitive `type="security"` and
    `status="stable"` values;
 3. it has a valid advisory ID and issued time;
@@ -727,7 +727,13 @@ No IBS response, parsed document, or result is retained across invocations.
   gzip-compressed, such as the zstd-compressed pools of SLE 16, SL Micro 6,
   and some Multi-Linux Manager client tools, ships nothing to the detector:
   unless another pool of the Product ships a release build of `C`, the Product
-  is decided as one without a pool build.
+  is decided as one without a pool build. The shared download rules read zstd
+  too; this pool rule keeps the pool evidence on gzip primaries on purpose. An
+  update repository is read in every compression that the shared rules accept,
+  although no update repository observed is zstd-compressed; a location that
+  does not end in `.zst` is read as gzip, as before. The raised primary limits
+  apply to pool primaries too, which no observed pool approaches. The Products
+  of Git tracks are decided by `git-product-release-detection.md`.
 - **Pool contents.** The detector reads the current metadata of a pool and
   does not consult the Product's lifecycle. A pool read before the Product's
   first customer shipment, or republished with other builds after it, is

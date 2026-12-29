@@ -563,8 +563,9 @@ releases are detected. See
 [features/integrations/ibs-integration.md](features/integrations/ibs-integration.md),
 [features/integrations/ibs-rabbitmq-integration.md](features/integrations/ibs-rabbitmq-integration.md),
 [features/packages/ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md),
+[features/packages/git-track-release-detection.md](features/packages/git-track-release-detection.md),
 and
-[features/packages/git-track-release-detection.md](features/packages/git-track-release-detection.md).
+[features/packages/git-product-release-detection.md](features/packages/git-product-release-detection.md).
 
 ```mermaid
 flowchart LR
@@ -658,6 +659,19 @@ flowchart LR
         GIT_READ --> GIT_FIXED
     end
 
+    subgraph git_prod_release["Git Product Release"]
+        direction TB
+        GPR_PERIODIC["detect_git_product_releases<br/>(daily 04:30 UTC)"]
+        GPR_UINFO["Product repositories:<br/>validate repomd + updateinfo"]
+        GPR_MATCH["Stable security advisory<br/>+ exact CVE/source package"]
+        GPR_BUILD["No advisory: Product primary<br/>ships a build that a track<br/>advisory published no earlier<br/>than the first advisory of the fix"]
+        GPR_PKG_SVC["package_service<br/>atomic mutation + audit"]
+        GPR_REL["Product release_evidence set<br/>(advisory, shipped_build)"]
+
+        GPR_PERIODIC --> GPR_UINFO --> GPR_MATCH --> GPR_PKG_SVC --> GPR_REL
+        GPR_MATCH -->|no match| GPR_BUILD --> GPR_PKG_SVC
+    end
+
     VA_ADD --> SMELT_Q
     CPE_MATCH -.->|"best-effort handoff"| SMELT_Q
     SMELT_Q --> SMELT_M --> PACKAGE_UNIT
@@ -676,6 +690,7 @@ flowchart LR
     style prod_release fill:#f3e8ff,stroke:#7c3aed
     style request_delivery fill:#ede9fe,stroke:#7c3aed
     style git_detection fill:#ffedd5,stroke:#ea580c
+    style git_prod_release fill:#fae8ff,stroke:#a21caf
 ```
 
 ### Ticket Lifecycle
@@ -868,6 +883,7 @@ flowchart TD
         SUBMISSION["ibs-submission-tracking"]
         TRACK_RELEASE["ibs-track-release-detection"]
         GIT_TRACK["git-track-release-detection"]
+        GIT_PRODUCT["git-product-release-detection"]
         PRODUCT_RELEASE["ibs-product-release-detection"]
         REPO_DOWNLOADS["product-repository-downloads"]
         MAINTAINERSHIP["package-maintainership"]
@@ -916,6 +932,8 @@ flowchart TD
     PRODUCT_RELEASE --> OBS
     PRODUCT_RELEASE --> PKG
     PRODUCT_RELEASE --> REPO_DOWNLOADS
+    GIT_PRODUCT --> PKG
+    GIT_PRODUCT --> REPO_DOWNLOADS
     MAINTAINERSHIP --> PKG
     MAINT --> MAINTAINERSHIP
     MAINT --> PKG
@@ -973,6 +991,7 @@ other feature:
 | [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases, Product pool builds, and codestream GA projects |
 | [product-repository-downloads](features/integrations/product-repository-downloads.md) | Integration | Anonymous downloads of published Product RPM repositories: origin, redirect, integrity, resource and XML safety, and the `updateinfo` and `primary` documents |
 | [git-track-release-detection](features/packages/git-track-release-detection.md) | Integration | Pull requests, delivery, and fixes of Git tracks from package changelogs on src.suse.de |
+| [git-product-release-detection](features/packages/git-product-release-detection.md) | Integration | Product release reconciliation of Git tracks via validated advisories and shipped builds of the published Product repositories |
 | [package-maintainership](features/packages/package-maintainership.md) | Integration | SMELT package maintainer acquisition and durable package associations |
 | [maintained-package-names](features/packages/maintained-package-names.md) | Integration | Daily snapshot of the source package names that SMELT maintains and their case-insensitive search |
 | [identity-provisioning](features/identity/identity-provisioning.md) | Identity | External identity provisioning (not yet active) |

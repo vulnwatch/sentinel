@@ -2249,13 +2249,14 @@ contract is mandatory:
   field-level visibility, and authorization remain unchanged.
 - **Concrete mappings**: tests cover the selected unit, all successful
   terminal outcomes, all failed terminal outcomes, pre-scope exclusions, and
-  durable create/update effects documented by the owning specs for all 21
+  durable create/update effects documented by the owning specs for all 22
   registered fetchers: `sync_nvd_cves`, `sync_mitre_cves`,
   `sync_mitre_cnas`, `sync_redhat_cves`, `sync_smelt_products`,
   `sync_smelt_packages`, `sync_aimaas_lifecycle`,
   `sync_aimaas_thresholds`, `detect_ibs_track_releases`,
   `detect_ibs_product_releases`, `evaluate_lifecycle_transitions`,
-  `sync_ibs_requests`, `detect_git_track_releases`, `sync_cisa_kev`,
+  `sync_ibs_requests`, `detect_git_track_releases`,
+  `detect_git_product_releases`, `sync_cisa_kev`,
   `sync_epss_scores`,
   `sync_ghsa_advisories`, `sync_kernel_cves`, `sync_osv_advisories`,
   `sync_bugzilla_bugs`, `evaluate_failed_cve_sources`, and
@@ -3431,8 +3432,8 @@ visibility predicate.
 When the convergence registration of `reconcile_ticket_status()` or of
 `ticket_service._complete_manual_zone_exit()`, the automatic API
 drain, the automatic task-owner drains (the lifecycle evaluator, Product and
-threshold re-evaluation, IBS track/Product release-detection units, and the
-convergence workflow's per-package units),
+threshold re-evaluation, IBS track/Product and Git Product release-detection
+units, and the convergence workflow's per-package units),
 `commit_and_dispatch()`, lifecycle catch-up, the explicit convergence dispatch,
 or the all-CVE recalculation runner's post-commit consumption is implemented or
 changed, unit and integration tests MUST cover this complete matrix. The
@@ -3516,7 +3517,8 @@ session close, and publication boundaries.
   flush, commit and close that session, then detach and drain before returning;
   cover broker operational absorption and non-operational propagation without
   rollback or reclassification of the committed reconciliation;
-- IBS track and Product release detection: flush the complete per-unit
+- IBS track and Product release detection, and Git Product release
+  detection: flush the complete per-unit
   mutation, audit, checkpoint or release write, and reconciliation before
   commit; close the session before detaching and draining; cover broker
   operational absorption, non-operational propagation without reclassification,
