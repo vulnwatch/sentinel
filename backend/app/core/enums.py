@@ -1086,7 +1086,8 @@ class ProductReleaseEvidence(StrEnum):
     value, so an unknown value cannot satisfy row coherence. Adding a value
     requires changing that CHECK in an Alembic migration. See
     `docs/data-model.md` (ProductReleaseEvidence Enum) and
-    `docs/features/packages/ibs-product-release-detection.md` (Release
+    `docs/features/packages/ibs-product-release-detection.md` and
+    `docs/features/packages/git-product-release-detection.md` (Release
     Evidence).
     """
 
@@ -1094,6 +1095,7 @@ class ProductReleaseEvidence(StrEnum):
     TRACK_RELEASE = "track_release"
     PRODUCT_GA = "product_ga"
     CODESTREAM_GA = "codestream_ga"
+    SHIPPED_BUILD = "shipped_build"
 
 
 class WorkflowType(StrEnum):

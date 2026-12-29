@@ -183,7 +183,9 @@ For one occurrence below track `T`, of package `L` and Ticket CVE `X`:
   examinations of the Product repositories of the sibling Products, current and
   historical alike, that have `status="stable"`, of any `type`, pass the
   Updateinfo Document contract, and have a validated source entry whose `name`
-  equals `L`.
+  equals `L`. A stable advisory of any `type` that fails the contract is
+  ignored and counted (`git_product_release_advisories_ignored`), as in
+  [Advisory Validation](#advisory-validation).
 - The **fix time** is the earliest issued time of a track advisory with
   `type="security"` that has a structurally valid `reference` with exact
   `type="cve"` and an `id` equal to `X`.
@@ -624,9 +626,17 @@ the IBS API, established the evidence:
 - **Shipped builds.** Of the 28,079 pairs of a package and a CVE that a stable
   security advisory of SUSE Linux Enterprise Server 16.0 fixes and whose
   package SUSE Linux Enterprise Base Container Images 16.0 ships, 28,050 had a
-  shipped build that an advisory of the Server published no earlier than the
-  first advisory of the fix; the build of that first advisory itself was
-  shipped for 4,185. The other 29 pairs belonged to two packages.
+  shipped build that a stable advisory of the Server published no earlier than
+  the first advisory of the fix; the build of that first advisory itself was
+  shipped for 4,185. The other 29 pairs belonged to two packages. Under the
+  Updateinfo Document contract, which these track advisories must pass, 27,955
+  pairs have the evidence: 146 `recommended` and 6 `optional` advisories of the
+  Server have an empty `references` and are invalid, and they were the only
+  publishers of a shipped build for 95 pairs of 18 packages, which therefore
+  stay without evidence. A sanitized capture of the 2026-12-29 Container Images
+  repository (`repomd.xml` without `updateinfo`, and its `primary`) and of the
+  Server advisories of one package whose build a `recommended` advisory
+  published are retained as contract fixtures.
 - **First shipment.** SUSE Linux Enterprise Server 16.1 shared one source RPM
   file name with 16.0. Of the pairs that an advisory of 16.0 fixes and whose
   package 16.1 ships, 30,620 had no advisory of 16.1.

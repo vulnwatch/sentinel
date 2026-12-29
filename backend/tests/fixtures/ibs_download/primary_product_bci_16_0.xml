@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="5">
+<package type="rpm">
+  <name>dnsdist</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.9.15" rel="160000.1.1"/>
+  <checksum type="sha512" pkgid="YES">25c8493afc4ff44c7cccf5708f55971fde0032840f4d700410de6b280844b50483ccebf70926b863c9406d6e00e4aa8ce801c21beca8824db920de167ba4efad</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1785921057" build="1785344676"/>
+  <size package="2473351" installed="8904292" archive="8906120"/>
+  <location href="x86_64/dnsdist-1.9.15-160000.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Productivity/Networking/DNS/Servers</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>dnsdist-1.9.15-160000.1.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="35161"/>
+    <rpm:provides>
+      <rpm:entry name="config(dnsdist)" flags="EQ" epoch="0" ver="1.9.15" rel="160000.1.1"/>
+      <rpm:entry name="dnsdist" flags="EQ" epoch="0" ver="1.9.15" rel="160000.1.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" pre="1"/>
+      <rpm:entry name="/bin/sh"/>
+    </rpm:requires>
+    <rpm:suggests>
+      <rpm:entry name="systemd"/>
+    </rpm:suggests>
+  </format>
+</package>
+<package type="rpm">
+  <name>libsodium-devel</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.0.22" rel="160000.1.1"/>
+  <checksum type="sha512" pkgid="YES">7f2bd5c01b0a185c029f31cacfaa051218349b123ac3f712251d395af32f88cbf591a4e9ad39753603e51847d24b1d15d538e599af3490e06fd5169da76cc742</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1782114846" build="1777506544"/>
+  <size package="74578" installed="239145" archive="252556"/>
+  <location href="x86_64/libsodium-devel-1.0.22-160000.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>ISC</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Libraries/C and C++</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>libsodium-1.0.22-160000.1.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="42045"/>
+    <rpm:provides>
+      <rpm:entry name="libsodium-devel" flags="EQ" epoch="0" ver="1.0.22" rel="160000.1.1"/>
+      <rpm:entry name="libsodium-devel(x86-64)" flags="EQ" epoch="0" ver="1.0.22" rel="160000.1.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/usr/bin/pkg-config"/>
+      <rpm:entry name="libsodium26" flags="EQ" epoch="0" ver="1.0.22"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>libsodium26</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.0.22" rel="160000.1.1"/>
+  <checksum type="sha512" pkgid="YES">4b3a7b8892fea6e8692c1fbbf574121f446326b8ac9fce3e0e82a9e3669c52cd78c3267cd8a05ecd5e9bf4391d6bf94be7bfef3719786be9e8e3f36844f0ac68</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1782114846" build="1777506544"/>
+  <size package="229913" installed="476050" archive="476756"/>
+  <location href="x86_64/libsodium26-1.0.22-160000.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>ISC</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Libraries</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>libsodium-1.0.22-160000.1.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="31101"/>
+    <rpm:provides>
+      <rpm:entry name="libsodium.so.26()(64bit)"/>
+      <rpm:entry name="libsodium26" flags="EQ" epoch="0" ver="1.0.22" rel="160000.1.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/sbin/ldconfig" pre="1"/>
+      <rpm:entry name="/sbin/ldconfig"/>
+    </rpm:requires>
+  </format>
+</package>
+<package type="rpm">
+  <name>libzmq5</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="4.3.5" rel="160000.2.2"/>
+  <checksum type="sha512" pkgid="YES">53a9d2490b41220eae6c3c48af4a8b854dadf72325ebb2ce69f5c56f103a87407adf9b323f039a36cd5fba1c442f789f38a6b788f7f48cfc0d5ba68130dcbdd5</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1756832281" build="1698138825"/>
+  <size package="250826" installed="629300" archive="629992"/>
+  <location href="x86_64/libzmq5-4.3.5-160000.2.2.x86_64.rpm"/>
+  <format>
+    <rpm:license>MPL-2.0</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Productivity/Networking/Web/Servers</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>zeromq-4.3.5-160000.2.2.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="29129"/>
+    <rpm:provides>
+      <rpm:entry name="libzmq.so.5()(64bit)"/>
+      <rpm:entry name="libzmq5" flags="EQ" epoch="0" ver="4.3.5" rel="160000.2.2"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/sbin/ldconfig" pre="1"/>
+      <rpm:entry name="/sbin/ldconfig"/>
+    </rpm:requires>
+    <rpm:recommends>
+      <rpm:entry name="zeromq-tools" flags="EQ" epoch="0" ver="4.3.5"/>
+    </rpm:recommends>
+  </format>
+</package>
+<package type="rpm">
+  <name>unbound</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.26.2" rel="160000.1.1"/>
+  <checksum type="sha512" pkgid="YES">2d01fc682928ab6bf553275639479ef2838a4c52eba7a27f720fb83389bc8ebd05e0227f2a79beb499784ca16f5baa6fe2cd190c5d32dd1d7dc2be5737cc421f</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1795715407" build="1792665370"/>
+  <size package="1323702" installed="3820514" archive="3825344"/>
+  <location href="x86_64/unbound-1.26.2-160000.1.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>BSD-3-Clause</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Productivity/Networking/DNS/Servers</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>unbound-1.26.2-160000.1.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="260641"/>
+    <rpm:provides>
+      <rpm:entry name="config(unbound)" flags="EQ" epoch="0" ver="1.26.2" rel="160000.1.1"/>
+      <rpm:entry name="unbound" flags="EQ" epoch="0" ver="1.26.2" rel="160000.1.1"/>
+    </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" pre="1"/>
+      <rpm:entry name="/bin/sh"/>
+    </rpm:requires>
+  </format>
+</package>
+</metadata>

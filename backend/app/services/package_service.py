@@ -222,7 +222,8 @@ class ProductProjection:
     `eligibility_override_by` and `eligibility_override_at` are the
     override provenance, both `None` without an override.
     `release_evidence` is the recorded evidence of the Product release, and
-    `released_at` its time (`None` for `product_ga` and `codestream_ga`).
+    `released_at` its time (`None` for `product_ga`, `codestream_ga`, and
+    `shipped_build`).
     `lifecycle_phase` is evaluated for the response's `evaluation_date`.
     """
 
@@ -2355,8 +2356,8 @@ class ProductReleasedResult:
 
     `outcome` is `changed` or `no_op`; `release_evidence` and `released_at`
     are the occurrence's locked-current values (a concurrent winner's on
-    `no_op`). `released_at` is `None` for `product_ga` and `codestream_ga`
-    evidence.
+    `no_op`). `released_at` is `None` for `product_ga`, `codestream_ga`,
+    and `shipped_build` evidence.
     """
 
     outcome: MutationOutcome
@@ -2376,13 +2377,18 @@ _RELEASE_CONTEXT_KEYS: Final[frozendict[ProductReleaseEvidence, str]] = frozendi
         ProductReleaseEvidence.TRACK_RELEASE: "release_request_number",
         ProductReleaseEvidence.PRODUCT_GA: "release_request_number",
         ProductReleaseEvidence.CODESTREAM_GA: "ga_project",
+        ProductReleaseEvidence.SHIPPED_BUILD: "advisory_id",
     }
 )
 
 # The kinds of evidence that have no time: `released_at` is `None`
 # (docs/data-model.md, ProductReleaseEvidence Enum).
 _TIMELESS_EVIDENCE: Final = frozenset(
-    {ProductReleaseEvidence.PRODUCT_GA, ProductReleaseEvidence.CODESTREAM_GA}
+    {
+        ProductReleaseEvidence.PRODUCT_GA,
+        ProductReleaseEvidence.CODESTREAM_GA,
+        ProductReleaseEvidence.SHIPPED_BUILD,
+    }
 )
 
 
@@ -2403,9 +2409,9 @@ def _release_context(
     """Validate the evidence arguments; return the context value.
 
     The precondition of `record_product_release()`: `released_at` is aware
-    for `advisory` and `track_release` and `None` for `product_ga` and
-    `codestream_ga`, and exactly the context argument of the evidence is set
-    (a non-empty string, or a positive integer for
+    for `advisory` and `track_release` and `None` for `product_ga`,
+    `codestream_ga`, and `shipped_build`, and exactly the context argument
+    of the evidence is set (a non-empty string, or a positive integer for
     `release_request_number`). Raises `ValueError` otherwise. Pure.
     """
     timed = evidence not in _TIMELESS_EVIDENCE
@@ -2461,8 +2467,8 @@ async def record_product_release(
 
     Category A system mutation (package-service.md,
     `record_product_release()`; package-model.md, Product Release
-    Confirmation). Callers are the IBS Product release detection tasks
-    and the example dataset loader, which records a fictional release in
+    Confirmation). Callers are the IBS and Git Product release detection
+    tasks and the example dataset loader, which records a fictional release in
     their place (example-dataset.md); there is no user-attributed form and
     no auto-assignment.
 
@@ -2471,9 +2477,10 @@ async def record_product_release(
     `TicketPackageProduct.id`). `evidence` is the kind of evidence;
     `released_at` its aware time (the advisory issued time for
     `advisory`, the release request acceptance time for `track_release`)
-    or `None` for `product_ga` and `codestream_ga`. Exactly the context
-    argument of the evidence is set: `advisory_id` (the validated advisory
-    identifier), `release_request_number` (the positive number of the
+    or `None` for `product_ga`, `codestream_ga`, and `shipped_build`.
+    Exactly the context argument of the evidence is set: `advisory_id` (the
+    validated advisory identifier; for `shipped_build`, the advisory that
+    published the shipped build), `release_request_number` (the positive number of the
     release request that delivered the fix for `track_release`, or whose
     build the Product's pool ships for `product_ga`), or `ga_project` (the
     IBS GA project).
@@ -2488,7 +2495,8 @@ async def record_product_release(
     whatever the evidence and time of this call); (5) sets
     `release_evidence` and `released_at` (in UTC); (6) one
     `product_released` event (`user_id = NULL`, `new_value` the UTC ISO
-    8601 `Z` instant or `NULL` for `product_ga` and `codestream_ga`,
+    8601 `Z` instant or `NULL` for `product_ga`, `codestream_ga`, and
+    `shipped_build`,
     event-time Product subject plus `evidence` and its context key); (7)
     `reconcile_ticket_status()` once; (8) flushes. A no-op creates no
     event, reconciliation, or convergence registration. Never commits,

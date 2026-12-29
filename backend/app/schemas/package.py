@@ -118,18 +118,23 @@ class ProductDetail(BaseModel):
             "Product's repositories names the CVE), `track_release` (a release "
             "of the track that carries the fix reached the Product's "
             "repositories), `product_ga` (the Product's own GA, its pool "
-            "repository, ships a build of the track that carries the fix), or "
+            "repository, ships a build of the track that carries the fix), "
             "`codestream_ga` (the track's GA project already contains the "
-            "fix); `null` while no evidence is established, which does not "
-            "prove that the Product lacks the fix."
+            "fix), or `shipped_build` (for a Git track: the Product's "
+            "repositories ship a build that an advisory of the track "
+            "published no earlier than the first advisory of the fix); "
+            "`null` while no evidence is established, which does not prove "
+            "that the Product lacks the fix."
         )
     )
     released_at: datetime | None = Field(
         description=(
             "UTC time of the release evidence: the advisory issued time for "
             "`advisory`, the acceptance time of the delivering release request "
-            "for `track_release`; `null` for `product_ga` and `codestream_ga`, "
-            "which have no time, and while `release_evidence` is `null`. Test "
+            "for `track_release`; `null` for `product_ga`, `codestream_ga`, and "
+            "`shipped_build`, which have no time, and while `release_evidence` "
+            "is `null`. The issued time of an advisory of a Git track is the "
+            "time of its build, which precedes its publication. Test "
             "`release_evidence`, not this field, to tell whether the Product "
             "is released."
         )

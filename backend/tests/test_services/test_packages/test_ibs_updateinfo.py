@@ -36,9 +36,9 @@ from app.services.packages.ibs_updateinfo import (
     UPDATEINFO_MAX_ELEMENTS,
     UPDATEINFO_MAX_PACKAGES,
     UPDATEINFO_MAX_UPDATES,
-    SecurityAdvisory,
     UpdateinfoParser,
     UpdateinfoSnapshot,
+    ValidatedAdvisory,
 )
 from tests.support.ibs_download import (
     UPDATEINFO_FIXTURES,
@@ -153,7 +153,7 @@ def _assert_valid(update: str) -> UpdateinfoSnapshot:
     return snapshot
 
 
-def _advisory(snapshot: UpdateinfoSnapshot, advisory_id: str) -> SecurityAdvisory:
+def _advisory(snapshot: UpdateinfoSnapshot, advisory_id: str) -> ValidatedAdvisory:
     (item,) = [a for a in snapshot.advisories if a.advisory_id == advisory_id]
     return item
 
@@ -189,7 +189,7 @@ def test_parse_live_fixture_retains_exactly_the_stable_security_advisories(
 
 def _match(
     snapshot: UpdateinfoSnapshot, cve_id: str, package_name: str
-) -> SecurityAdvisory | None:
+) -> ValidatedAdvisory | None:
     """The first matching advisory in selection order."""
     return next(iter(snapshot.matches(cve_id, package_name)), None)
 
@@ -402,7 +402,7 @@ def test_parse_package_count_over_limit_raises_resource_limit() -> None:
 
 def _snapshot_key(
     snapshot: UpdateinfoSnapshot,
-) -> tuple[list[SecurityAdvisory], int]:
+) -> tuple[list[ValidatedAdvisory], int]:
     advisories = sorted(snapshot.advisories, key=lambda item: item.advisory_id)
     return advisories, snapshot.malformed_advisory_count
 
@@ -1324,3 +1324,174 @@ def test_parse_inadmissible_character_fails_the_whole_document(
     )
 
     assert _failure(template.replace(_INJECT.encode(), injected)) == "xml_structure"
+
+
+# --- Considered types and the package filter (Git Product release) -------
+
+
+def _parse_all_types(
+    *updates: str, package_filter: list[str] | None = None
+) -> UpdateinfoSnapshot:
+    """A parse that considers every stable `type`, as the Git detector does
+    (git-product-release-detection.md, Track Advisories)."""
+    parser = UpdateinfoParser(
+        metadata_timestamp=_TIMESTAMP, types=None, package_filter=package_filter
+    )
+    parser.feed(updateinfo_document(*updates))
+    return parser.close()
+
+
+_RECOMMENDED_ID = "SUSE-RECOMMENDED-2024-1"
+_FEATURE_ID = "SUSE-FEATURE-2024-1"
+_RETRACTED_ID = "SUSE-RETRACTED-2024-1"
+
+
+def _recommended(**kwargs: object) -> str:
+    """A stable recommended advisory of `example` with a bug reference."""
+    return advisory(
+        _RECOMMENDED_ID,
+        type_="recommended",
+        sources=["example"],
+        references=[
+            '<reference href="https://bugzilla.example.test/1" id="1"'
+            ' title="Fictional reference title" type="bugzilla"/>'
+        ],
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+class TestConsideredTypes:
+    """`types` selects the considered stable advisories; the default is
+    exactly `security`, which the IBS detector uses (ibs-product-release-
+    detection.md, Source Authority condition 2), and `None` considers every
+    `type` (git-product-release-detection.md, Track Advisories)."""
+
+    def test_default_considers_only_stable_security_advisories(self) -> None:
+        snapshot = _parse(updateinfo_document(_target(), _recommended()))
+
+        assert _ids(snapshot) == {_TARGET_ID}
+
+    def test_every_type_considers_each_stable_advisory(self) -> None:
+        snapshot = _parse_all_types(
+            _target(),
+            _recommended(),
+            advisory(
+                _FEATURE_ID, type_="feature", cves=["CVE-2024-0003"], sources=["x"]
+            ),
+            advisory(
+                _RETRACTED_ID,
+                status="retracted",
+                cves=[_TARGET_CVE],
+                sources=["example"],
+            ),
+        )
+
+        assert _ids(snapshot) == {_TARGET_ID, _RECOMMENDED_ID, _FEATURE_ID}
+        assert {item.advisory_id: item.type for item in snapshot.advisories} == {
+            _TARGET_ID: "security",
+            _RECOMMENDED_ID: "recommended",
+            _FEATURE_ID: "feature",
+        }
+        assert snapshot.malformed_advisory_count == 0
+
+    def test_matches_returns_only_security_advisories(self) -> None:
+        recommended = advisory(
+            _RECOMMENDED_ID,
+            type_="recommended",
+            cves=[_TARGET_CVE],
+            sources=["example"],
+            issued="1717000000",
+        )
+        snapshot = _parse_all_types(_target(), recommended)
+
+        assert [
+            item.advisory_id for item in snapshot.matches(_TARGET_CVE, "example")
+        ] == [_TARGET_ID]
+
+    def test_malformed_non_security_advisory_counted_only_when_considered(
+        self,
+    ) -> None:
+        """An empty `references` makes an advisory malformed under the
+        Updateinfo Document contract, whatever its `type`."""
+        empty = advisory(
+            _RECOMMENDED_ID, type_="recommended", sources=["example"], references=[]
+        )
+
+        default = _parse(updateinfo_document(empty, _SIBLING))
+        every = _parse_all_types(empty, _SIBLING)
+
+        assert (_ids(default), default.malformed_advisory_count) == ({_SIBLING_ID}, 0)
+        assert (_ids(every), every.malformed_advisory_count) == ({_SIBLING_ID}, 1)
+
+    def test_stable_advisory_without_type_is_malformed_when_every_type_considered(
+        self,
+    ) -> None:
+        untyped = _target().replace(' type="security"', "", 1)
+
+        snapshot = _parse_all_types(untyped, _SIBLING)
+
+        assert _ids(snapshot) == {_SIBLING_ID}
+        assert snapshot.malformed_advisory_count == 1
+
+    def test_conflicting_variant_of_a_considered_type_invalidates_every_variant(
+        self,
+    ) -> None:
+        variant = _recommended(issued="1717000001")
+
+        snapshot = _parse_all_types(_recommended(), variant, _SIBLING)
+
+        assert _ids(snapshot) == {_SIBLING_ID}
+        assert snapshot.malformed_advisory_count == 1
+
+    def test_advisories_of_returns_every_type_in_selection_order(self) -> None:
+        later = advisory("SUSE-B", cves=[_TARGET_CVE], sources=["example"], issued="20")
+        tie = advisory(
+            "SUSE-A", cves=["CVE-2024-0009"], sources=["example"], issued="20"
+        )
+        first = advisory(
+            _RECOMMENDED_ID,
+            type_="recommended",
+            sources=["example", "other"],
+            issued="10",
+            references=[
+                '<reference href="https://bugzilla.example.test/1" id="1"'
+                ' title="Fictional reference title" type="bugzilla"/>'
+            ],
+        )
+
+        snapshot = _parse_all_types(later, tie, first, _SIBLING)
+
+        assert [item.advisory_id for item in snapshot.advisories_of("example")] == [
+            _RECOMMENDED_ID,
+            "SUSE-A",
+            "SUSE-B",
+        ]
+        assert [item.advisory_id for item in snapshot.advisories_of("other")] == [
+            _RECOMMENDED_ID
+        ]
+        assert snapshot.advisories_of("example-tools") == []
+
+
+class TestPackageFilter:
+    """`package_filter` retains only advisories with a source entry of one
+    of its names; validation and the malformed count are unaffected."""
+
+    def test_retains_only_advisories_of_the_filtered_source_names(self) -> None:
+        snapshot = _parse_all_types(
+            _target(), _recommended(), _SIBLING, package_filter=["sibling"]
+        )
+
+        assert _ids(snapshot) == {_SIBLING_ID}
+
+    def test_binary_name_does_not_pass_the_filter(self) -> None:
+        snapshot = _parse_all_types(_target(), package_filter=["example-tools"])
+
+        assert _ids(snapshot) == set()
+
+    def test_malformed_advisory_is_counted_outside_the_filter(self) -> None:
+        empty = advisory("SUSE-EMPTY", sources=["example"], references=[])
+
+        snapshot = _parse_all_types(empty, _SIBLING, package_filter=["sibling"])
+
+        assert _ids(snapshot) == {_SIBLING_ID}
+        assert snapshot.malformed_advisory_count == 1

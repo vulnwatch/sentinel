@@ -619,11 +619,12 @@ _RELEASE_CONTEXTS: dict[str, tuple[str, str | int]] = {
     "track_release": ("release_request_number", 404040),
     "product_ga": ("release_request_number", 505050),
     "codestream_ga": ("ga_project", "SUSE:Fictional-15-SP6:GA"),
+    "shipped_build": ("advisory_id", "SUSE-FLES-16.0-17"),
 }
 """The context key and a fictional value of each `product_released`
 evidence (ticket-audit-log.md, `product_released` note)."""
 _RELEASED_AT_Z = "2026-09-01T10:00:00Z"
-_TIMELESS_EVIDENCE = frozenset({"product_ga", "codestream_ga"})
+_TIMELESS_EVIDENCE = frozenset({"product_ga", "codestream_ga", "shipped_build"})
 """The `product_released` evidence whose `new_value` is `NULL`."""
 _FOREIGN_CONTEXTS = [
     (evidence, other)
@@ -632,7 +633,8 @@ _FOREIGN_CONTEXTS = [
     if other_key != key
 ]
 """Each evidence paired with every evidence of another context key;
-`track_release` and `product_ga` share `release_request_number`."""
+`track_release` and `product_ga` share `release_request_number`, and
+`advisory` and `shipped_build` share `advisory_id`."""
 
 
 def _new_value(evidence: str) -> str | None:
@@ -643,10 +645,11 @@ def _new_value(evidence: str) -> str | None:
 @pytest.mark.unit
 class TestProductReleasedConditionals:
     """`product_released` (ticket-audit-log.md, Notes): `evidence` is one of
-    `advisory`, `track_release`, `product_ga`, or `codestream_ga`; exactly
-    its context key is present (`release_request_number` a positive
-    integer); `new_value` is set for `advisory` and `track_release` and
-    `NULL` for `product_ga` and `codestream_ga`."""
+    `advisory`, `track_release`, `product_ga`, `codestream_ga`, or
+    `shipped_build`; exactly its context key is present
+    (`release_request_number` a positive integer); `new_value` is set for
+    `advisory` and `track_release` and `NULL` for `product_ga`,
+    `codestream_ga`, and `shipped_build`."""
 
     _BASE = _CANONICAL[_T.PRODUCT_RELEASED]
 
@@ -665,6 +668,7 @@ class TestProductReleasedConditionals:
             ("track_release", _RELEASED_AT_Z),
             ("product_ga", None),
             ("codestream_ga", None),
+            ("shipped_build", None),
         ],
     )
     async def test_each_evidence_with_its_context_accepted(
@@ -691,7 +695,7 @@ class TestProductReleasedConditionals:
 
     # `advisory` is covered by `TestDetailSchema` through the canonical case.
     @pytest.mark.parametrize(
-        "evidence", ["track_release", "product_ga", "codestream_ga"]
+        "evidence", ["track_release", "product_ga", "codestream_ga", "shipped_build"]
     )
     async def test_missing_context_key_rejected(self, evidence: str) -> None:
         case = self._with(evidence, _new_value(evidence))
@@ -735,6 +739,12 @@ class TestProductReleasedConditionals:
             "release_request_number must be a positive integer",
         )
 
+    async def test_non_string_shipped_build_advisory_id_rejected(self) -> None:
+        await _reject(
+            self._with("shipped_build", None, advisory_id=17),
+            "detail.advisory_id must be a string",
+        )
+
     async def test_non_string_ga_project_rejected(self) -> None:
         """`advisory_id` is covered by `TestDetailSchema` through the
         canonical case."""
@@ -749,7 +759,9 @@ class TestProductReleasedConditionals:
     ) -> None:
         await _reject(self._with(evidence, None), "new_value is required")
 
-    @pytest.mark.parametrize("evidence", ["product_ga", "codestream_ga"])
+    @pytest.mark.parametrize(
+        "evidence", ["product_ga", "codestream_ga", "shipped_build"]
+    )
     async def test_new_value_rejected_for_timeless_evidence(
         self, evidence: str
     ) -> None:
