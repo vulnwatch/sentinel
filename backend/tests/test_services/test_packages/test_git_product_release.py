@@ -31,6 +31,8 @@ occurrence sits below an `ANALYSIS`/`PENDING` Git track of `example`.
 
 from __future__ import annotations
 
+import asyncio
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -39,9 +41,10 @@ import httpx
 import pytest
 from celery.exceptions import OperationalError as KombuOperationalError
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
 from structlog.testing import capture_logs
 
 from app.core.enums import (
@@ -61,6 +64,7 @@ from app.services.packages.git_product_release import (
     reconcile_git_product_releases,
 )
 from app.services.packages.git_product_release_evidence import SiblingProduct
+from tests.support.database import assert_lock_wait
 from tests.support.git_product_release import (
     BCI,
     FETCHER,
@@ -83,9 +87,9 @@ from tests.support.git_product_release import (
     install_units,
     occurrence_failed,
     occurrence_stale,
-    recommended,
     released_event,
     repository_failed,
+    repository_path,
     run_completed,
     security,
     selected,
@@ -108,6 +112,7 @@ from tests.support.ibs_product_release import (
     released_at,
     ticket_status,
 )
+from tests.support.suse_cvss_races import SessionStatementRecorder
 from tests.support.ticket_mutations import EVAL, ignore_reason_for, status_event
 
 pytestmark = pytest.mark.integration
@@ -117,6 +122,9 @@ Factory = Callable[[], Awaitable[AsyncSession]]
 ISSUED_AT: Final = datetime.fromtimestamp(ISSUED, UTC)
 ISSUED_Z: Final = "2024-05-30T11:34:14Z"
 ADVISORY_ID: Final = "SUSE-FLES-16.0-1"
+WAIT: Final = 5
+"""Upper bound, in seconds, of every wait that is expected to finish."""
+TICKET_LOCK: Final = re.compile(r"\bFROM ticket\b.*FOR UPDATE\s*$", re.DOTALL)
 
 
 @pytest.fixture(autouse=True)
@@ -490,9 +498,12 @@ class TestEvidence:
         await seed.commit()
         assert occurrence.cve_id is not None
         repositories = ProductServer()
+        # Were the failed occurrence evaluated further, the Server's
+        # security advisory would set a fix time and its primary, which
+        # ships that build, would record `shipped_build`.
         repositories.add(
             SERVER,
-            updateinfo=updates(recommended("SUSE-FLES-9", cves=[occurrence.cve_id])),
+            updateinfo=updates(security(ADVISORY_ID, occurrence.cve_id)),
             primary=ships(build()),
         )
         repositories.fail(BCI, 503)
@@ -552,6 +563,80 @@ class TestEvidence:
         ]
         assert len(logged(logs, OCCURRENCE_FAILED)) == 2
 
+    async def test_build_stage_sibling_failure_is_logged_once_per_invocation(
+        self, world: ReleaseWorld
+    ) -> None:
+        """A released, unselected sibling whose `updateinfo` fails is first
+        examined in the build stage: one repository event counting only the
+        occurrences of the Product that requested it, none when a later
+        Product reuses the failure, and each occurrence fails with it."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        failing = await seed.product(current=[SERVER])
+        fixing = await seed.product(current=[SERVER_UPDATES])
+        first = await _git(seed, ticket, await seed.product(current=[BCI]))
+        second = await _git(seed, ticket, await seed.product(current=[MICRO]))
+        released = {"release_evidence": ProductReleaseEvidence.SHIPPED_BUILD}
+        await _git(seed, ticket, failing, **released)
+        await _git(seed, ticket, fixing, **released)
+        await seed.commit()
+        assert first.cve_id is not None
+        repositories = ProductServer()
+        repositories.fail(SERVER, 500)
+        repositories.add(
+            SERVER_UPDATES, updateinfo=updates(security(ADVISORY_ID, first.cve_id))
+        )
+        repositories.add(BCI, primary=ships("other-1.0-1.1.src.rpm"))
+        repositories.add(MICRO, primary=ships("other-1.0-1.1.src.rpm"))
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, first, second)
+
+        assert result == _summary(selected=2, failed=2)
+        assert logged(logs, REPOSITORY_FAILED) == [
+            repository_failed(SERVER, "updateinfo", 1, "http_status", 500)
+        ]
+        assert sorted(
+            (entry["ticket_package_product_id"], entry["repository"])
+            for entry in logged(logs, OCCURRENCE_FAILED)
+        ) == sorted([(str(first.id), SERVER), (str(second.id), SERVER)])
+        assert repositories.requested(SERVER) == 1
+
+    async def test_failed_primary_is_logged_with_its_data_type(
+        self, world: ReleaseWorld
+    ) -> None:
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        occurrence = await _git(seed, ticket, await seed.product(current=[BCI]))
+        await _git(
+            seed,
+            ticket,
+            await seed.product(current=[SERVER]),
+            release_evidence=ProductReleaseEvidence.SHIPPED_BUILD,
+        )
+        await seed.commit()
+        assert occurrence.cve_id is not None
+        repositories = ProductServer()
+        repositories.add(
+            SERVER, updateinfo=updates(security(ADVISORY_ID, occurrence.cve_id))
+        )
+        repositories.add(BCI, primary=ships(build()))
+        repositories.script(
+            repositories.artifact_url(BCI, "primary"),
+            lambda _: xml_response(b"<html/>", status=502, content_type="text/html"),
+        )
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, occurrence)
+
+        assert result == _summary(selected=1, failed=1)
+        assert logs == [
+            repository_failed(BCI, "primary", 1, "http_status", 502),
+            occurrence_failed(occurrence, BCI, "http_status"),
+            run_completed(selected=1, failed=1),
+        ]
+        assert await events_of(world, ticket.id) == []
+
     async def test_logs_carry_no_raw_upstream_data(self, world: ReleaseWorld) -> None:
         marker = "fictional-private-marker"
         seed = Seed(world.session, world)
@@ -578,19 +663,34 @@ class TestEvidence:
 
 
 def _recording(server: ProductServer, events: list[str]) -> httpx.AsyncClient:
+    """A client over `server` that appends `http:<repository root>` per
+    request below the download front door."""
+
     def handle(request: httpx.Request) -> httpx.Response:
-        events.append("http")
+        if request.url.host == "download.example.test":
+            events.append("http:" + request.url.path.split("/repodata/")[0])
         return server(request)
 
     return httpx.AsyncClient(transport=httpx.MockTransport(handle))
 
 
+def _collapsed(events: list[str]) -> list[str]:
+    """`events` with consecutive repetitions of one event collapsed."""
+    collapsed: list[str] = []
+    for event in events:
+        if not collapsed or collapsed[-1] != event:
+            collapsed.append(event)
+    return collapsed
+
+
 class TestStages:
-    async def test_no_request_while_a_unit_is_open_and_products_in_cpe_order(
+    async def test_stage_and_product_order_and_no_request_inside_a_unit(
         self, world: ReleaseWorld, units: UnitSessions
     ) -> None:
-        """Advisory stage I/O, its units, then per Product in CPE order:
-        its I/O, then its units, before the next Product's I/O."""
+        """The advisory stage examines every occurrence before its first
+        unit; then, per Product in CPE order, the Product's examinations
+        precede its units, which close before the next Product's
+        examinations; no request is sent while a unit is open."""
         seed = Seed(world.session, world)
         ticket = await seed.ticket()
         server_product = await seed.product(current=[SERVER])
@@ -619,22 +719,35 @@ class TestStages:
             client=_recording(repositories, events),
         )
 
-        # No request between a unit's opening and its close.
-        inside = False
-        for event in events:
-            if event == "unit":
-                inside = True
-            elif event == "close":
-                inside = False
-            elif event == "http":
-                assert not inside
-        order = [o for o, kind in hook.kinds if kind == "updated"]
-        by_cpe = sorted([(first_product.cpe, a.id), (second_product.cpe, b.id)])
-        assert order == [server_occurrence.id, *(o for _, o in by_cpe)]
-        # Each build-stage Product's units close before the next one's I/O.
-        compact = [e for e in events if e in {"http", "close"}]
-        assert compact[-1] == "close"
-        assert "http" in compact[compact.index("close") + 1 :]
+        root = {name: "http:" + repository_path(name) for name in (SERVER, BCI, MICRO)}
+        unit = ["unit", "commit", "hook:updated", "close"]
+        (earlier, _), (later, _) = sorted(
+            [(BCI, first_product.cpe), (MICRO, second_product.cpe)],
+            key=lambda item: item[1],
+        )
+        # Advisory stage: the `repomd.xml` of all three, then the Server
+        # updateinfo; its match's unit; then each build-stage Product (the
+        # sibling updateinfo was examined in the advisory stage, so only
+        # the Product's own primary is requested) followed by its unit.
+        advisory_stage = _collapsed(events)[: _collapsed(events).index("unit")]
+        assert set(advisory_stage) == set(root.values())
+        assert _collapsed(events)[len(advisory_stage) :] == [
+            *unit,
+            root[earlier],
+            *unit,
+            root[later],
+            *unit,
+        ]
+        assert [o for o, _ in hook.kinds] == [
+            server_occurrence.id,
+            *(
+                o.id
+                for _, o in sorted(
+                    [(first_product.cpe, a), (second_product.cpe, b)],
+                    key=lambda item: item[0],
+                )
+            ),
+        ]
 
     async def test_committed_outcomes_survive_a_later_product_failure(
         self, world: ReleaseWorld
@@ -704,9 +817,17 @@ class TestStages:
         ]
 
     async def test_commit_exception_terminates_the_invocation(
-        self, world: ReleaseWorld, units: UnitSessions, publication: Publish
+        self,
+        world: ReleaseWorld,
+        units: UnitSessions,
+        publication: Publish,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        """The first unit registered a convergence effect, then its commit
+        fails: nothing is published or persisted, and the next occurrence
+        is not processed."""
         server_occurrence, bci, repositories = await _shipped_world(world)
+        registered = register_after_release(monkeypatch)
         error = OperationalError("COMMIT", None, Exception("fictional reset"))
         units.failing_commit = (0, error)
         hook = Outcomes()
@@ -715,12 +836,33 @@ class TestStages:
             await _reconcile(world, repositories, server_occurrence, bci, hook=hook)
 
         assert raised.value is error
+        assert registered == [server_occurrence.ticket_id]
         assert hook.received == []
         assert publication.calls == []
         assert len(units.sessions) == 1
         assert logged(logs, RUN_COMPLETED) == []
         assert await release_evidence(world, server_occurrence) is None
         assert await release_evidence(world, bci) is None
+        assert await events_of(world, bci.ticket_id) == []
+
+    async def test_unit_is_flushed_before_its_commit(
+        self, world: ReleaseWorld, units: UnitSessions
+    ) -> None:
+        """At the start of each commit (before its own flush) the unit has
+        no pending insert, update, or delete: the release, its event, and
+        the reconciliation were flushed by the service."""
+        server_occurrence, bci, repositories = await _shipped_world(world)
+        pending: list[tuple[int, int, int]] = []
+
+        def before_commit(session: Session) -> None:
+            pending.append((len(session.new), len(session.dirty), len(session.deleted)))
+
+        units.before_commit = before_commit
+
+        result = await _reconcile(world, repositories, server_occurrence, bci)
+
+        assert result == _summary(selected=2, updated=2)
+        assert pending == [(0, 0, 0), (0, 0, 0)]
 
 
 # ---------------------------------------------------------------------------
@@ -802,6 +944,7 @@ class TestRaces:
             run_completed(selected=1, no_op=1),
         ]
         assert await release_evidence(world, server_occurrence) is None
+        assert await events_of(world, server_occurrence.ticket_id) == []
 
     async def test_changed_scope_is_stale(self, world: ReleaseWorld) -> None:
         server_occurrence, _bci, repositories = await _shipped_world(world)
@@ -822,6 +965,63 @@ class TestRaces:
         assert result == _summary(selected=1, no_op=1)
         assert logs[0] == occurrence_stale(server_occurrence, "scope_changed")
         assert await release_evidence(world, server_occurrence) is None
+        assert await events_of(world, server_occurrence.ticket_id) == []
+
+    @pytest.mark.parametrize(
+        ("evidence", "winner_at"),
+        [
+            pytest.param(ProductReleaseEvidence.ADVISORY, ISSUED_AT, id="advisory"),
+            pytest.param(ProductReleaseEvidence.SHIPPED_BUILD, None, id="shipped"),
+        ],
+    )
+    async def test_unit_waits_for_the_ticket_lock_and_keeps_the_winner(
+        self,
+        world: ReleaseWorld,
+        units: UnitSessions,
+        evidence: ProductReleaseEvidence,
+        winner_at: datetime | None,
+    ) -> None:
+        """A holder locks the Ticket and records evidence; the unit's first
+        statement is the Ticket lock, proven waiting on the holder; after
+        the holder's commit it observes the winner as a no-op."""
+        _server_occurrence, bci, repositories = await _shipped_world(world)
+        candidates = await _candidates(world, bci)
+        waiter = await world.open_session()
+        units.queued.append(waiter)
+        holder = await world.open_session()
+        await holder.execute(
+            select(Ticket.id).where(Ticket.id == bci.ticket_id).with_for_update()
+        )
+        await holder.execute(
+            update(TicketPackageProduct)
+            .where(TicketPackageProduct.id == bci.id)
+            .values(release_evidence=evidence.value, released_at=winner_at)
+        )
+        hook = Outcomes()
+
+        async with repositories.client() as client:
+            with SessionStatementRecorder(waiter) as recorder:
+                task = world.start(
+                    waiter,
+                    reconcile_git_product_releases(
+                        candidates,
+                        client=client,
+                        fetcher_name=FETCHER,
+                        on_outcome=hook,
+                        base_url=TEST_BASE_URL,
+                    ),
+                )
+                await assert_lock_wait(task, waiter=waiter, blocked_by=holder)
+                assert len(recorder.statements) == 1
+                assert TICKET_LOCK.search(recorder.statements[0])
+                await holder.commit()
+                result = await asyncio.wait_for(task, timeout=WAIT)
+
+        assert result == _summary(selected=1, no_op=1)
+        assert hook.kinds == [(bci.id, "no_op")]
+        assert recorder.writes() == []
+        assert await release_evidence(world, bci) == evidence.value
+        assert await events_of(world, bci.ticket_id) == []
 
     async def test_in_flight_occurrence_completes_after_resolution(
         self, world: ReleaseWorld
@@ -882,6 +1082,46 @@ class TestPublication:
         assert events == ["unit", "commit", "hook:updated", "close", "publish"] * 2
         expected = [publication_failed(bci.ticket_id)] * 2 if broker_error else []
         assert [e for e in logs if e["log_level"] == "error"] == expected
+
+    async def test_rolled_back_unit_publishes_nothing(
+        self,
+        world: ReleaseWorld,
+        publication: Publish,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Both units registered an effect; the first then fails with a
+        database error and rolls back: only the committed second unit's
+        Ticket is published."""
+        seed = Seed(world.session, world)
+        product = await seed.product(current=[SERVER])
+        first = await _git(seed, await seed.ticket(), product)
+        second = await _git(seed, await seed.ticket(), product)
+        await seed.commit()
+        assert first.cve_id is not None
+        assert second.cve_id is not None
+        repositories = ProductServer()
+        repositories.add(
+            SERVER,
+            updateinfo=updates(security(ADVISORY_ID, first.cve_id, second.cve_id)),
+        )
+        registered = register_after_release(monkeypatch)
+        original = package_service.record_product_release
+
+        async def failing(db: AsyncSession, **kwargs: Any) -> Any:
+            result = await original(db, **kwargs)
+            if kwargs["ticket_package_product_id"] == first.id:
+                raise OperationalError("UPDATE", None, Exception("fictional"))
+            return result
+
+        monkeypatch.setattr(package_service, "record_product_release", failing)
+
+        result = await _reconcile(world, repositories, first, second)
+
+        assert result == _summary(selected=2, updated=1, failed=1)
+        assert registered == [first.ticket_id, second.ticket_id]
+        assert published(publication.calls) == [second.ticket_id]
+        assert await release_evidence(world, first) is None
+        assert await events_of(world, first.ticket_id) == []
 
     async def test_non_operational_publication_exception_propagates(
         self,

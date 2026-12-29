@@ -371,6 +371,32 @@ class TestRequests:
         assert len(server.requests) == 8
         assert waits == [2.5] * 7
 
+    async def test_repeated_snapshot_change_fails_after_one_restart(
+        self,
+    ) -> None:
+        """R1, R2, and the restart's R2 all differ: the examination fails as
+        `snapshot_changed` after exactly two artifact downloads, and the
+        failure is reported once."""
+        server = ProductServer()
+        snapshots = []
+        for index in range(3):
+            server.add(SERVER, updateinfo=updates(security(f"SUSE-FLES-{index}", _CVE)))
+            snapshots.append(server.repomd(SERVER))
+        server.script(
+            server.repomd_url(SERVER),
+            *(lambda _, body=body: xml_response(body) for body in snapshots),
+        )
+        async with server.client() as client, _examinations(client) as examinations:
+            info = await examinations.updateinfo(SERVER, requester=_REQUESTER)
+            again = await examinations.updateinfo(SERVER, requester=_REQUESTER)
+            failures = examinations.drain_new_failures()
+
+        assert info == again == ExaminationFailure("snapshot_changed")
+        assert failures == [
+            NewFailure(SERVER, "updateinfo", ExaminationFailure("snapshot_changed"), 1)
+        ]
+        assert server.requested(SERVER, "updateinfo") == 2
+
     async def test_zero_delay_never_waits(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

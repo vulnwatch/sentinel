@@ -781,6 +781,7 @@ class TestRunOutcomes:
             occurrence_stale(occurrence, "ticket_not_operable")
         ]
         assert await release_evidence(world, occurrence) is None
+        assert await events_of(world, occurrence.ticket_id) == []
 
     async def test_failed_only_is_a_normal_return_failure(
         self, world: ReleaseWorld, runs: _Runs, server: ProductServer
@@ -872,12 +873,15 @@ class TestPerUnitFinalizer:
         server: ProductServer,
         units: UnitSessions,
         publication: Publish,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The second unit's commit fails: the run fails with the first
         unit's success and update preserved, no terminal or update metric
-        for the second, and the third never processed."""
+        for the second, nothing published for it, and the third never
+        processed."""
         first, second, third = await _seeded(world, 3)
         _serve(server, first, second, third)
+        registered = register_after_release(monkeypatch)
         error = OperationalError("COMMIT", None, Exception("fictional reset"))
         units.failing_commit = (1, error)
 
@@ -890,7 +894,8 @@ class TestPerUnitFinalizer:
         assert len(units.sessions) == 2
         assert logged(logs, OCCURRENCE_FAILED) == []
         assert logged(logs, RUN_COMPLETED) == []
-        assert publication.calls == []
+        assert registered == [first.ticket_id, second.ticket_id]
+        assert published(publication.calls) == [first.ticket_id]
         assert await released_at(world, first) == ISSUED_AT
         assert await release_evidence(world, second) is None
         assert await release_evidence(world, third) is None

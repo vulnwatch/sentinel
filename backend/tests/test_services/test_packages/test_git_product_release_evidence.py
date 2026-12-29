@@ -485,3 +485,78 @@ class TestShippedBuildEvidence:
             ("primary", BCI),
             ("primary", SERVER_HISTORICAL),
         ]
+
+
+class TestFixTimeAndQualifyingBuilds:
+    """Track Advisories: only a security advisory that names the CVE sets
+    the fix time; a qualifying build is a file name of the package's own
+    source entries (Testing Requirement 5)."""
+
+    async def test_non_security_advisory_naming_the_cve_sets_no_fix_time(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            {SERVER: _snapshot(recommended("SUSE-FLES-1", cves=[_CVE]))},
+            {BCI: _ships(build(release="160000.2.1"))},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+        assert ("primary", BCI) not in examinations.requests
+
+    async def test_earlier_non_security_advisory_naming_the_cve_qualifies_nothing(
+        self,
+    ) -> None:
+        """The fix time is the security advisory's: the build of an earlier
+        recommended advisory that also names the CVE does not qualify."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    recommended(
+                        "SUSE-FLES-1",
+                        cves=[_CVE],
+                        release="160000.1.1",
+                        issued=ISSUED - _DAY,
+                    ),
+                    security("SUSE-FLES-2", _CVE, release="160000.2.1"),
+                )
+            },
+            {BCI: _ships(build(release="160000.1.1"))},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+
+    async def test_build_of_another_package_of_the_advisory_does_not_qualify(
+        self,
+    ) -> None:
+        both = advisory(
+            "SUSE-FLES-1",
+            cves=[_CVE],
+            issued=str(ISSUED),
+            packages=[
+                source_package(PACKAGE, release="160000.1.1"),
+                source_package("example-libs", release="160000.9.1"),
+            ],
+        )
+        examinations = FakeExaminations(
+            {SERVER: _snapshot(both)},
+            {BCI: _ships(build("example-libs", release="160000.9.1"))},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+
+    async def test_file_named_by_two_advisories_takes_the_earliest_as_context(
+        self,
+    ) -> None:
+        """The same build, published to two sibling Products by two
+        advisories issued at different times."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(security("SUSE-FLES-9", _CVE, issued=ISSUED + _DAY)),
+                MICRO: _snapshot(security("SUSE-FLES-M-1", _CVE, issued=ISSUED)),
+            },
+            {BCI: _ships(build())},
+        )
+
+        assert await _shipped(examinations) == ShippedBuildEvidence(
+            BCI, "SUSE-FLES-M-1"
+        )
