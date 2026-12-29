@@ -566,9 +566,11 @@ class TestConcurrentInvocation:
 
         _before_unit(monkeypatch, concurrent)
 
-        outcomes = await reconcile(fake, [track])
+        with capture_logs() as logs:
+            outcomes = await reconcile(fake, [track])
 
         assert kinds(outcomes) == {track.id: "failed"}
+        assert logged(logs, TRACK_FAILED) == [track_failed(track, "concurrent_update")]
         assert await track_state(world, track) == TrackState(
             PackageStatus.AFFECTED.value, DeliveryStatus.PENDING.value, 1
         )

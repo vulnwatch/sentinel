@@ -10,8 +10,9 @@ backend/app/services/packages/detect_git_track_releases.py).
   rollback, so the next read sees the latest committed state).
 - `GitSeed` builds CVEs, Tickets, Git and IBS tracks (status, delivery,
   `fix_evidence_count`, a fixed `created_at`, optional exclusion), catalog
-  Products and their occurrences below tracks (so two tracks can share
-  Products), and stored pull request rows, on a `GitWorld` session.
+  Products and their (optionally excluded) occurrences below tracks (so two
+  tracks can share Products), and stored pull request rows, on a `GitWorld`
+  session.
 - `FakeGit` serves SMELT codestream lookups and the Gitea API of
   `src.suse.de` by exact URL through an `httpx.MockTransport`: codestream
   locations, branch commits, package entries (submodule or directory),
@@ -849,7 +850,10 @@ class GitSeed:
         *,
         eligible: bool = True,
         released_at: datetime | None = None,
+        excluded: bool = False,
     ) -> uuid.UUID:
+        """One occurrence of `product` below `track`; `excluded` sets its
+        own `deleted_at`."""
         occurrence = TicketPackageProduct(
             ticket_package_track_id=track.id,
             product_id=product.id,
@@ -858,6 +862,7 @@ class GitSeed:
                 None if released_at is None else ProductReleaseEvidence.ADVISORY
             ),
             released_at=released_at,
+            deleted_at=datetime(2026, 11, 1, tzinfo=UTC) if excluded else None,
         )
         self.session.add(occurrence)
         await self.session.flush()

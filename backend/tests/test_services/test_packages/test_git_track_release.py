@@ -37,7 +37,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
@@ -46,10 +45,12 @@ from app.core.enums import (
     GitPullRequestState,
     GitPullRequestType,
     PackageStatus,
+    Role,
+    Scope,
     TicketStatus,
     WorkflowType,
 )
-from app.models.ticket_package_track import TicketPackageTrack
+from app.models.user import User
 from app.services import package_service, task_publication
 from app.services.packages.git_track_release import (
     GitTrackSnapshot,
@@ -60,6 +61,7 @@ from app.services.packages.git_track_release import (
     select_git_track_ids,
 )
 from app.services.packages.suse_git_client import API_URL
+from app.services.ticket_visibility import TicketCaller
 from tests.support.git_track_release import (
     BRANCH,
     CHANGELOG_MARKER,
@@ -80,6 +82,7 @@ from tests.support.git_track_release import (
     SOURCE_UNOBSERVABLE,
     THIRD_REFERENCE,
     TRACK_CREATED,
+    TRACK_STATUS_CHANGED,
     FakeGit,
     GitSeed,
     GitTrack,
@@ -449,6 +452,38 @@ class TestCoverage:
             REFERENCE,
             OTHER_REFERENCE,
         )
+
+    async def test_excluded_occurrence_of_the_covering_track_still_covers(
+        self, db_session: AsyncSession
+    ) -> None:
+        """The covering track's only occurrence of the shared Product is
+        excluded (its own `deleted_at`): it still belongs to its set."""
+        seed = GitSeed(db_session)
+        ticket = await seed.ticket()
+        product = await seed.product()
+        track = await seed.track(ticket, REFERENCE, products=[product])
+        covering = await seed.track(ticket, OTHER_REFERENCE)
+        await seed.occurrence(covering, product, excluded=True)
+
+        assert (await _snapshot(db_session, track)).sources == (
+            REFERENCE,
+            OTHER_REFERENCE,
+        )
+
+    async def test_excluded_occurrence_of_the_covered_track_still_counts(
+        self, db_session: AsyncSession
+    ) -> None:
+        """The covered track's excluded occurrence of a Product that the
+        other track lacks keeps it from being covered; without it, the
+        remaining Product would be covered."""
+        seed = GitSeed(db_session)
+        ticket = await seed.ticket()
+        shared, own_only = await seed.product(), await seed.product()
+        track = await seed.track(ticket, REFERENCE, products=[shared])
+        await seed.occurrence(track, own_only, excluded=True)
+        await seed.track(ticket, OTHER_REFERENCE, products=[shared])
+
+        assert (await _snapshot(db_session, track)).sources == (REFERENCE,)
 
     async def test_fix_only_in_the_covering_codestream_counts(
         self, world: GitWorld, fake: FakeGit
@@ -909,8 +944,10 @@ class TestDerivation:
         expected: PackageStatus,
         evidence: int | None,
     ) -> None:
-        """`FIXED` replaces only `ANALYSIS` and `AFFECTED`; a final status is
-        unchanged, and only a `FIXED` track stores the count."""
+        """`FIXED` replaces only `ANALYSIS` and `AFFECTED`, with one system
+        `track_status_changed`; a final status is unchanged without an
+        event (`FIXED` itself and the protected no-op), and only a `FIXED`
+        track stores the count."""
         track = await _one(world, status=status)
         fake.observed(*fixes(track.cve, 1))
 
@@ -920,6 +957,38 @@ class TestDerivation:
         assert await track_state(world, track) == _state(
             expected, DeliveryStatus.RELEASED, evidence
         )
+        changed = status in (PackageStatus.ANALYSIS, PackageStatus.AFFECTED)
+        assert await events_of(world, track.ticket_id) == (
+            [track.fixed_event(status)] if changed else []
+        )
+
+    async def test_fix_count_is_the_highest_count_of_the_observed_sources(
+        self, world: GitWorld, fake: FakeGit
+    ) -> None:
+        """Two tracks with the same Products cover each other; their
+        codestreams name the CVE in 2 and 3 entries. The stored count is 3,
+        not the sum 5 (Evidence: "The counts are not added")."""
+        seed = GitSeed(world.session, world)
+        ticket = await seed.ticket()
+        product = await seed.product()
+        first = await seed.track(ticket, REFERENCE, products=[product])
+        second = await seed.track(ticket, OTHER_REFERENCE, products=[product])
+        await seed.commit()
+        fake.observed(*fixes(first.cve, 2))
+        fake.observed(
+            *fixes(first.cve, 3, label="other"),
+            reference=OTHER_REFERENCE,
+            codestream_repository=OTHER_CODESTREAM_REPO,
+            branch=OTHER_BRANCH,
+        )
+
+        outcomes = await reconcile(fake, [first, second])
+
+        assert kinds(outcomes) == {first.id: "updated", second.id: "updated"}
+        for track in (first, second):
+            assert await track_state(world, track) == _state(
+                PackageStatus.FIXED, DeliveryStatus.RELEASED, 3
+            )
 
     async def test_change_of_only_the_fix_evidence_count_is_a_committed_no_op(
         self, world: GitWorld, fake: FakeGit
@@ -1037,11 +1106,11 @@ class TestCorrection:
         ]
 
     @pytest.mark.parametrize(
-        ("covering_count", "expected"),
+        ("covering_count", "kind", "expected"),
         [
-            (1, PackageStatus.AFFECTED),
-            (0, PackageStatus.AFFECTED),
-            (3, PackageStatus.FIXED),
+            (2, "no_op", _state(PackageStatus.AFFECTED, DeliveryStatus.RELEASED, 2)),
+            (1, "no_op", _state(PackageStatus.AFFECTED, DeliveryStatus.RELEASED, 2)),
+            (3, "updated", _state(PackageStatus.FIXED, DeliveryStatus.RELEASED, 3)),
         ],
         ids=["same", "lower", "higher"],
     )
@@ -1050,8 +1119,13 @@ class TestCorrection:
         world: GitWorld,
         fake: FakeGit,
         covering_count: int,
-        expected: PackageStatus,
+        kind: str,
+        expected: TrackState,
     ) -> None:
+        """The stored count is 2 and the own codestream names the CVE once.
+        The fix count is the highest count of the sources, not their sum:
+        with the same count 2 it is 2 (a sum of 3 would wrongly set
+        `FIXED`), with 1 it stays 2, and with 3 it is 3."""
         seed = GitSeed(world.session, world)
         ticket = await seed.ticket()
         product = await seed.product()
@@ -1074,9 +1148,10 @@ class TestCorrection:
             branch=OTHER_BRANCH,
         )
 
-        await reconcile(fake, [track])
+        outcomes = await reconcile(fake, [track])
 
-        assert (await track_state(world, track)).status == expected.value
+        assert kinds(outcomes) == {track.id: kind}
+        assert await track_state(world, track) == expected
 
     @pytest.mark.parametrize(
         "final", [PackageStatus.NOT_AFFECTED, PackageStatus.WONT_FIX]
@@ -1099,16 +1174,70 @@ class TestCorrection:
             PackageStatus.FIXED, DeliveryStatus.RELEASED, 1
         )
 
+    async def test_user_attributed_changes_never_write_the_fix_evidence_count(
+        self, world: GitWorld
+    ) -> None:
+        """package-service.md (Architectural Test Requirement: Git track
+        release composition): an analyst's `AFFECTED` correction and an
+        administrator's forced `FIXED` keep the stored count."""
+        track = await _one(
+            world,
+            status=PackageStatus.FIXED,
+            delivery_status=DeliveryStatus.RELEASED,
+            fix_evidence_count=2,
+        )
+        analyst = await world.user(role=Role.VULNERABILITY_ANALYST)
+        admin = await world.user(role=Role.ADMIN)
 
-async def _correct(world: GitWorld, track: GitTrack, status: PackageStatus) -> None:
-    """An analyst's committed status change (outside the detector)."""
+        await _correct(world, track, PackageStatus.AFFECTED, actor=analyst)
+
+        assert await track_state(world, track) == _state(
+            PackageStatus.AFFECTED, DeliveryStatus.RELEASED, 2
+        )
+
+        await _correct(world, track, PackageStatus.FIXED, actor=admin, force=True)
+
+        assert await track_state(world, track) == _state(
+            PackageStatus.FIXED, DeliveryStatus.RELEASED, 2
+        )
+        changes = [
+            (event.user_id, event.old_value, event.new_value)
+            for event in await events_of(world, track.ticket_id)
+            if event.event_type == TRACK_STATUS_CHANGED
+        ]
+        assert changes == [
+            (analyst.id, PackageStatus.FIXED.value, PackageStatus.AFFECTED.value),
+            (admin.id, PackageStatus.AFFECTED.value, PackageStatus.FIXED.value),
+        ]
+
+
+async def _correct(
+    world: GitWorld,
+    track: GitTrack,
+    status: PackageStatus,
+    *,
+    actor: User | None = None,
+    force: bool = False,
+) -> None:
+    """A committed user-attributed status change outside the detector,
+    through `package_service.set_track_status()`: by `actor`, or by a new
+    Vulnerability Analyst (`manage_packages`); `force` is the
+    administrator's `admin_ticket_ops` marker."""
+    if actor is None:
+        actor = await world.user(role=Role.VULNERABILITY_ANALYST)
     session = await world.open_session()
-    await session.execute(
-        update(TicketPackageTrack)
-        .where(TicketPackageTrack.id == track.id)
-        .values(status=status.value)
+    result = await package_service.set_track_status(
+        session,
+        ticket_id=track.ticket_id,
+        package_id=track.package_id,
+        track_id=track.id,
+        status=status,
+        acting_user_id=actor.id,
+        caller=TicketCaller.authenticated(actor.id, Scope.ALL),
+        force=force,
     )
     await session.commit()
+    assert result.outcome is package_service.MutationOutcome.CHANGED
 
 
 # ---------------------------------------------------------------------------
@@ -1144,6 +1273,38 @@ class TestReuse:
         assert len(fake.urls) == len(set(fake.urls)), fake.urls
         assert fake.count(smelt(REFERENCE)) == 1
         assert fake.count(branch_url(CODESTREAM_REPO, BRANCH)) == 1
+
+    async def test_stored_pull_request_of_two_tickets_is_read_once(
+        self, world: GitWorld, fake: FakeGit
+    ) -> None:
+        """The tracks of two Tickets on the same package and codestream each
+        store #6 as `open`; it has merged since. Step 3 reads it once, and
+        both rows become `merged`."""
+        seed = GitSeed(world.session, world)
+        tracks = [
+            await seed.track(
+                await seed.ticket(), delivery_status=DeliveryStatus.IN_PROGRESS
+            )
+            for _ in range(2)
+        ]
+        for track in tracks:
+            await seed.row(track, 6)
+        await seed.commit()
+        source = fake.observed(entry("unrelated"))
+        fake.pr(source, 6, state="merged", head=None, base=None, serve=True)
+
+        outcomes = await reconcile(fake, tracks)
+
+        assert kinds(outcomes) == {track.id: "updated" for track in tracks}
+        assert fake.count(pull_url(PACKAGE_REPO, 6)) == 1
+        for track in tracks:
+            assert await rows_of(world, track) == [
+                row(6, state=GitPullRequestState.MERGED)
+            ]
+            assert await track_state(world, track) == _state(
+                PackageStatus.ANALYSIS, DeliveryStatus.IN_PROGRESS
+            )
+        assert len(fake.urls) == len(set(fake.urls)), fake.urls
 
     async def test_one_failed_read_fails_each_dependent_track_once(
         self, world: GitWorld, fake: FakeGit

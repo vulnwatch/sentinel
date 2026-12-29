@@ -91,8 +91,8 @@ class DetectGitTrackReleases(BaseFetcher):
             )
         except GitTrackSelectionError as exc:
             raise FetcherError(ENUMERATION_FAILED_MESSAGE) from exc
-        except SuseGitUnauthorizedError:
-            raise FetcherError(UNAUTHORIZED_MESSAGE) from None
+        except SuseGitUnauthorizedError as exc:
+            raise FetcherError(UNAUTHORIZED_MESSAGE) from exc
 
     def _run_request_delay(self) -> float:
         """The run snapshot's `request_delay`; the class value only when

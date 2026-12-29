@@ -2279,8 +2279,8 @@ async def set_track_delivery_status(
     Category A system mutation (package-service.md,
     `set_track_delivery_status()`; package-model.md, Axis 3 and Automatic
     Transitions). The single package-owned delivery mutation boundary of
-    the shared IBS request reconciliation; there is no user-attributed
-    form.
+    the shared IBS request reconciliation and of Git track release
+    detection; there is no user-attributed form.
 
     Q1: `ticket_id`, `package_id`, `track_id` are the declared semantic
     locator; `delivery_status` is the requested value; `acting_user_id`
@@ -2288,7 +2288,9 @@ async def set_track_delivery_status(
 
     Q2: the caller owns the transaction, has completed every external
     I/O, and has applied the evidence and stale-negative rules of
-    ibs-submission-tracking.md (Delivery Derivation). Locks: the Ticket
+    ibs-submission-tracking.md (Delivery Derivation) or
+    git-track-release-detection.md (Derivation; Local Outcome). Locks: the
+    Ticket
     `FOR UPDATE` as the first state-dependent database operation
     (compatible when the caller already holds it).
 

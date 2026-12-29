@@ -63,10 +63,14 @@ from app.services.packages import detect_git_track_releases as detector
 from app.services.packages import git_track_release
 from app.services.packages.detect_git_track_releases import DetectGitTrackReleases
 from app.services.packages.git_track_release import GitTrackSnapshot
+from app.services.packages.suse_git_client import API_URL, SuseGitUnauthorizedError
 from tests.support.cve_catch_up import delete_fetcher_rows
 from tests.support.git_track_release import (
     CODESTREAM_REPO,
     FETCHER,
+    OTHER_BRANCH,
+    OTHER_CODESTREAM_REPO,
+    OTHER_REFERENCE,
     REFERENCE,
     TRACK_FAILED,
     FakeGit,
@@ -290,6 +294,42 @@ def _unconfigure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "suse_git_token", SecretStr(""))
 
 
+async def _covered_pair(world: GitWorld, fake: FakeGit) -> list[GitTrack]:
+    """Two committed tracks of one Ticket and package with the same
+    Products, on `REFERENCE` and `OTHER_REFERENCE`: each is a source of the
+    other, so one invocation sends two SMELT lookups. Both codestreams
+    name the CVE once."""
+    seed = GitSeed(world.session, world)
+    ticket = await seed.ticket()
+    product = await seed.product()
+    tracks = [
+        await seed.track(ticket, reference, products=[product])
+        for reference in (REFERENCE, OTHER_REFERENCE)
+    ]
+    await seed.commit()
+    cve = tracks[0].cve
+    fake.observed(*fixes(cve, 1))
+    fake.observed(
+        *fixes(cve, 1),
+        reference=OTHER_REFERENCE,
+        codestream_repository=OTHER_CODESTREAM_REPO,
+        branch=OTHER_BRANCH,
+    )
+    return tracks
+
+
+def _assert_waits_before_the_later_lookup(events: list[str], delay: float) -> None:
+    """The later of the two SMELT lookups follows `src.suse.de` requests and
+    is immediately preceded by one wait of `delay`."""
+    lookups = sorted(
+        events.index(f"request:{smelt(reference)}")
+        for reference in (REFERENCE, OTHER_REFERENCE)
+    )
+    later = lookups[1]
+    assert any(e.startswith(f"request:{API_URL}/") for e in events[:later]), events
+    assert events[later - 1] == f"sleep:{delay}", events
+
+
 # ---------------------------------------------------------------------------
 # Class contract and registration
 # ---------------------------------------------------------------------------
@@ -408,6 +448,29 @@ class TestRunOutcomes:
 
         assert _outcome(await _run(runs)) == ("partial", 1, 0, 1, 1)
 
+    @pytest.mark.parametrize("no_op", ["unobservable", "unchanged"])
+    async def test_no_op_and_failed_tracks_are_partial_without_effects(
+        self, world: GitWorld, runs: _Runs, fake: FakeGit, no_op: str
+    ) -> None:
+        """testing-strategy.md (Fetcher Outcome and Effect Accounting,
+        Regression combinations): a succeeded track without an effect and
+        a failed one."""
+        quiet, broken = await _tracks(world, "fictional-a", "fictional-b")
+        if no_op == "unobservable":
+            fake.lookup(REFERENCE)
+            fake.branch(CODESTREAM_REPO, "slfo-1.2", CS_COMMIT)
+            fake.absent_entry(CODESTREAM_REPO, quiet.package_name, CS_COMMIT)
+        else:
+            fake.observed(entry("unrelated"), package=quiet.package_name)
+        _broken(fake, broken)
+
+        run = await _run(runs)
+
+        assert _outcome(run) == ("partial", 1, 0, 0, 1)
+        assert run.error_message is None
+        assert await track_state(world, quiet) == UNCHANGED
+        assert await track_state(world, broken) == UNCHANGED
+
     async def test_shared_failure_counts_each_track_once_and_all_failed_is_failure(
         self, world: GitWorld, runs: _Runs, fake: FakeGit
     ) -> None:
@@ -512,11 +575,17 @@ class TestRunErrors:
         raised, run = await _run_failing(runs, FetcherError)
 
         assert str(raised) == UNAUTHORIZED
-        assert raised.__cause__ is None
+        assert isinstance(raised.__cause__, SuseGitUnauthorizedError)
         assert _outcome(run) == ("failure", 1, 0, 1, 0)
         assert run.error_message == UNAUTHORIZED
-        assert run.error_detail is None
-        assert TEST_TOKEN not in f"{run.error_message} {run.error_traceback}"
+        # BaseFetcher stores `str(__cause__)` as the restricted detail; the
+        # client error carries only its bounded category.
+        assert run.error_detail == "unauthorized"
+        assert run.error_traceback is not None
+        assert "SuseGitUnauthorizedError: unauthorized" in run.error_traceback
+        assert f"FetcherError: {UNAUTHORIZED}" in run.error_traceback
+        rendered = f"{run.error_message} {run.error_detail} {run.error_traceback}"
+        assert TEST_TOKEN not in rendered
         assert await track_state(world, first) == FIXED
         assert await track_state(world, third) == UNCHANGED
         assert not any(third.package_name in url for url in fake.urls)
@@ -641,6 +710,43 @@ class TestRequestDelay:
         for position, event in enumerate(events):
             if event.startswith("sleep:"):
                 assert events[position + 1].startswith("request:")
+
+    async def test_run_waits_its_delay_before_a_later_smelt_lookup(
+        self,
+        world: GitWorld,
+        runs: _Runs,
+        fake: FakeGit,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A covering track on `OTHER_REFERENCE` causes a second SMELT
+        lookup after `src.suse.de` requests; the run's delay precedes it."""
+        tracks = await _covered_pair(world, fake)
+        events: list[str] = []
+        fake.events = events
+        sleeps = record_sleeps(monkeypatch, events)
+
+        run = await _run(runs, delay=0.5)
+
+        assert _outcome(run) == ("success", 2, 0, 2, 0)
+        _assert_waits_before_the_later_lookup(events, 0.5)
+        requests = [e for e in events if e.startswith("request:")]
+        assert sleeps == [0.5] * (len(requests) - 1)
+        for track in tracks:
+            assert await track_state(world, track) == FIXED
+
+    async def test_reconciliation_waits_its_delay_before_a_later_smelt_lookup(
+        self, world: GitWorld, fake: FakeGit, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tracks = await _covered_pair(world, fake)
+        events: list[str] = []
+        fake.events = events
+        sleeps = record_sleeps(monkeypatch, events)
+
+        await reconcile(fake, tracks, request_delay=0.25)
+
+        _assert_waits_before_the_later_lookup(events, 0.25)
+        requests = [e for e in events if e.startswith("request:")]
+        assert sleeps == [0.25] * (len(requests) - 1)
 
     async def test_catch_up_waits_the_class_default_delay(
         self,
