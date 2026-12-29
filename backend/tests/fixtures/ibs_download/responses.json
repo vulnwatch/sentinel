@@ -504,6 +504,34 @@
         "content_length": [
           "3822"
         ]
+      },
+      "bci_16_0": {
+        "repo_name": "SUSE:Products:SLE-BCI:16.0:x86_64",
+        "url_path": "/ibs/SUSE/Products/SLE-BCI/16.0/x86_64/product/repodata/repomd.xml",
+        "status": 200,
+        "content_type": "application/xml;name=\"repomd.xml\"",
+        "content_length": [
+          "11699"
+        ],
+        "data_types": [
+          "primary",
+          "filelists",
+          "other",
+          "susedata",
+          "susedata.cs",
+          "susedata.de",
+          "susedata.es",
+          "susedata.fr",
+          "susedata.hu",
+          "susedata.it",
+          "susedata.ja",
+          "susedata.lt",
+          "susedata.nl",
+          "susedata.nn",
+          "susedata.ru",
+          "susedata.uk",
+          "susedata.zh_CN"
+        ]
       }
     },
     "artifacts": {
@@ -627,6 +655,43 @@
           "trailing_bytes": 0,
           "single_frame": true,
           "window_bytes": 4194304
+        }
+      },
+      "primary_bci_16_0": {
+        "repo_name": "SUSE:Products:SLE-BCI:16.0:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-BCI/16.0/x86_64/product/repodata/ac68151bf7da05a4edb481274655f3d2c422016ff11eff2a60d21240175dbf4e7330bb4a25442c5743542be0fc36cbe4f4d514c773122600a6242b0ea64c70d7-primary.xml.zst",
+            "status": 302,
+            "content_type": "text/xml",
+            "content_length": [
+              "0"
+            ],
+            "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-BCI/16.0/x86_64/product/repodata/ac68151bf7da05a4edb481274655f3d2c422016ff11eff2a60d21240175dbf4e7330bb4a25442c5743542be0fc36cbe4f4d514c773122600a6242b0ea64c70d7-primary.xml.zst"
+          },
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-BCI/16.0/x86_64/product/repodata/ac68151bf7da05a4edb481274655f3d2c422016ff11eff2a60d21240175dbf4e7330bb4a25442c5743542be0fc36cbe4f4d514c773122600a6242b0ea64c70d7-primary.xml.zst",
+            "status": 200,
+            "content_type": "application/zstd",
+            "content_length": [
+              "2155247"
+            ]
+          }
+        ],
+        "verification": {
+          "checksum_type": "sha512",
+          "compressed_bytes": 2155247,
+          "open_bytes": 19085218,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "frame_header": "28b52ffd0060",
+          "trailing_bytes": 0,
+          "single_frame": true,
+          "window_bytes": 4194304,
+          "packages": 7657,
+          "source_entries": 0
         }
       }
     }

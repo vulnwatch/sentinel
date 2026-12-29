@@ -27,7 +27,7 @@ the first violation, before any row is added or flushed:
      `product_released` its closed `evidence` set, exactly the context key
      of that evidence (`release_request_number` a positive integer, the
      others strings), and a `new_value` that is `NULL` exactly for
-     `product_ga` and `codestream_ga`.
+     `product_ga`, `codestream_ga`, and `shipped_build`.
    - Every other event type requires `NULL`.
 4. `detail` size: at most 4096 UTF-8 bytes of the deterministic compact
    serialization (sorted keys, `ensure_ascii=False`, `,`/`:` separators,
@@ -202,6 +202,7 @@ RELEASE_EVIDENCE_CONTEXT_KEYS: Final[frozendict[str, str]] = frozendict(
         ProductReleaseEvidence.TRACK_RELEASE.value: "release_request_number",
         ProductReleaseEvidence.PRODUCT_GA.value: "release_request_number",
         ProductReleaseEvidence.CODESTREAM_GA.value: "ga_project",
+        ProductReleaseEvidence.SHIPPED_BUILD.value: "advisory_id",
     }
 )
 _RELEASE_REQUEST_NUMBER_KEY: Final = "release_request_number"
@@ -211,6 +212,7 @@ _TIMELESS_RELEASE_EVIDENCE: Final = frozenset(
     {
         ProductReleaseEvidence.PRODUCT_GA.value,
         ProductReleaseEvidence.CODESTREAM_GA.value,
+        ProductReleaseEvidence.SHIPPED_BUILD.value,
     }
 )
 
@@ -334,8 +336,8 @@ def _validate_product_released_detail(
     """`product_released`: the Product subject and `evidence` as strings,
     exactly the context key of that evidence (`release_request_number` a
     positive integer, the others strings), and a `new_value` that is set
-    except for `product_ga` and `codestream_ga` (ticket-audit-log.md,
-    Notes)."""
+    except for `product_ga`, `codestream_ga`, and `shipped_build`
+    (ticket-audit-log.md, Notes)."""
     event_type = TicketAuditEventType.PRODUCT_RELEASED
     context_keys = frozenset(RELEASE_EVIDENCE_CONTEXT_KEYS.values())
     _check_keys(

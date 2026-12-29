@@ -5,9 +5,9 @@ deadline matrices, and every support module or test that inserts a released
 `TicketPackageProduct` without `package_service.record_product_release()`
 build its release columns with `release_columns()`, so that the row
 satisfies `chk_ticket_package_product_release_evidence_coherence`
-(`docs/data-model.md`, TicketPackageProduct): `product_ga` and
-`codestream_ga` evidence have no `released_at`, the other kinds of evidence
-have one.
+(`docs/data-model.md`, TicketPackageProduct): `product_ga`,
+`codestream_ga`, and `shipped_build` evidence have no `released_at`, the
+other kinds of evidence have one.
 """
 
 from __future__ import annotations
@@ -18,7 +18,11 @@ from typing import Any
 from app.core.enums import ProductReleaseEvidence
 
 _TIMELESS: frozenset[ProductReleaseEvidence] = frozenset(
-    {ProductReleaseEvidence.PRODUCT_GA, ProductReleaseEvidence.CODESTREAM_GA}
+    {
+        ProductReleaseEvidence.PRODUCT_GA,
+        ProductReleaseEvidence.CODESTREAM_GA,
+        ProductReleaseEvidence.SHIPPED_BUILD,
+    }
 )
 """The kinds of evidence without a time."""
 

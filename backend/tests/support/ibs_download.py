@@ -84,6 +84,30 @@ Contract Verification Status), from the `product` repositories of
   content size, checksum, or dictionary ID, a 4 MiB window), and that it
   was exactly one frame without trailing bytes.
 
+The same capture day added, for the shipped build evidence of
+docs/features/packages/git-product-release-detection.md:
+
+- `repomd_product_bci_16_0.xml`, the complete `repomd.xml` of
+  `SUSE:Products:SLE-BCI:16.0:x86_64` stored as served: a zstd `primary`
+  with `sha512` checksums and no `updateinfo` entry. It contains
+  repository metadata only; no personal identifier was present.
+- `primary_product_bci_16_0.xml`, a reduced excerpt of its decompressed
+  primary (7,657 binary packages, no source entries): the root as served
+  (its `packages` attribute set to the kept count) and five binary
+  entries, two of them built from the `libsodium` build that the Server's
+  `recommended` advisory published, sanitized and trimmed as the SLES
+  16.0 primary excerpt above.
+- `updateinfo_product_sles_16_0_libsodium.xml`, the three `libsodium`
+  advisories of the current SLES 16.0 x86_64 updateinfo (two stable
+  security advisories and the later stable `recommended` one whose build
+  the Container Images ship), sanitized as the other updateinfo excerpts.
+- `responses.json` (`products`) records the BCI `repomd.xml` shape and
+  its data types, and the primary artifact: one same-path HTTP 302 to
+  `dist.suse.de` (`text/xml`, empty body), then `application/zstd`, with
+  the verification that the complete downloaded bytes matched the repomd
+  sizes and `sha512` checksums, its frame header, and one frame without
+  trailing bytes.
+
 The excerpts do not match the checksums of the repomd fixtures. Tests
 compress them with the live frame parameters (`zstd_frame()`), whose
 header equals the recorded one.
@@ -101,6 +125,7 @@ handed out, so tests can prove that a download was aborted early.
 invocation against such a client.
 
 Consumers: `tests/test_services/test_packages/test_ibs_download_contract.py`,
+`test_git_product_release_contract.py`,
 `test_git_product_repository_contract.py`, and the `test_ibs_*` boundary
 tests in the same directory.
 """

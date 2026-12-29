@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<updates>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-16.0-413</id>
+    <title>Fictional title of SUSE-SLES-16.0-413</title>
+    <severity>moderate</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1773908215" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1256070" id="1256070" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-15444" id="CVE-2025-15444" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="libsodium" epoch="0" version="1.0.20" release="160000.3.1" arch="src" src="src/libsodium-1.0.20-160000.3.1.src.rpm">
+          <filename>libsodium-1.0.20-160000.3.1.src.rpm</filename>
+        </package>
+        <package name="libsodium-debugsource" epoch="0" version="1.0.20" release="160000.3.1" arch="x86_64" src="x86_64/libsodium-debugsource-1.0.20-160000.3.1.x86_64.rpm">
+          <filename>libsodium-debugsource-1.0.20-160000.3.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium-devel" epoch="0" version="1.0.20" release="160000.3.1" arch="x86_64" src="x86_64/libsodium-devel-1.0.20-160000.3.1.x86_64.rpm">
+          <filename>libsodium-devel-1.0.20-160000.3.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium26" epoch="0" version="1.0.20" release="160000.3.1" arch="x86_64" src="x86_64/libsodium26-1.0.20-160000.3.1.x86_64.rpm">
+          <filename>libsodium26-1.0.20-160000.3.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium26-debuginfo" epoch="0" version="1.0.20" release="160000.3.1" arch="x86_64" src="x86_64/libsodium26-debuginfo-1.0.20-160000.3.1.x86_64.rpm">
+          <filename>libsodium26-debuginfo-1.0.20-160000.3.1.x86_64.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+    </update>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-16.0-649</id>
+    <title>Fictional title of SUSE-SLES-16.0-649</title>
+    <severity>moderate</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1777390064" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1255764" id="1255764" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1256070" id="1256070" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-15444" id="CVE-2025-15444" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-69277" id="CVE-2025-69277" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="libsodium" epoch="0" version="1.0.21" release="160000.1.1" arch="src" src="src/libsodium-1.0.21-160000.1.1.src.rpm">
+          <filename>libsodium-1.0.21-160000.1.1.src.rpm</filename>
+        </package>
+        <package name="libsodium-debugsource" epoch="0" version="1.0.21" release="160000.1.1" arch="x86_64" src="x86_64/libsodium-debugsource-1.0.21-160000.1.1.x86_64.rpm">
+          <filename>libsodium-debugsource-1.0.21-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium-devel" epoch="0" version="1.0.21" release="160000.1.1" arch="x86_64" src="x86_64/libsodium-devel-1.0.21-160000.1.1.x86_64.rpm">
+          <filename>libsodium-devel-1.0.21-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium26" epoch="0" version="1.0.21" release="160000.1.1" arch="x86_64" src="x86_64/libsodium26-1.0.21-160000.1.1.x86_64.rpm">
+          <filename>libsodium26-1.0.21-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium26-debuginfo" epoch="0" version="1.0.21" release="160000.1.1" arch="x86_64" src="x86_64/libsodium26-debuginfo-1.0.21-160000.1.1.x86_64.rpm">
+          <filename>libsodium26-debuginfo-1.0.21-160000.1.1.x86_64.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+    </update>
+  <update from="maintenance@example.invalid" status="stable" type="recommended" version="1">
+    <id>SUSE-SLES-16.0-1012</id>
+    <title>Fictional title of SUSE-SLES-16.0-1012</title>
+    <severity>moderate</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1782114854" />
+    <references>
+      <reference href="https://jira.suse.com/browse/PED-16206" id="PED-16206" title="Fictional reference title" type="jira" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="libsodium" epoch="0" version="1.0.22" release="160000.1.1" arch="src" src="src/libsodium-1.0.22-160000.1.1.src.rpm">
+          <filename>libsodium-1.0.22-160000.1.1.src.rpm</filename>
+        </package>
+        <package name="libsodium-debugsource" epoch="0" version="1.0.22" release="160000.1.1" arch="x86_64" src="x86_64/libsodium-debugsource-1.0.22-160000.1.1.x86_64.rpm">
+          <filename>libsodium-debugsource-1.0.22-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium-devel" epoch="0" version="1.0.22" release="160000.1.1" arch="x86_64" src="x86_64/libsodium-devel-1.0.22-160000.1.1.x86_64.rpm">
+          <filename>libsodium-devel-1.0.22-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium26" epoch="0" version="1.0.22" release="160000.1.1" arch="x86_64" src="x86_64/libsodium26-1.0.22-160000.1.1.x86_64.rpm">
+          <filename>libsodium26-1.0.22-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="libsodium26-debuginfo" epoch="0" version="1.0.22" release="160000.1.1" arch="x86_64" src="x86_64/libsodium26-debuginfo-1.0.22-160000.1.1.x86_64.rpm">
+          <filename>libsodium26-debuginfo-1.0.22-160000.1.1.x86_64.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+    </update>
+</updates>

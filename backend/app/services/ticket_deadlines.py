@@ -293,7 +293,7 @@ def resolve_track_milestones(
     every status is `not_applicable` and `current_phase` is `done`;
     (3) otherwise `triage` is always evaluated. `submission`, `um`, and
     `qa` are `None` when the Ticket has no CVE, and `qa` is also `None`
-    for a Git track (no Product release detection); each observable one
+    for a Git track; each observable one
     is `not_applicable` unless the track status is `ANALYSIS`,
     `AFFECTED`, or `FIXED` with at least one actionable eligible Product.
 

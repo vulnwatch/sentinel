@@ -1,4 +1,4 @@
-"""Incremental validation of IBS Product repository `updateinfo.xml`.
+"""Incremental validation of Product repository `updateinfo.xml`.
 
 Implements docs/features/packages/ibs-product-release-detection.md:
 
@@ -11,7 +11,10 @@ and docs/features/integrations/product-repository-downloads.md:
 
 - Updateinfo Document (with Issued time and Source package entries);
 - the updateinfo rows of Resource and XML Safety (depth, total elements,
-  `update` and `package` element counts).
+  `update` and `package` element counts);
+
+and docs/features/packages/git-product-release-detection.md (Advisory
+Validation; Track Advisories: the stable advisories of any `type`).
 
 The parser receives the decompressed document in chunks and keeps only
 compact validated advisories, never the document. A document-level
@@ -19,12 +22,14 @@ failure (not complete safe XML, a root other than the no-namespace
 `updates`, or a limit) raises `RepositoryDataError` and fails the
 repository. A malformed advisory is ignored as a whole and counted.
 
-The advisory contract applies to the advisories considered for a mutation:
-the direct `update` children of the root with exact `type="security"` and
-`status="stable"`. Every other advisory is never authoritative, so its
-structure is not reported as malformed; its consumed content still takes
-part in the duplicate-ID comparison, so a conflicting variant of a
-security advisory's ID invalidates every variant.
+The advisory contract applies to the advisories that the consumer
+considers: the direct `update` children of the root with exact
+`status="stable"` and a `type` of the consumer's set, by default exactly
+`security` (the IBS detector). The Git detector considers every `type`.
+Every other advisory is never authoritative, so its structure is not
+reported as malformed; its consumed content still takes part in the
+duplicate-ID comparison, so a conflicting variant of a considered
+advisory's ID invalidates every variant.
 """
 
 from __future__ import annotations
@@ -71,20 +76,30 @@ _PackageEntry = tuple[
 ]
 
 
-@dataclass(frozen=True, slots=True)
-class SecurityAdvisory:
-    """One valid authoritative stable security advisory.
+SECURITY_TYPE: Final = "security"
+STABLE_STATUS: Final = "stable"
 
-    `cve_ids` are the `id` values of exact `type="cve"` references;
-    `source_rpms` maps each validated `src`/`nosrc` package name to the
-    source RPM file names of its entries, for example
-    `example-1.2.3-150400.3.7.1.src.rpm`.
+
+@dataclass(frozen=True, slots=True)
+class ValidatedAdvisory:
+    """One valid stable advisory of a considered `type`.
+
+    `type` is its exact `type` attribute (`security` for every advisory
+    that the IBS detector considers); `cve_ids` are the `id` values of
+    exact `type="cve"` references; `source_rpms` maps each validated
+    `src`/`nosrc` package name to the source RPM file names of its
+    entries, for example `example-1.2.3-150400.3.7.1.src.rpm`.
     """
 
     advisory_id: str
     issued: int
     cve_ids: frozenset[str]
     source_rpms: Mapping[str, frozenset[str]]
+    type: str = SECURITY_TYPE
+
+    @property
+    def is_security(self) -> bool:
+        return self.type == SECURITY_TYPE
 
     @property
     def issued_at(self) -> datetime:
@@ -93,30 +108,38 @@ class SecurityAdvisory:
 
 
 class UpdateinfoSnapshot:
-    """The validated authoritative advisories of one updateinfo document.
+    """The validated advisories of one updateinfo document.
 
-    `malformed_advisory_count` counts the distinct stable security advisory
-    IDs ignored as malformed (including IDs whose variants conflict) plus
-    stable security advisories without a valid ID.
+    `malformed_advisory_count` counts the distinct considered advisory IDs
+    ignored as malformed (including IDs whose variants conflict) plus
+    considered advisories without a valid ID.
     """
 
     def __init__(
-        self, advisories: Collection[SecurityAdvisory], *, malformed_advisory_count: int
+        self,
+        advisories: Collection[ValidatedAdvisory],
+        *,
+        malformed_advisory_count: int,
     ) -> None:
-        self.advisories: tuple[SecurityAdvisory, ...] = tuple(advisories)
+        self.advisories: tuple[ValidatedAdvisory, ...] = tuple(advisories)
         self.malformed_advisory_count = malformed_advisory_count
-        by_cve: dict[str, list[SecurityAdvisory]] = {}
+        by_cve: dict[str, list[ValidatedAdvisory]] = {}
+        by_package: dict[str, list[ValidatedAdvisory]] = {}
         for advisory in self.advisories:
-            for cve_id in advisory.cve_ids:
-                by_cve.setdefault(cve_id, []).append(advisory)
+            if advisory.is_security:
+                for cve_id in advisory.cve_ids:
+                    by_cve.setdefault(cve_id, []).append(advisory)
+            for name in advisory.source_rpms:
+                by_package.setdefault(name, []).append(advisory)
         self._by_cve = by_cve
+        self._by_package = by_package
 
-    def matches(self, cve_id: str, package_name: str) -> list[SecurityAdvisory]:
-        """Every matching advisory in selection order (Issued time).
+    def matches(self, cve_id: str, package_name: str) -> list[ValidatedAdvisory]:
+        """Every matching security advisory in selection order (Issued time).
 
-        Matching requires the exact CVE and an exact, case-sensitive
-        source-package name. The earliest issued time comes first; equal
-        times are ordered by advisory ID.
+        Matching requires `type="security"`, the exact CVE, and an exact,
+        case-sensitive source-package name. The earliest issued time comes
+        first; equal times are ordered by advisory ID.
         """
         return sorted(
             (
@@ -124,8 +147,17 @@ class UpdateinfoSnapshot:
                 for advisory in self._by_cve.get(cve_id, ())
                 if package_name in advisory.source_rpms
             ),
-            key=lambda item: (item.issued, item.advisory_id),
+            key=_selection_order,
         )
+
+    def advisories_of(self, package_name: str) -> list[ValidatedAdvisory]:
+        """Every retained advisory, of any considered `type`, with a source
+        entry named exactly `package_name`, in selection order."""
+        return sorted(self._by_package.get(package_name, ()), key=_selection_order)
+
+
+def _selection_order(advisory: ValidatedAdvisory) -> tuple[int, str]:
+    return (advisory.issued, advisory.advisory_id)
 
 
 @dataclass(slots=True)
@@ -142,10 +174,6 @@ class _Update:
     references: set[tuple[str | None, str | None]] = field(default_factory=set)
     collections: int = 0
     packages: set[_PackageEntry] = field(default_factory=set)
-
-    @property
-    def considered(self) -> bool:
-        return self.type == "security" and self.status == "stable"
 
     def fingerprint(self) -> bytes:
         """A digest of the consumed content, exact duplicates collapsed."""
@@ -173,7 +201,7 @@ class _Variants:
     fingerprint: bytes
     considered: bool
     malformed: bool
-    advisory: SecurityAdvisory | None
+    advisory: ValidatedAdvisory | None
     conflicting: bool = False
 
 
@@ -182,10 +210,17 @@ class _UpdateinfoHandler:
     # `collection`, 5 `package`. Names in a namespace never match.
 
     def __init__(
-        self, *, metadata_timestamp: int, cve_filter: frozenset[str] | None
+        self,
+        *,
+        metadata_timestamp: int,
+        cve_filter: frozenset[str] | None,
+        package_filter: frozenset[str] | None,
+        types: frozenset[str] | None,
     ) -> None:
         self._metadata_timestamp = metadata_timestamp
         self._cve_filter = cve_filter
+        self._package_filter = package_filter
+        self._types = types
         self._depth = 0
         self._update: _Update | None = None
         self._section: str | None = None
@@ -267,8 +302,13 @@ class _UpdateinfoHandler:
             if self._id_length <= _MAX_ID_TEXT:
                 self._id_text.append(data)
 
+    def _considers(self, update: _Update) -> bool:
+        return update.status == STABLE_STATUS and (
+            self._types is None or update.type in self._types
+        )
+
     def _finish(self, update: _Update) -> None:
-        considered = update.considered
+        considered = self._considers(update)
         advisory_id = (
             update.ids[0]
             if update.id_valid
@@ -289,11 +329,22 @@ class _UpdateinfoHandler:
                 existing.conflicting = True
                 existing.considered = existing.considered or considered
             return
-        advisory = _validate(update, advisory_id, self._metadata_timestamp)
-        if advisory is not None and self._cve_filter is not None:
-            relevant = not advisory.cve_ids.isdisjoint(self._cve_filter)
-        else:
-            relevant = advisory is not None
+        advisory = (
+            _validate(update, advisory_id, self._metadata_timestamp)
+            if considered
+            else None
+        )
+        relevant = (
+            advisory is not None
+            and (
+                self._cve_filter is None
+                or not advisory.cve_ids.isdisjoint(self._cve_filter)
+            )
+            and (
+                self._package_filter is None
+                or not self._package_filter.isdisjoint(advisory.source_rpms)
+            )
+        )
         self.variants[advisory_id] = _Variants(
             fingerprint=fingerprint,
             considered=considered,
@@ -304,10 +355,11 @@ class _UpdateinfoHandler:
 
 def _validate(
     update: _Update, advisory_id: str, metadata_timestamp: int
-) -> SecurityAdvisory | None:
-    """The authoritative advisory, or `None` if not considered or invalid."""
+) -> ValidatedAdvisory | None:
+    """The validated advisory of a considered `update`, or `None` if it
+    is invalid."""
     if (
-        not update.considered
+        not update.type
         or len(update.issued) != 1
         or update.references_elements != 1
         or update.pkglist_elements != 1
@@ -334,11 +386,12 @@ def _validate(
             return None
         name, file_name = source
         source_rpms.setdefault(name, set()).add(file_name)
-    return SecurityAdvisory(
+    return ValidatedAdvisory(
         advisory_id=advisory_id,
         issued=issued,
         cve_ids=frozenset(cve_ids),
         source_rpms={name: frozenset(files) for name, files in source_rpms.items()},
+        type=update.type,
     )
 
 
@@ -384,17 +437,29 @@ class UpdateinfoParser:
 
     `metadata_timestamp` is the updateinfo `timestamp` of the accepted
     repomd snapshot; an issued time after it invalidates the advisory.
-    `cve_filter`, when given, limits the retained advisories to those
-    referencing at least one of these CVEs; validation and the malformed
-    count are unaffected.
+    `types` is the set of `type` values of the considered stable
+    advisories, by default exactly `security`; `None` considers every
+    `type`. `cve_filter`, when given, limits the retained advisories to
+    those referencing at least one of these CVEs, and `package_filter` to
+    those with a source entry of one of these names; validation and the
+    malformed count are unaffected by both filters.
     """
 
     def __init__(
-        self, *, metadata_timestamp: int, cve_filter: Collection[str] | None = None
+        self,
+        *,
+        metadata_timestamp: int,
+        cve_filter: Collection[str] | None = None,
+        package_filter: Collection[str] | None = None,
+        types: Collection[str] | None = (SECURITY_TYPE,),
     ) -> None:
         self._handler = _UpdateinfoHandler(
             metadata_timestamp=metadata_timestamp,
             cve_filter=frozenset(cve_filter) if cve_filter is not None else None,
+            package_filter=(
+                frozenset(package_filter) if package_filter is not None else None
+            ),
+            types=frozenset(types) if types is not None else None,
         )
         self._parser = SafeXMLParser(self._handler, limits=UPDATEINFO_LIMITS)
 
@@ -412,7 +477,7 @@ class UpdateinfoParser:
         except XMLSafetyError as exc:
             raise _document_error(exc) from None
         handler = self._handler
-        advisories: list[SecurityAdvisory] = []
+        advisories: list[ValidatedAdvisory] = []
         malformed = handler.unidentified_malformed
         for variants in handler.variants.values():
             if variants.conflicting or variants.malformed:

@@ -116,10 +116,14 @@ POOL_RELEASE_REQUEST = 505050
 ADVISORY_EVIDENCE = ProductReleaseEvidence.ADVISORY
 PRODUCT_GA = ProductReleaseEvidence.PRODUCT_GA
 CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
+SHIPPED_BUILD = ProductReleaseEvidence.SHIPPED_BUILD
+SHIPPED_BUILD_ADVISORY = "SUSE-FLES-16.0-17"
+"""A fictional advisory that published a shipped build."""
 
 TIMELESS_CONTEXTS: dict[ProductReleaseEvidence, tuple[str, str | int]] = {
     PRODUCT_GA: ("release_request_number", POOL_RELEASE_REQUEST),
     CODESTREAM_GA: ("ga_project", GA_PROJECT),
+    SHIPPED_BUILD: ("advisory_id", SHIPPED_BUILD_ADVISORY),
 }
 """The context key and value of each evidence without a time
 (package-service.md, `record_product_release()` parameters)."""
@@ -127,6 +131,7 @@ TIMELESS_CONTEXTS: dict[ProductReleaseEvidence, tuple[str, str | int]] = {
 TIMELESS_EVIDENCE = [
     pytest.param(PRODUCT_GA, id="product-ga"),
     pytest.param(CODESTREAM_GA, id="codestream-ga"),
+    pytest.param(SHIPPED_BUILD, id="shipped-build"),
 ]
 
 ANALYZED = TicketStatus.ANALYZED.value
@@ -244,8 +249,8 @@ def _release_from_ga(
     occurrence: _Occurrence,
     evidence: ProductReleaseEvidence,
 ) -> Coroutine[Any, Any, ProductReleasedResult]:
-    """The service call with `product_ga` or `codestream_ga` evidence, which
-    has no time, and its context."""
+    """The service call with `product_ga`, `codestream_ga`, or
+    `shipped_build` evidence, which has no time, and its context."""
     key, value = TIMELESS_CONTEXTS[evidence]
     context: dict[str, Any] = {key: value}
     return record_product_release(
@@ -278,8 +283,8 @@ def _released_event(
 def _ga_released_event(
     occurrence: _Occurrence, evidence: ProductReleaseEvidence
 ) -> EventRow:
-    """The system `product_released` event of `occurrence` with
-    `product_ga` or `codestream_ga` evidence: no `new_value`."""
+    """The system `product_released` event of `occurrence` with timeless
+    evidence: no `new_value`."""
     key, context = TIMELESS_CONTEXTS[evidence]
     return EventRow(
         "product_released",
@@ -368,10 +373,9 @@ class TestAtomicComposition:
     async def test_ga_release_without_a_time_commits_and_resolves(
         self, committed_world: CommittedWorld, evidence: ProductReleaseEvidence
     ) -> None:
-        """A `product_ga` or `codestream_ga` recording with `released_at =
-        NULL` satisfies clause (b) and resolves the Ticket
-        (package-service.md, Architectural Test Requirement: Product release
-        composition)."""
+        """A timeless recording with `released_at = NULL` satisfies clause
+        (b) and resolves the Ticket (package-service.md, Architectural Test
+        Requirement: Product release composition)."""
         _ticket, occurrence = await _analyzed_ticket(committed_world)
         session = await committed_world.open_session()
 
@@ -533,9 +537,10 @@ class TestConcurrentRelease:
         monkeypatch: pytest.MonkeyPatch,
         evidence: ProductReleaseEvidence,
     ) -> None:
-        """A winner recording `product_ga` or `codestream_ga` evidence, which
-        has no time, keeps it: the waiter's advisory evidence never replaces
-        another kind (package-service.md, Irreversibility)."""
+        """A winner recording `product_ga`, `codestream_ga`, or
+        `shipped_build` evidence, which has no time, keeps it: the waiter's
+        advisory evidence never replaces another kind (package-service.md,
+        Irreversibility)."""
         _ticket, occurrence = await _analyzed_ticket(committed_world)
         winner = await committed_world.open_session()
         waiter = await committed_world.open_session()
