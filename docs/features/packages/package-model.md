@@ -536,11 +536,10 @@ maintenance-pipeline progress, while Product `release_evidence` confirms that
 the fix reached one Product occurrence. Neither fact derives the other, and
 neither changes affectedness or eligibility. Product release detection reads
 its evidence itself: IBS track sources, release requests, and Product
-repositories for an IBS track, and the published Product repositories for a
-Git track. It never reads persisted `delivery_status` or track affectedness.
-Only Product
-`release_evidence`, not track `delivery_status`, participates in the Resolved
-gate.
+repositories for an IBS track, and the published Product repositories for a Git
+track. It never reads persisted `delivery_status` or track affectedness. Only
+Product `release_evidence`, not track `delivery_status`, participates in the
+Resolved gate.
 
 | State | Meaning |
 |-------|---------|
@@ -1892,9 +1891,8 @@ regression then has two post-commit package-domain phases:
    committed, attempt dispatch of **every** registered per-Ticket catch-up
    against the resulting tree, including IBS request, IBS track-release, IBS
    Product-release, Git track-release, Git Product-release, and lifecycle
-   evaluation. A
-   package-specific resolution failure or an earlier catch-up dispatch failure
-   does not prevent later dispatch attempts.
+   evaluation. A package-specific resolution failure or an earlier catch-up
+   dispatch failure does not prevent later dispatch attempts.
 
 No special synchronous eligibility pass precedes a `Resolved` regression:
 ordinary local CVSS, default-version, threshold, and lifecycle workflows already

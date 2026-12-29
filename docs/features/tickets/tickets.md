@@ -571,7 +571,9 @@ CVE, `FIXED` itself is the available source-fix confirmation and the track is
 resolution-complete regardless of Product release evidence. This exception
 never writes or fabricates publication evidence: every `release_evidence`
 remains `NULL` until its owning detector establishes real evidence
-(`docs/features/packages/ibs-product-release-detection.md`, Release Evidence).
+(`docs/features/packages/ibs-product-release-detection.md` and
+`docs/features/packages/git-product-release-detection.md`, Release
+Evidence).
 Associating a CVE later
 immediately restores the ordinary publication condition and may regress the
 Ticket until every then-actionable eligible Product is confirmed released.
@@ -1767,7 +1769,7 @@ ascending Unicode code point of `cwe_id`:
 | `is_eligible_override` | boolean | `true` if an authorized acting user manually set eligibility |
 | `eligibility_override_by` | UserSummary \| null | Current profile of the user who set the current eligibility override, including `active = false` when deactivated; `null` when `is_eligible_override` is `false`. See `docs/features/packages/package-model.md` (Override Model) |
 | `eligibility_override_at` | datetime \| null | When the current eligibility override was set (UTC): the time of the change that set its current value, equal to the `created_at` of that change's `product_eligibility_changed` event; `null` when `is_eligible_override` is `false` |
-| `release_evidence` | string \| null | Evidence that established that the fix reached the Product: `advisory` (a validated stable security advisory in the Product's repositories names the CVE), `track_release` (a release of the track that carries the fix reached the Product's repositories), `product_ga` (the Product's own GA, its pool repository, ships a build of the track that carries the fix), `codestream_ga` (the track's GA project already contains the fix), or `shipped_build` (for a Git track: the Product's repositories ship a build that an advisory of the track published after the fix); `null` while no evidence is established, which does not prove that the Product lacks the fix. See `docs/features/packages/ibs-product-release-detection.md` and `docs/features/packages/git-product-release-detection.md` (Release Evidence) |
+| `release_evidence` | string \| null | Evidence that established that the fix reached the Product: `advisory` (a validated stable security advisory in the Product's repositories names the CVE), `track_release` (a release of the track that carries the fix reached the Product's repositories), `product_ga` (the Product's own GA, its pool repository, ships a build of the track that carries the fix), `codestream_ga` (the track's GA project already contains the fix), or `shipped_build` (for a Git track: the Product's repositories ship a build that an advisory of the track published no earlier than the first advisory of the fix); `null` while no evidence is established, which does not prove that the Product lacks the fix. See `docs/features/packages/ibs-product-release-detection.md` and `docs/features/packages/git-product-release-detection.md` (Release Evidence) |
 | `released_at` | datetime \| null | UTC time of the release evidence: the advisory issued time for `advisory`, the acceptance time of the delivering release request for `track_release`; `null` for `product_ga`, `codestream_ga`, and `shipped_build`, which have no time, and while `release_evidence` is `null`. The issued time of an advisory of a Git track is the time of its build, which precedes its publication. Test `release_evidence`, not this field, to tell whether the Product is released |
 | `lifecycle_phase` | string \| null | Current Product lifecycle phase for the response's UTC evaluation date |
 | `deleted_at` | datetime \| null | Direct manual-exclusion timestamp |

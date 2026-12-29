@@ -8,8 +8,8 @@ in `TicketPackageProduct.release_evidence` and, when the evidence has a time,
 that UTC time in `TicketPackageProduct.released_at`. It accepts two kinds of
 evidence ([Release Evidence](#release-evidence)): a validated stable security
 advisory in a repository of the Product, and a build of the package that a
-repository of the Product ships and that an advisory of the track published
-after the fix.
+repository of the Product ships and that an advisory of the track published no
+earlier than the first advisory of the fix.
 
 A Git track becomes `RELEASED` when its codestream pull request merges
 (`git-track-release-detection.md`). Each Product publishes the merged update on
@@ -54,7 +54,7 @@ The detector records exactly one kind of evidence for an occurrence:
 | Evidence | `release_evidence` | `released_at` | Audit context | Defined in |
 |---|---|---|---|---|
 | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | Advisory ID | [Advisory Evidence](#advisory-evidence) |
-| A repository of the Product ships a source RPM of the package that a stable advisory of the track published no earlier than the first security advisory of the track that names the Ticket CVE | `shipped_build` | `NULL` | ID of the advisory that published the shipped build | [Shipped Build Evidence](#shipped-build-evidence) |
+| A repository of the Product ships a source RPM of the package that a stable advisory of the track's Products published no earlier than their first security advisory that names the Ticket CVE | `shipped_build` | `NULL` | ID of the advisory that published the shipped build | [Shipped Build Evidence](#shipped-build-evidence) |
 
 The advisory evidence is evaluated first. An occurrence reaches the shipped
 build evidence only after its advisory evidence completed without a match:
@@ -195,20 +195,27 @@ For one occurrence below track `T`, of package `L` and Ticket CVE `X`:
 
 ### Decision
 
+The **examination order** of one occurrence is: the `updateinfo` of the
+sibling Products, in ascending code-point order of Product CPE and, for each
+Product, in the order of [Product Repositories](#product-repositories),
+current associations first; then the `primary` of the occurrence's own
+Product in the same repository order.
+
 1. When no track advisory names `X`, so that no fix time exists, the occurrence
    completes without evidence if every `updateinfo` examination of the sibling
-   Products completed. Otherwise it fails with the category of a failed
-   examination.
-2. Otherwise examine the `primary` of the Product repositories of the
-   occurrence's Product, current and historical alike. When a complete
-   examination yields a shipped file equal, by exact, case-sensitive
-   comparison of the whole file name, to a qualifying build, the occurrence
-   records `shipped_build`. Its audit context is the ID of the earliest issued
-   advisory that names a shipped qualifying build, and, when several have that
-   time, the lexically smallest ID.
+   Products completed. Otherwise it fails with the category of the first
+   failed examination in the examination order.
+2. Otherwise examine the `primary` of the occurrence's Product repositories in
+   the examination order. At the first complete examination that yields a
+   shipped file equal, by exact, case-sensitive comparison of the whole file
+   name, to a qualifying build, the occurrence records `shipped_build` and
+   stops. Its audit context is the ID of the earliest issued track advisory
+   that names a qualifying build that this examination ships, and, when
+   several have that time, the lexically smallest ID.
 3. When no complete examination yields a qualifying build, the occurrence
    completes without evidence if every examination of steps 1 and 2 completed.
-   Otherwise it fails with the category of a failed examination.
+   Otherwise it fails with the category of the first failed examination in the
+   examination order.
 
 A match from complete examinations is evidence even when another examination
 failed. A missing track advisory can only make the fix time later, or remove a
@@ -250,15 +257,21 @@ completes without evidence is examined again on every run.
 - **Products without an advisory of the fix.** A Product whose repositories
   have no matching advisory, and whose sibling Products have no track advisory
   that names the Ticket CVE, has no evidence.
-- **Removed fix.** A build that a track advisory published after the fix time
-  is taken to carry the fix. A later build that dropped the fix, for example by
-  a reverted patch, still counts.
+- **Removed fix.** A build that a track advisory published no earlier than
+  the fix time is taken to carry the fix. A later build that dropped the fix,
+  for example by a reverted patch, still counts.
 - **Package topology.** A track advisory in the repository of a sibling
   Product is taken to have been built from the track's codestream. A Product
   that receives a package from two Git codestreams, such as SUSE Linux Micro
   6.0, holds the advisories of both, and each counts for the occurrences below
   both tracks. A shipped file is identified by its file name alone, which the
   release number of a build makes distinct in practice.
+- **False shipped build.** Under the two limitations above, `shipped_build`
+  can be recorded for a Product that does not hold the fix, and recorded
+  evidence is irreversible. It can resolve the Ticket automatically. An
+  analyst who finds the fix missing returns the track to `AFFECTED`, which
+  reopens the Ticket through its gates while the Product stays actionable and
+  eligible.
 - **Retraction.** A retracted or otherwise non-stable advisory does not
   establish a new release, and recorded evidence is never cleared. No
   retraction was observed in the Git codestreams
@@ -314,8 +327,8 @@ stages:
 1. **Advisory stage.** The `updateinfo` examinations and the advisory
    traversal of every selected occurrence complete before any Ticket lock.
    Each occurrence with a match is then an independent transaction.
-2. **Build stage.** The occurrences whose advisory evidence completed without
-   a match are evaluated one Product at a time, in ascending code-point order of
+2. **Build stage.** The occurrences whose advisory evidence completed without a
+   match are evaluated one Product at a time, in ascending code-point order of
    Product CPE. The examinations of one Product, those of the `updateinfo` of
    its sibling Products and of its own `primary`, complete before the
    transactions of its occurrences that established evidence, and those
@@ -349,16 +362,21 @@ Concurrent periodic, catch-up, or retry invocations serialize on the Ticket
 lock. Only the first effective recording mutates or emits an event; later
 invocations receive the package service's `no_op` result.
 
-Periodic metrics of an occurrence are recorded immediately after its
-successful commit, before any awaitable post-commit action. The detector then
-closes the session and attempts any Ticket convergence effect registered by
-`record_product_release()` before the next occurrence, under the same
-publication policy as `ibs-product-release-detection.md` (Local mutation and
-concurrency): a `kombu.exceptions.OperationalError` is logged once and
-absorbed, every other publication exception propagates without rollback or
-reclassification, and a commit exception or ambiguous commit outcome publishes
-nothing, records no terminal metric for that occurrence, and ends the
-invocation.
+Periodic execution records the metrics of each occurrence when its terminal
+outcome is final: a failure or a completion without evidence when the
+evaluation decides it, and an update or a no-op of the local transaction
+immediately after its commit, before any awaitable post-commit action.
+Catch-up has no `FetcherRun` metric. The detector then closes the session and
+attempts any Ticket convergence effect registered by
+`record_product_release()` before the next occurrence, under the automatic
+best-effort policy of `ticket-service.md` (Publication policies): a
+`kombu.exceptions.OperationalError` is logged once and absorbed, and every
+other publication exception propagates without rollback or reclassification.
+A commit exception or ambiguous commit outcome publishes nothing, records no
+terminal metric for that occurrence, and ends the invocation. When the commit
+succeeded and the publication was lost, the explicit complete Ticket rerun
+recovers it; a detector retry cannot republish an occurrence whose evidence is
+already committed.
 
 ## Irreversibility, Audit, and Observability
 
@@ -377,7 +395,7 @@ Operational logging is structured and bounded:
 
 | Event | Level | Frequency and fields |
 |---|---|---|
-| `git_product_release_repository_failed` | WARNING | Once per failed examination per invocation; `repository`, `data_type`, `affected_occurrence_count` (the selected occurrences that it failed when it failed), `reason_category`, optional `http_status` |
+| `git_product_release_repository_failed` | WARNING | Once per failed examination per invocation; `repository`, `data_type`, `affected_occurrence_count` (the selected occurrences of the current stage, and in the build stage of the current Product, whose evaluation needs the examination when it fails), `reason_category`, optional `http_status` |
 | `git_product_release_advisories_ignored` | WARNING | At most once per repository and reason category per invocation; `repository`, `reason_category`, `advisory_count` |
 | `git_product_release_occurrence_failed` | WARNING | At most once per selected failed occurrence per invocation; `ticket_package_product_id`, `ticket_id`, `fetcher_name`, `repository` (a failed repository, or `null` for a local failure), `reason_category` |
 | `git_product_release_occurrence_stale` | WARNING | At most once per selected occurrence per invocation whose local transaction found the Ticket non-operable or the selected scope changed; `ticket_package_product_id`, `ticket_id`, `reason_category` |
@@ -540,12 +558,15 @@ including zstd and `sha512`, and:
    Product below two Git tracks, each recording the same advisory.
 5. **Shipped build evidence**: a Product without `updateinfo` that ships the
    build of a track advisory issued after, at, and before the fix time; a
+   Product whose own advisories name the package but not the CVE; a
    recommended advisory as the publisher of the build; the fix time from the
-   occurrence's own Product and from a sibling; an excluded or released
-   sibling; no track advisory naming the CVE, without a primary request; exact
-   whole-name comparison; the context advisory and its tiebreak; a failed
+   earliest of several siblings; an excluded or released sibling; no track
+   advisory naming the CVE, without a primary request; exact whole-name
+   comparison; the first matching `primary` in the examination order deciding,
+   with the context advisory of its shipped builds and its tiebreak; a failed
    sibling or primary examination beside a match recording the evidence, and
-   without a match failing the occurrence; a match in one architecture only.
+   without a match failing the occurrence with the first failed examination in
+   the examination order; a match in one architecture only.
 6. **Evidence order**: no shipped build evaluation after an advisory match or
    an incomplete advisory evaluation.
 7. **Transactions**: one transaction per occurrence, the stage and Product
@@ -558,8 +579,9 @@ including zstd and `sha512`, and:
    publication with broker-operational absorption.
 8. **Fetcher**: exact metrics and run statuses, the empty run, the soft time
    limit, a failed enumeration, the request delay before every repository
-   request after the first in a run and with the class value in a catch-up,
-   and no wait for a zero delay.
+   request after the first in a run, including a redirect and the requests of
+   a consistency restart, the class value in a catch-up, no wait for a zero
+   delay, and no wait while a Ticket lock is held.
 9. **Catch-up**: Ticket convergence dispatching it, no dispatch on package
    addition, silent return for a missing, inactive, or CVE-less Ticket and for
    no occurrence, partial success, and the all-failed `FetcherError`.
@@ -585,11 +607,11 @@ the IBS API, established the evidence:
 - **Catalog.** The 27 Products that SMELT lists below Git codestreams and that
   were examined had only `SUSE:Products:` associations, 99 in total, one per
   architecture.
-- **Advisories.** Every one of 6,702 advisories of SUSE Linux Enterprise
-  Server 16.0 and 16.1 and SUSE Linux Micro 6.0, 6.1, and 6.2 for x86_64 matched
-  an update of the Git codestreams by its incident number, and named the same
-  CVEs in all but two. Advisory IDs are a Product prefix and an incident
-  number, such as `SUSE-SLES-16.0-379`. The 21 kernel advisories of SUSE Linux
+- **Advisories.** Every one of 6,702 advisories of SUSE Linux Enterprise Server
+  16.0 and 16.1 and SUSE Linux Micro 6.0, 6.1, and 6.2 for x86_64 matched an
+  update of the Git codestreams by its incident number, and named the same CVEs
+  in all but two. Advisory IDs are a Product prefix and an incident number,
+  such as `SUSE-SLES-16.0-379`. The 21 kernel advisories of SUSE Linux
   Enterprise Server 16.0 have a `kernel-source` source entry; real-time kernel
   advisories of SUSE Linux Micro name `kernel-source-rt`.
 - **Times.** The latest advisory of SUSE Linux Enterprise Server 16.0, issued

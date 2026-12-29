@@ -512,7 +512,7 @@ a natural English compound noun: "sync NVD CVEs", "detect IBS releases".
 | `smelt` | SMELT |
 | `aimaas` | AIMAAS |
 | `ibs` | IBS (build.suse.de) |
-| `git` | SUSE source management in Git (src.suse.de) |
+| `git` | SUSE source management in Git (src.suse.de), and the published Products of its codestreams |
 | `slack` | Slack Web API of SUSE's workspace |
 
 New sources follow the same rule: use the shortest unambiguous lowercase

@@ -88,8 +88,8 @@ An advisory release candidate is authoritative only when all of these
 conditions hold:
 
 1. the repository examination is complete: the repository and metadata
-   snapshot pass every path, HTTP, integrity, resource, gzip, and XML
-   validation of `../integrations/product-repository-downloads.md`;
+   snapshot pass every path, HTTP, integrity, resource, decompression, and
+   XML validation of `../integrations/product-repository-downloads.md`;
 2. the advisory has exact, case-sensitive `type="security"` and
    `status="stable"` values;
 3. it has a valid advisory ID and issued time;
@@ -730,8 +730,12 @@ No IBS response, parsed document, or result is retained across invocations.
   is decided as one without a pool build. The shared download rules read zstd
   too; this pool rule keeps the pool evidence on gzip primaries on purpose. An
   update repository is read in every compression that the shared rules accept,
-  although no update repository observed is zstd-compressed. The Products of
-  Git tracks are decided by `git-product-release-detection.md`.
+  although no update repository observed is zstd-compressed. Because the
+  location suffix selects the compression, an update repository whose
+  updateinfo location ends neither in `.gz` nor in `.zst` fails, and the
+  raised primary limits apply to pool primaries too; no observed repository is
+  affected by either. The Products of Git tracks are decided by
+  `git-product-release-detection.md`.
 - **Pool contents.** The detector reads the current metadata of a pool and
   does not consult the Product's lifecycle. A pool read before the Product's
   first customer shipment, or republished with other builds after it, is

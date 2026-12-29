@@ -368,7 +368,7 @@ The `triage` value is Ticket-level so that a Ticket without packages is
 covered: statuses `Analyzed` and `Resolved` count as triage completed. The
 meaning is always "past due and not completed", never "completed late". For
 example, `overdue=qa` returns Tickets past their final deadline that still have
-an applicable CVE-associated IBS track with an actionable eligible Product
+an applicable CVE-associated track with an actionable eligible Product
 lacking release evidence.
 
 `Ignored` and `Duplicated` Tickets never match because their dates and

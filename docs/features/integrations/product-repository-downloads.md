@@ -194,7 +194,7 @@ The accepted artifact compressions are:
 | Compression | Location suffix | Base media types | Magic bytes | Representation |
 |---|---|---|---|---|
 | gzip | `.gz` | `application/gzip`, `application/x-gzip` | `1f 8b` | Exactly one complete gzip member with a valid header, trailer, CRC, and ISIZE |
-| zstd | `.zst` | `application/zstd`, `application/x-download`, `text/xml` | `28 b5 2f fd` | Exactly one complete Zstandard frame (RFC 8878) without a dictionary ID and with a window size of at most 128 MiB. A frame content size, when the frame declares one, equals the repomd open size, and a frame content checksum, when present, is verified |
+| zstd | `.zst` | `application/zstd`, `application/x-download`, `text/xml` | `28 b5 2f fd` | Exactly one complete Zstandard frame (RFC 8878) without a dictionary ID and within the Zstandard window size limit ([Resource and XML Safety](#resource-and-xml-safety)). A frame content size, when the frame declares one, equals the repomd open size, and a frame content checksum, when present, is verified |
 
 The suffix of the last segment of the validated artifact location selects the
 row. A location with another suffix fails the examination as a content-type
@@ -215,7 +215,10 @@ An artifact of any other compression fails the examination. Decompression
 must reach end of stream and consume all compressed bytes. A second gzip
 member, a second or skippable zstd frame, and any trailing data, including
 zero padding, fail the examination. Truncation or an interrupted stream never
-yields a result.
+yields a result. A violation of a representation rule is a `gzip` or `zstd`
+failure, the category of the selected row; a decompressed size or checksum
+that differs from the repomd declaration remains a size or checksum failure,
+and an oversized window a resource-limit failure.
 
 ## Resource and XML Safety
 
@@ -234,9 +237,9 @@ or fetcher settings:
 | Updateinfo `update` elements | 50,000 |
 | Updateinfo `package` elements | 500,000 |
 | Compressed primary | 32 MiB |
-| Open primary | 1 GiB |
+| Open primary | 512 MiB |
 | Primary XML depth | 16 |
-| Primary total elements | 16,000,000 |
+| Primary total elements | 8,000,000 |
 | Primary `package` elements | 100,000 |
 | Compression ratio of an artifact | 100:1 |
 | Zstandard window size | 128 MiB |
@@ -265,14 +268,20 @@ overflow, malformed document, unsupported construct, or partial parse is a
 data failure of the examination, never a successful non-match.
 
 A Zstandard frame whose window size exceeds its limit fails as a resource-limit
-failure before decompression, so the memory of one decompression stays bounded.
+failure before decompression, so the memory of one decompression stays
+bounded. The window size of a single-segment frame, which has no window
+descriptor, is its frame content size (RFC 8878, Frame Header).
 
 The primary of a Product repository of SUSE Linux Enterprise 16 holds every
 build that the Product has received since its first customer shipment, so it
 grows with each update. The largest one measured on 2026-12-29 had 292,022,422
 open bytes and 3,490,876 elements (External Contract Verification Status); the
-primary limits exceed it about 3.5-fold in size and 4.5-fold in elements, and
-the largest gzip primary measured on 2026-12-16 about fortyfold.
+primary limits exceed it about 1.8-fold in size and 2.3-fold in elements, and
+the largest gzip primary measured on 2026-12-16 about twentyfold. A primary
+that outgrows them fails every examination as a resource-limit failure, which
+each run logs, until the limits change. The limits stay this low because the
+parser can buffer a whole unfinished token, whose size only the open-size
+limit bounds.
 
 ## Snapshot Consistency
 
@@ -314,8 +323,7 @@ result. A consumer that defines one of the outcomes above as a failure names
 its category. A failure carries one bounded failure category: transport,
 timeout, HTTP status (with the status), redirect, unsafe path, content type,
 size, checksum, gzip, zstd, XML structure, resource limit, or snapshot changed.
-A
-failure category or a log never includes a response body, XML text, a URL
+A failure category or a log never includes a response body, XML text, a URL
 containing configuration, or a credential.
 
 ## Updateinfo Document
@@ -426,8 +434,9 @@ Implementation tests of the readers must cover:
   would suggest another compression;
 - Zstandard frames: one frame with and without a declared content size and a
   content checksum, a declared content size that differs from the open size, a
-  wrong content checksum, a dictionary ID, a window size over the limit, a
-  second frame, a skippable frame, trailing bytes, and truncation;
+  wrong content checksum, a dictionary ID, a window size over the limit, also
+  of a single-segment frame, a second frame, a skippable frame, trailing
+  bytes, and truncation, each with its failure category;
 - `sha512` checksums beside `sha256` and `sha`, including a value of another
   algorithm's length;
 - a long media-type header that cannot match, rejected in time linear in its

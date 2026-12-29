@@ -3432,8 +3432,8 @@ visibility predicate.
 When the convergence registration of `reconcile_ticket_status()` or of
 `ticket_service._complete_manual_zone_exit()`, the automatic API
 drain, the automatic task-owner drains (the lifecycle evaluator, Product and
-threshold re-evaluation, IBS track/Product release-detection units, and the
-convergence workflow's per-package units),
+threshold re-evaluation, IBS track/Product and Git Product release-detection
+units, and the convergence workflow's per-package units),
 `commit_and_dispatch()`, lifecycle catch-up, the explicit convergence dispatch,
 or the all-CVE recalculation runner's post-commit consumption is implemented or
 changed, unit and integration tests MUST cover this complete matrix. The
@@ -3517,7 +3517,8 @@ session close, and publication boundaries.
   flush, commit and close that session, then detach and drain before returning;
   cover broker operational absorption and non-operational propagation without
   rollback or reclassification of the committed reconciliation;
-- IBS track and Product release detection: flush the complete per-unit
+- IBS track and Product release detection, and Git Product release
+  detection: flush the complete per-unit
   mutation, audit, checkpoint or release write, and reconciliation before
   commit; close the session before detaching and draining; cover broker
   operational absorption, non-operational propagation without reclassification,

@@ -465,7 +465,8 @@ fix reached the product (`ibs-product-release-detection.md` and
 - The evidence arguments are coherent as the parameter table states:
   `released_at` is aware for `advisory` and `track_release` and `None` for
   `product_ga`, `codestream_ga`, and `shipped_build`, and exactly the context
-  argument of the evidence is set. Otherwise raise `ValueError` before any database operation
+  argument of the evidence is set. Otherwise raise `ValueError` before any
+  database operation
 - Parent ticket must be operable (`ensure_ticket_operable`) — release
   detection does NOT apply to non-operable tickets (Ignored or
   Duplicated)
@@ -2318,6 +2319,8 @@ transitions. The test must cover:
   delivery pipeline
 - `docs/features/packages/git-track-release-detection.md` — pull requests,
   delivery, and track-level release detection of Git tracks
+- `docs/features/packages/git-product-release-detection.md` — product-level
+  release detection of Git tracks
 - `docs/features/integrations/ibs-rabbitmq-integration.md` — real-time
   IBS event consumption
 - `docs/features/packages/package-maintainership.md` — SMELT maintainership

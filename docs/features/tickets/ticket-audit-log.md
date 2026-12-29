@@ -445,19 +445,19 @@ types not listed here MUST set `detail` to `NULL`.
   exactly `advisory`, `track_release`, `product_ga`, `codestream_ga`, or
   `shipped_build`. Its context key is required for that value and absent for
   the others: `advisory_id`, the validated advisory identifier, for `advisory`,
-  and for `shipped_build`, where it names the advisory that published the
-  build that a repository of the Product ships; `release_request_number`, the positive number of an IBS release request, for
-  `track_release`, where it delivered the fix, and for `product_ga`, where it
-  released the build that the Product's pool ships; and `ga_project`, the IBS
-  GA project whose source contains the fix, for `codestream_ga`. `new_value`
-  is the recorded `released_at` for `advisory` and `track_release` and `NULL`
-  for `product_ga`, `codestream_ga`, and `shipped_build`.
-  `TicketAuditLog.log_event()` MUST reject an `evidence` value outside the five
-  values, a missing context key, a context key of another evidence, a
-  non-positive or non-integer `release_request_number`, and a `new_value` that
-  is `NULL` for `advisory` or `track_release` or set for `product_ga`,
-  `codestream_ga`, or `shipped_build`, raising
-  `ValueError`. An event recorded before `evidence` existed keeps its
+  and for `shipped_build`, where it names the advisory that published the build
+  that a repository of the Product ships; `release_request_number`, the
+  positive number of an IBS release request, for `track_release`, where it
+  delivered the fix, and for `product_ga`, where it released the build that the
+  Product's pool ships; and `ga_project`, the IBS GA project whose source
+  contains the fix, for `codestream_ga`. `new_value` is the recorded
+  `released_at` for `advisory` and `track_release` and `NULL` for `product_ga`,
+  `codestream_ga`, and `shipped_build`. `TicketAuditLog.log_event()` MUST
+  reject an `evidence` value outside the five values, a missing context key, a
+  context key of another evidence, a non-positive or non-integer
+  `release_request_number`, and a `new_value` that is `NULL` for `advisory` or
+  `track_release` or set for `product_ga`, `codestream_ga`, or `shipped_build`,
+  raising `ValueError`. An event recorded before `evidence` existed keeps its
   `advisory_id` without `evidence`; it records advisory evidence.
 - `priority_changed`: a direct override event (non-NULL `user_id`) requires
   `detail = {"override_action": ...}` with exactly `set` (no override to a
