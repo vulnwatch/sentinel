@@ -548,15 +548,15 @@ class TestFixTimeAndQualifyingBuilds:
         self,
     ) -> None:
         """The same build, published to two sibling Products by two
-        advisories issued at different times."""
+        advisories issued at different times: the earliest is the context,
+        also when its sibling is examined last (CPE order: BCI, Micro,
+        Server)."""
         examinations = FakeExaminations(
             {
-                SERVER: _snapshot(security("SUSE-FLES-9", _CVE, issued=ISSUED + _DAY)),
-                MICRO: _snapshot(security("SUSE-FLES-M-1", _CVE, issued=ISSUED)),
+                MICRO: _snapshot(security("SUSE-FLES-M-1", _CVE, issued=ISSUED + _DAY)),
+                SERVER: _snapshot(security("SUSE-FLES-9", _CVE, issued=ISSUED)),
             },
             {BCI: _ships(build())},
         )
 
-        assert await _shipped(examinations) == ShippedBuildEvidence(
-            BCI, "SUSE-FLES-M-1"
-        )
+        assert await _shipped(examinations) == ShippedBuildEvidence(BCI, "SUSE-FLES-9")

@@ -498,9 +498,10 @@ class TestEvidence:
         await seed.commit()
         assert occurrence.cve_id is not None
         repositories = ProductServer()
-        # Were the failed occurrence evaluated further, the Server's
-        # security advisory would set a fix time and its primary, which
-        # ships that build, would record `shipped_build`.
+        # Were the failed occurrence passed on to the build stage, the
+        # Server's security advisory would set a fix time and its primary,
+        # which ships that build, would record `shipped_build`; were its
+        # traversal continued, the advisory would record `advisory`.
         repositories.add(
             SERVER,
             updateinfo=updates(security(ADVISORY_ID, occurrence.cve_id)),
