@@ -272,9 +272,9 @@ completes without evidence is examined again on every run.
   analyst who finds the fix missing returns the track to `AFFECTED`, which
   reopens the Ticket through its gates while the Product stays actionable and
   eligible. Because the evidence stays recorded, it satisfies the gate again
-  once the track becomes `FIXED`; to make the Ticket wait for a real
-  publication to that Product, the analyst also excludes the Product or
-  overrides its eligibility.
+  once the track becomes `FIXED`, so the analyst keeps the track `AFFECTED`
+  until the publication of the fix to that Product is confirmed. Excluding the
+  Product or overriding its eligibility would instead remove it from the gate.
 - **Retraction.** A retracted or otherwise non-stable advisory does not
   establish a new release, and recorded evidence is never cleared. No
   retraction was observed in the Git codestreams
