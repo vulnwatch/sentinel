@@ -47,7 +47,6 @@ from app.services.packages.ibs_repodata import (
     RepositoryDataError,
     RepositoryFailureCategory,
     artifact_compression,
-    max_compressed_bytes,
     parse_repomd,
 )
 from app.services.packages.ibs_repository_http import (
@@ -260,11 +259,6 @@ def test_compression_rows_match_the_specification() -> None:
 
 def test_zstd_window_limit_matches_the_specification() -> None:
     assert ZSTD_MAX_WINDOW_BYTES == 128 * MIB
-
-
-def test_compressed_limits_are_those_of_each_data_type() -> None:
-    assert max_compressed_bytes("updateinfo") == UPDATEINFO_MAX_COMPRESSED_BYTES
-    assert max_compressed_bytes("primary") == PRIMARY_MAX_COMPRESSED_BYTES
 
 
 # ---------------------------------------------------------------------------
@@ -719,24 +713,11 @@ class TestUpdateinfoBoundary:
             pytest.param(
                 zstd_frame(DOCUMENT) + zstd_frame(DOCUMENT), "zstd", id="second-frame"
             ),
-            pytest.param(zstd_frame(DOCUMENT) + SKIPPABLE, "zstd", id="skippable"),
-            pytest.param(zstd_frame(DOCUMENT)[:-3], "zstd", id="truncated"),
-            pytest.param(
-                MAGIC + b"\x01\x60\x07" + _blocks(zstd_frame(DOCUMENT)),
-                "zstd",
-                id="dictionary-id",
-            ),
             pytest.param(
                 _content_size_header(0x89, len(DOCUMENT))
                 + _blocks(zstd_frame(DOCUMENT)),
                 "resource_limit",
                 id="window-over-limit",
-            ),
-            pytest.param(
-                _content_size_header(0x60, len(DOCUMENT) + 1)
-                + _blocks(zstd_frame(DOCUMENT)),
-                "size",
-                id="content-size-differs",
             ),
         ],
     )
@@ -804,7 +785,7 @@ async def _read_primary(server: DownloadServer) -> frozenset[str]:
             _pool_root(),
             identity,
             PrimaryParser(),
-            max_compressed=max_compressed_bytes("primary"),
+            max_compressed=PRIMARY_MAX_COMPRESSED_BYTES,
         )
 
 

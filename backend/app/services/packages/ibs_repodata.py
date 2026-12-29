@@ -470,11 +470,6 @@ _SIZE_LIMITS: Final[frozendict[DataType, tuple[int, int, int]]] = frozendict(
 )
 
 
-def max_compressed_bytes(data_type: DataType) -> int:
-    """The compressed size limit of an artifact of `data_type`."""
-    return _SIZE_LIMITS[data_type][0]
-
-
 def parse_repomd(content: bytes, data_type: DataType) -> ArtifactIdentity | None:
     """Validate a complete `repomd.xml` and return the identity of its
     `data_type` entry.

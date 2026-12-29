@@ -43,7 +43,6 @@ from app.services.packages.ibs_repodata import (
     ArtifactIdentity,
     DataType,
     artifact_compression,
-    max_compressed_bytes,
     parse_repomd,
     qualify_pool_name,
 )
@@ -463,7 +462,7 @@ async def _read(
             root,
             identity,
             sink(identity),
-            max_compressed=max_compressed_bytes(data_type),
+            max_compressed=_LIMITS[data_type][0],
         )
 
 

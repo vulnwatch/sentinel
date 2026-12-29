@@ -665,7 +665,7 @@ class TestSizes:
                 id="compressed-over-limit",
             ),
             pytest.param(
-                3_000_000,
+                PRIMARY_MAX_COMPRESSED_BYTES,
                 PRIMARY_MAX_OPEN_BYTES + 1,
                 "resource_limit",
                 id="open-over-limit",

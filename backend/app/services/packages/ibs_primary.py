@@ -85,15 +85,27 @@ class _Text:
         return "".join(self._parts) if self._length <= _MAX_TEXT else None
 
 
+class _Occurrences:
+    """The occurrences of one consumed element in a `package` entry: their
+    count and the text of the first one only, so that memory does not grow
+    with repeated elements, which fail the entry anyway."""
+
+    __slots__ = ("count", "first")
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.first: _Text | None = None
+
+
 class _Package:
     """Consumed content of one `package` entry while it is parsed."""
 
     __slots__ = ("arches", "formats", "sourcerpms")
 
     def __init__(self) -> None:
-        self.arches: list[_Text] = []
+        self.arches = _Occurrences()
         self.formats = 0
-        self.sourcerpms: list[_Text] = []
+        self.sourcerpms = _Occurrences()
 
 
 class _PrimaryHandler:
@@ -150,23 +162,21 @@ class _PrimaryHandler:
         if self._text is not None and self._depth == self._text_depth:
             self._text.append(data)
 
-    def _capture(self, values: list[_Text]) -> None:
-        text = _Text()
-        values.append(text)
-        self._text = text
-        self._text_depth = self._depth
+    def _capture(self, occurrences: _Occurrences) -> None:
+        occurrences.count += 1
+        if occurrences.first is None:
+            occurrences.first = self._text = _Text()
+            self._text_depth = self._depth
 
     def _finish(self, package: _Package) -> None:
-        if len(package.arches) != 1:
-            raise RepositoryDataError("xml_structure")
-        (arch,) = package.arches
-        if arch.has_child:
+        arch = package.arches.first
+        if package.arches.count != 1 or arch is None or arch.has_child:
             raise RepositoryDataError("xml_structure")
         if arch.value in _SOURCE_ARCHITECTURES:
             return
-        if package.formats != 1 or len(package.sourcerpms) != 1:
+        sourcerpm = package.sourcerpms.first
+        if package.formats != 1 or package.sourcerpms.count != 1 or sourcerpm is None:
             raise RepositoryDataError("xml_structure")
-        (sourcerpm,) = package.sourcerpms
         name = sourcerpm.value
         if sourcerpm.has_child or name is None or not is_source_rpm_name(name):
             raise RepositoryDataError("xml_structure")

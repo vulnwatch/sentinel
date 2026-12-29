@@ -16,6 +16,7 @@ failure). Documents are synthetic, in the live shape of
 
 from __future__ import annotations
 
+import tracemalloc
 from typing import Final
 
 import pytest
@@ -454,6 +455,41 @@ def test_element_count_over_limit_fails_as_resource_limit() -> None:
     with pytest.raises(RepositoryDataError) as caught:
         _feed_empty_elements(over, PRIMARY_MAX_ELEMENTS)
     assert caught.value.category == "resource_limit"
+
+
+@pytest.mark.parametrize(
+    ("element", "body"),
+    [
+        pytest.param("<arch>x86_64</arch>", "", id="arch"),
+        pytest.param(
+            "<rpm:sourcerpm>a-1-1.src.rpm</rpm:sourcerpm>", "<format>", id="sourcerpm"
+        ),
+    ],
+)
+def test_repeated_consumed_element_keeps_memory_constant(
+    element: str, body: str
+) -> None:
+    """A hostile entry repeating `arch` or `sourcerpm` within the element
+    limit retains only the first occurrence's text until it fails."""
+    head, _ = primary_document("|").split(b"|")
+    parser = PrimaryParser()
+    parser.feed(head + f'<package type="rpm"><arch>x86_64</arch>{body}'.encode())
+    batch = element.encode() * 10_000
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        for _ in range(20):
+            parser.feed(batch)
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    closing = "</format></package>" if body else "</package>"
+
+    # 200,000 retained occurrences would hold well over 10 MB.
+    assert grown < 1024 * 1024
+    with pytest.raises(RepositoryDataError) as caught:
+        parser.feed(f"{closing}</metadata>".encode())
+    assert caught.value.category == "xml_structure"
 
 
 def test_limit_constants_match_the_specification() -> None:
