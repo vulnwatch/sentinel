@@ -869,6 +869,7 @@ flowchart TD
         TRACK_RELEASE["ibs-track-release-detection"]
         GIT_TRACK["git-track-release-detection"]
         PRODUCT_RELEASE["ibs-product-release-detection"]
+        REPO_DOWNLOADS["product-repository-downloads"]
         MAINTAINERSHIP["package-maintainership"]
         MAINT["maintainer"]
     end
@@ -914,6 +915,7 @@ flowchart TD
     GIT_TRACK --> PKG
     PRODUCT_RELEASE --> OBS
     PRODUCT_RELEASE --> PKG
+    PRODUCT_RELEASE --> REPO_DOWNLOADS
     MAINTAINERSHIP --> PKG
     MAINT --> MAINTAINERSHIP
     MAINT --> PKG
@@ -969,6 +971,7 @@ other feature:
 | [ibs-submission-tracking](features/packages/ibs-submission-tracking.md) | Integration | Current IBS request actions, exact track correlation, and delivery reconciliation |
 | [ibs-track-release-detection](features/packages/ibs-track-release-detection.md) | Integration | Existing-track reconciliation via expanded IBS source state and per-track checkpoints |
 | [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases, Product pool builds, and codestream GA projects |
+| [product-repository-downloads](features/integrations/product-repository-downloads.md) | Integration | Anonymous downloads of published Product RPM repositories: origin, redirect, integrity, resource and XML safety, and the `updateinfo` and `primary` documents |
 | [git-track-release-detection](features/packages/git-track-release-detection.md) | Integration | Pull requests, delivery, and fixes of Git tracks from package changelogs on src.suse.de |
 | [package-maintainership](features/packages/package-maintainership.md) | Integration | SMELT package maintainer acquisition and durable package associations |
 | [maintained-package-names](features/packages/maintained-package-names.md) | Integration | Daily snapshot of the source package names that SMELT maintains and their case-insensitive search |

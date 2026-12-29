@@ -1,8 +1,8 @@
 """Incremental XML parsing safety boundary for untrusted upstream documents.
 
 Shared by the IBS Product repository download boundary
-(docs/features/packages/ibs-product-release-detection.md, Resource and XML
-Safety) and the IBS API client (docs/features/integrations/
+(docs/features/integrations/product-repository-downloads.md, Resource and
+XML Safety) and the IBS API client (docs/features/integrations/
 ibs-integration.md, Service Layer > IBSClient, and Security). Both
 specifications require the same restrictions:
 

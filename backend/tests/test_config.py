@@ -726,8 +726,8 @@ class TestIbsSshPrivateKeyValidation:
 @pytest.mark.unit
 class TestIbsDownloadBaseUrlValidation:
     """`IBS_DOWNLOAD_BASE_URL` startup validation and canonicalization
-    (`docs/features/packages/ibs-product-release-detection.md`,
-    Download Origin and Repository Paths -> `IBS_DOWNLOAD_BASE_URL`).
+    (`docs/features/integrations/product-repository-downloads.md`,
+    Download Origin -> `IBS_DOWNLOAD_BASE_URL`).
 
     Every case builds the real `Settings` object so the Pydantic validator
     runs on the application's actual startup path. A valid `JWT_SECRET_KEY`

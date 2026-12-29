@@ -560,7 +560,9 @@ that a Product's GA pool ships, or the codestream's GA project.
   Authentication). Anonymous Product repository downloads use the configurable
   HTTPS MirrorCache front door at `download.suse.de/ibs`. A repository artifact
   may perform one validated same-path HTTP 302 redirect to `dist.suse.de`;
-  Sentinel never sends or forwards IBS API credentials on this path. Key API
+  Sentinel never sends or forwards IBS API credentials on this path. The
+  download, integrity, and document rules are in
+  `docs/features/integrations/product-repository-downloads.md`. Key API
   endpoints:
   - `GET /source/{project}?view=info&nofilename=1&package={package}...` —
     targeted package source info; `srcmd5` is the expanded source-tree state
@@ -665,6 +667,7 @@ that a Product's GA pool ships, or the codestream's GA project.
   Verification Status sections of
   `docs/features/integrations/ibs-integration.md`
 - **See also**: `docs/features/integrations/ibs-integration.md`,
+  `docs/features/integrations/product-repository-downloads.md`,
   `docs/features/integrations/ibs-rabbitmq-integration.md`,
   `docs/features/packages/package-model.md`,
   `docs/features/packages/ibs-track-release-detection.md`,

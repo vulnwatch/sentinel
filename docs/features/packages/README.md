@@ -52,6 +52,9 @@ maintainer.md                            Maintainer operations (pending fixes, i
 - `git-track-release-detection.md` owns the `GitTrackPullRequest` entity, its
   endpoint, and the only detector of Git tracks: it reconciles pull requests,
   delivery, and affectedness from one source.
+- `ibs-product-release-detection.md` reads the Product repositories under
+  `../integrations/product-repository-downloads.md`, which owns their
+  download, integrity, and document rules.
 - `package-maintainership.md` owns SMELT-backed acquisition and the additive
   `TicketPackageMaintainer` relation used by confidential visibility and the
   maintainer workbench.

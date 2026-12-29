@@ -1,14 +1,16 @@
 # Integrations
 
-Technical boundaries for authoritative IBS REST evidence, RabbitMQ wake-up
-delivery, and the SUSE Bugzilla needinfo count.
+Technical boundaries for authoritative IBS REST evidence, anonymous Product
+repository downloads, RabbitMQ wake-up delivery, and the SUSE Bugzilla
+needinfo count.
 
 ## Specs
 
 ```
-ibs-integration.md            IBS REST source/request evidence and anonymous Product repository downloads
-ibs-rabbitmq-integration.md   Standalone IBS RabbitMQ wake-up consumer, heartbeat, status API
-bugzilla-needinfo-count.md    Count of open Bugzilla needinfo requests to the security team
+ibs-integration.md                IBS REST source/request evidence and anonymous Product repository downloads
+product-repository-downloads.md   Download, integrity, and document rules of published Product RPM repositories
+ibs-rabbitmq-integration.md       Standalone IBS RabbitMQ wake-up consumer, heartbeat, status API
+bugzilla-needinfo-count.md        Count of open Bugzilla needinfo requests to the security team
 ```
 
 ## Relationships
@@ -18,6 +20,11 @@ bugzilla-needinfo-count.md    Count of open Bugzilla needinfo requests to the se
   track release and GA evidence of Product release detection, plus the
   separate anonymous Product repository download boundary used by Product
   release detection. Package maintainership is consumed from SMELT, not IBS.
+- `product-repository-downloads.md` defines how a published Product RPM
+  repository is addressed and read: the download origin, the request and
+  redirect rules, integrity, resource, and XML safety, and the `updateinfo`
+  and `primary` documents. Its consumers, Product release detection in
+  `packages/`, decide which repositories they read and what a result means.
 - `ibs-rabbitmq-integration.md` defines the standalone event consumer that uses
   package and request events only to accelerate the polling-owned track release
   and submission reconciliation workflows. It also owns the ephemeral
@@ -27,5 +34,5 @@ bugzilla-needinfo-count.md    Count of open Bugzilla needinfo requests to the se
   briefly in Redis. It stores nothing in PostgreSQL and relates to no Ticket;
   the links between CVEs and their public bugs belong to
   `tickets/cve-sync-bugzilla.md`.
-- The two IBS specs are pure infrastructure — business logic lives in
-  `packages/` and `tickets/` specs that consume these layers.
+- The IBS and repository-download specs are pure infrastructure — business
+  logic lives in `packages/` and `tickets/` specs that consume these layers.

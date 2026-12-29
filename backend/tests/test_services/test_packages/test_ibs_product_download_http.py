@@ -1,10 +1,11 @@
 """Tests for one repository examination of the IBS Product download boundary.
 
-Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Download Origin and Repository Paths: anonymous requests; HTTP and Redirect
-Contract; Repomd Contract with Checksums; Resource and XML Safety; Snapshot
-Consistency; the failure rows of Repository Traversal; Fetcher: Request
-Delay), docs/features/
+Contract under test: docs/features/integrations/product-repository-downloads.md
+(Download Origin: anonymous requests; HTTP and Redirect Contract; Repomd
+Contract with Checksums; Resource and XML Safety; Snapshot Consistency;
+Examination Outcomes), docs/features/packages/ibs-product-release-detection.md
+(the failure rows of Repository Traversal; Fetcher: Request Delay),
+docs/features/
 integrations/ibs-integration.md (Origins and Authentication, Business Rule 1,
 Security), docs/features/platform/networking.md (Transport-Level Retry before
 classification; HTTP Response Compression; Redirect Policy, IBS

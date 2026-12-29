@@ -1,11 +1,13 @@
 """Tests for the incremental pool `primary.xml` parser.
 
-Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Product GA Evidence > Pool Examination, Document: the `metadata` root in
-the `common` namespace, one `arch` per entry, source entries not consumed,
-one `format` with one `rpm:sourcerpm` holding a source RPM file name per
-binary entry, a violation failing the whole pool; the pool primary rows of
-Resource and XML Safety; DTD/entity rejection and parser finalization),
+Contract under test: docs/features/integrations/product-repository-downloads.md
+(Primary Document: the `metadata` root in the `common` namespace, one
+`arch` per entry, source entries not consumed, one `format` with one
+`rpm:sourcerpm` holding a source RPM file name per binary entry, a
+violation failing the whole examination; the primary rows of Resource and
+XML Safety; DTD/entity rejection and parser finalization),
+docs/features/packages/ibs-product-release-detection.md (Product GA
+Evidence > Pool Examination: a failed examination fails the pool),
 the interning decision D6 of the tracking issue, and docs/conventions.md
 (External String Admissibility: an inadmissible character is an XML
 failure). Documents are synthetic, in the live shape of

@@ -3,10 +3,11 @@
 Contract under test: docs/features/packages/ibs-product-release-detection.md
 (Product GA Evidence > Pool Repositories, Pool Examination, Pool Builds:
 order and once-per-invocation reuse of complete and failed examinations;
-Download Origin and Repository Paths: anonymous requests; HTTP and Redirect
-Contract; Repomd Contract with Checksums; Resource and XML Safety with the
-pool primary limits; Snapshot Consistency; Reuse and Cost; Reconciliation
-Boundary: no cross-invocation state; Fetcher: Request Delay), the decisions
+Reuse and Cost; Reconciliation Boundary: no cross-invocation state; Fetcher:
+Request Delay), docs/features/integrations/product-repository-downloads.md
+(Download Origin: anonymous requests; HTTP and Redirect Contract; Repomd
+Contract with Checksums; Resource and XML Safety with the primary limits;
+Snapshot Consistency), the decisions
 D6 (interning) and D7/D8 (failure reporting and order) of the tracking
 issue, docs/features/platform/networking.md (HTTP Response Compression;
 Redirect Policy, IBS Product-repodata exception), and

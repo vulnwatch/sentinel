@@ -1,6 +1,6 @@
 """Tests for the shared incremental XML parsing safety boundary.
 
-Contract under test: docs/features/packages/ibs-product-release-detection.md
+Contract under test: docs/features/integrations/product-repository-downloads.md
 (Resource and XML Safety: incremental parsing, rejected DTDs and entity
 declarations, only predefined character entities, no resolver, depth and
 element counts enforced while parsing, and finalization of the complete

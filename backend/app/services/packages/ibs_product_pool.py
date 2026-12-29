@@ -8,14 +8,15 @@ Redis, or filesystem access:
   (`qualify_pool_name()`), their `/product` roots, and their order
   (`pool_order()`: current tier, then the historical names not already
   current, each in the order of Repository Traversal);
-- Pool Examination: anonymous requests (Download Origin and Repository
-  Paths), the HTTP and Redirect Contract with its one permitted redirect
-  of the primary artifact, the Repomd Contract applied to the `primary`
-  entry, Checksums, Resource and XML Safety with the pool primary limits,
-  Snapshot Consistency over the primary identity tuple, and the document
-  contract (`ibs_primary`). HTTP 404 for `repomd.xml`, and a primary
-  location that does not end with `.gz`, are complete pools that ship
-  nothing, the latter without an artifact request;
+- Pool Examination, under the rules of
+  docs/features/integrations/product-repository-downloads.md: anonymous
+  requests (Download Origin), the HTTP and Redirect Contract with its one
+  permitted redirect of the primary artifact, the Repomd Contract applied
+  to the `primary` entry, Checksums, Resource and XML Safety with the
+  primary limits, Snapshot Consistency over the primary identity tuple,
+  and the Primary Document (`ibs_primary`). HTTP 404 for `repomd.xml`,
+  and a primary location that does not end with `.gz`, are complete pools
+  that ship nothing, the latter without an artifact request;
 - Pool Builds and Reuse and Cost: each pool is examined at most once per
   invocation; a complete or failed result is reused and never repeated;
 - Fetcher: Request Delay: every request, a redirect and a consistency

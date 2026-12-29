@@ -1,10 +1,13 @@
 """Tests for the incremental `updateinfo.xml` validation and matching.
 
 Contract under test: docs/features/packages/ibs-product-release-detection.md
-(Source Authority conditions 2-6; Updateinfo and Advisory Validation with
-Issued time; Exact Source-Package Match; the updateinfo rows of Resource
-and XML Safety; Testing Requirements for advisory shapes, issued seconds,
-source entries, and matching) and docs/conventions.md (External String
+(Source Authority conditions 2-6; Advisory Validation with Issued time;
+Exact Source-Package Match; Testing Requirements for advisory selection and
+matching), docs/features/integrations/product-repository-downloads.md
+(Updateinfo Document with Issued time and Source package entries; the
+updateinfo rows of Resource and XML Safety; Testing Requirements for
+advisory shapes, issued seconds, and source entries), and
+docs/conventions.md (External String
 Admissibility: an inadmissible character in a consumed updateinfo string
 is an XML failure of the whole document, so no advisory is returned).
 

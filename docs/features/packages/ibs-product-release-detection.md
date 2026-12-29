@@ -73,8 +73,9 @@ it in a way that none of the four kinds observes
 
 The advisory evidence uses the `ProductRepository` associations retained by
 the Product catalog and the RPM `repomd.xml` and `updateinfo.xml.gz` resources
-they identify; [Advisory Attribution](#advisory-attribution) also uses the
-authenticated IBS API. The track and GA evidence use the authenticated IBS API
+they identify, read under `../integrations/product-repository-downloads.md`;
+[Advisory Attribution](#advisory-attribution) also uses the authenticated IBS
+API. The track and GA evidence use the authenticated IBS API
 operations of [Track Release Evidence](#track-release-evidence) and the same
 `ProductRepository` associations; the Product GA evidence also uses the RPM
 `repomd.xml` and `primary.xml.gz` resources of the Product's pool repositories
@@ -86,8 +87,9 @@ that still contains the authoritative advisory.
 An advisory release candidate is authoritative only when all of these
 conditions hold:
 
-1. the repository and metadata snapshot pass every path, HTTP, integrity,
-   resource, gzip, and XML validation in this specification;
+1. the repository examination is complete: the repository and metadata
+   snapshot pass every path, HTTP, integrity, resource, gzip, and XML
+   validation of `../integrations/product-repository-downloads.md`;
 2. the advisory has exact, case-sensitive `type="security"` and
    `status="stable"` values;
 3. it has a valid advisory ID and issued time;
@@ -103,32 +105,14 @@ The presence of a CVE reference alone is insufficient. Recommended, optional,
 feature, and other non-security advisories do not establish release. Retracted
 or otherwise non-stable advisories do not establish a new release.
 
-## Download Origin and Repository Paths
+## Repository Paths
 
-### `IBS_DOWNLOAD_BASE_URL`
-
-`IBS_DOWNLOAD_BASE_URL` is the configurable Product-repository front door. Its
-default is `https://download.suse.de/ibs`. At application startup, Sentinel
-parses and validates the value and refuses to start with an error naming the
-setting unless all of the following hold:
-
-- it is an absolute HTTPS URL with a non-empty hostname;
-- it contains no user information, query, or fragment;
-- its path is absolute, contains no empty, `.` or `..` segment, percent-encoded
-  value, backslash, or control character, and may have at most one trailing
-  slash; and
-- every path segment is non-empty after removing that optional trailing slash.
-
-A non-default port is permitted for an explicitly configured deployment. The
-validated base is canonicalized by removing its trailing slash, if present.
-Repository requests use the combined TLS trust store from `networking.md`.
-
-Product-repository downloads are anonymous. The detector never sends
-`IBS_USERNAME`, `IBS_SSH_PRIVATE_KEY`, a signature derived from it, an IBS API
-session cookie, an `Authorization` header, or another credential to the
-configured base or to a redirect target. Advisory Attribution and the track
-and GA evidence use a separate `IBSClient` instance, which authenticates only
-to the `IBS_API_URL` origin (`../integrations/ibs-integration.md`, Origins and
+Every repository request of the detector follows
+`../integrations/product-repository-downloads.md` (Download Origin): the
+validated `IBS_DOWNLOAD_BASE_URL`, anonymous requests, the repository root,
+and the artifact location. Advisory Attribution and the track and GA evidence
+use a separate `IBSClient` instance, which authenticates only to the
+`IBS_API_URL` origin (`../integrations/ibs-integration.md`, Origins and
 Authentication); the download client and the IBS API client share no
 credential, cookie, or connection.
 
@@ -151,24 +135,11 @@ Debian/Ubuntu targets are not candidates. An excluded or invalid repository
 name is not requested. A `SUSE:Products:*` name is instead a candidate pool
 repository of the Product GA evidence ([Pool Repositories](#pool-repositories)).
 
-For a qualified name, replace each colon separator with `/`, append the result
-and `/update` to the validated base, and append
-`/repodata/repomd.xml` for the metadata request. Construction is from validated
-segments; it never interpolates a raw URL, absolute path, query, or fragment.
-
-### Artifact location
-
-The `repomd.xml` updateinfo `location/@href` must be a relative path with these
-properties:
-
-- it begins with `repodata/` and contains at least one following segment;
-- every segment is non-empty, is neither `.` nor `..`, and matches
-  `[A-Za-z0-9._+-]+`;
-- it contains no scheme, authority, leading slash, backslash, percent escape,
-  query, fragment, control character, or duplicate separator; and
-- resolving it against the repository root remains below that exact root.
-
-Absolute URLs and normalized alternatives are rejected rather than repaired.
+For a qualified name, the repository root is the validated base followed by
+the colon-separated segments of the name, each colon replaced with `/`, and
+`/update`, for example
+`{base}/SUSE/Updates/SLE-Module-Basesystem/15-SP7/x86_64/update`. Its
+examination reads the `updateinfo` data type.
 
 ## Repository Traversal
 
@@ -199,7 +170,9 @@ Product/package-occurrence grain, not per architecture. Stop traversal only for
 that occurrence. In the first repository that matches it, inspect every valid
 authoritative advisory before selecting the timestamp.
 
-Repository outcomes affect traversal as follows:
+The outcomes of a repository examination
+(`../integrations/product-repository-downloads.md`, Examination Outcomes)
+affect traversal as follows:
 
 | Outcome | Occurrence behavior |
 |---|---|
@@ -207,7 +180,7 @@ Repository outcomes affect traversal as follows:
 | Valid `repomd.xml` with no updateinfo entry | Repository is a successful non-match; continue |
 | Valid updateinfo snapshot with no matching authoritative advisory | Continue |
 | Valid match | Complete this occurrence with advisory evidence and stop its traversal |
-| Transport failure, timeout, 403, other non-success response, unsafe redirect/path, malformed metadata, integrity failure, resource-limit failure, gzip failure, or XML failure | Mark the occurrence incomplete; do not treat a lower-priority repository as definitive, and do not evaluate its IBS evidence |
+| Failed examination, whatever its failure category | Mark the occurrence incomplete; do not treat a lower-priority repository as definitive, and do not evaluate its IBS evidence |
 
 When every current and historical repository completes without a match, the
 advisory evidence of the occurrence is a complete no-match and the occurrence
@@ -234,236 +207,53 @@ recorded release evidence is irreversible. It is observable through occurrence
 failures and `FetcherRun` history; there is no timeout-based downgrade,
 operator override, or persisted failure counter.
 
-## HTTP and Redirect Contract
+## Repository Examination
 
-Requests use `Accept-Encoding: identity` so HTTP content coding cannot hide the
-bounded repository representation. A response that nevertheless declares a
-content coding, as `networking.md` (HTTP Response Compression) defines one,
-fails the repository as a content-type failure before its body is read. A
-`repomd.xml` response must have base media
-type `application/xml` or `text/xml`. An updateinfo or pool primary artifact
-must have base media type `application/gzip` or `application/x-gzip` and gzip
-magic bytes. Media-type parameters are permitted and ignored after syntactic
-validation, which takes time linear in the header length. A compatible media
-type never substitutes for structural, checksum, or size validation.
+Each update repository is examined once per invocation for the `updateinfo`
+data type under `../integrations/product-repository-downloads.md`, with the
+updateinfo limits.
 
-The shared no-redirect default remains in force. The detector may manually
-accept at most one redirect for the updateinfo artifact, or for the primary
-artifact of a pool repository, only when all of these conditions hold:
+## Advisory Validation
 
-- the original request was constructed from the validated configured HTTPS
-  base;
-- the response has exact status 302 with a valid absolute `Location`;
-- the target scheme is HTTPS and the exact hostname is `dist.suse.de`;
-- the target has no explicit port;
-- the target has no user information, query, or fragment;
-- the complete target path is byte-for-byte identical to the expected source
-  request path; and
-- the target path independently passes the path-safety rules above.
-
-Any redirect of `repomd.xml`, any other 3xx status or target, a second
-redirect, an HTTP downgrade, a port or path change, a malformed location, or
-path traversal fails the repository. Generic automatic redirect following is
-not compliant with this contract. No credential is sent or forwarded on either
-request.
-
-## Repomd Contract
-
-`repomd.xml` must be a complete XML document with root local name `repomd` in
-the exact namespace `http://linux.duke.edu/metadata/repo`. Sentinel consumes
-only `data` children in that namespace whose exact `type` is `updateinfo`.
-
-- Zero updateinfo entries is a valid repository non-match.
-- Exactly one entry supplies the artifact.
-- More than one updateinfo entry is ambiguous and fails the repository.
-
-The selected entry must contain exactly one each of `location`, `checksum`,
-`open-checksum`, `size`, `open-size`, and `timestamp` in the repomd namespace.
-The checksum elements each require one supported `type` and a lowercase or
-uppercase hexadecimal value of the exact algorithm length. Size and timestamp
-values are canonical unsigned decimal integers with no sign, fraction, or
-whitespace. Sizes must satisfy the resource limits below, and the location must
-satisfy the artifact-location contract. Missing, duplicate, empty, malformed,
-unknown, or conflicting consumed fields fail the repository. Unknown
-non-consumed elements or attributes do not change the result.
-
-### Checksums
-
-The accepted checksum names are:
-
-| Repomd name | Algorithm | Use |
-|---|---|---|
-| `sha256` | SHA-256 | Normal current repositories |
-| `sha` | SHA-1 | Verified reachable legacy repositories only |
-
-MD5, missing or unknown algorithm names, malformed hexadecimal values, and
-conflicting duplicates are rejected. Both compressed and open checksums are
-required and must match the complete actual compressed and decompressed bytes.
-SHA-1 here is a transfer/snapshot consistency check under authenticated TLS; it
-is not treated as collision-resistant artifact authenticity.
-
-## Resource and XML Safety
-
-The following limits are fixed engineering constants, not environment variables
-or fetcher settings:
-
-| Resource | Limit |
-|---|---:|
-| `repomd.xml` transfer | 64 KiB |
-| `repomd.xml` XML depth | 16 |
-| `repomd.xml` total elements | 10,000 |
-| Compressed updateinfo | 32 MiB |
-| Open updateinfo | 256 MiB |
-| Compression ratio | 100:1 |
-| Updateinfo XML depth | 32 |
-| Updateinfo total elements | 1,000,000 |
-| Updateinfo `update` elements | 50,000 |
-| Updateinfo `package` elements | 500,000 |
-| Compressed pool primary | 32 MiB |
-| Open pool primary | 256 MiB |
-| Pool primary XML depth | 16 |
-| Pool primary total elements | 2,000,000 |
-| Pool primary `package` elements | 100,000 |
-
-For either response, one non-negative decimal `Content-Length` is accepted when
-present. Duplicate, signed, non-decimal, or conflicting values fail the
-repository. Reject before body consumption if the value exceeds the applicable
-transfer limit or, for updateinfo, disagrees with the repomd compressed size.
-When it is absent, stream the body and abort on the first byte over the limit.
-After reading, actual bytes must equal `Content-Length` when present. The
-updateinfo compressed and open byte counts must also equal the respective
-repomd declarations.
-
-Before decompression, reject a declared open size over 256 MiB, a compressed
-size over 32 MiB, or a declared open-to-compressed ratio over 100:1. Enforce the
-same absolute and ratio limits incrementally while decompressing. A zero-byte
-compressed artifact is invalid.
-
-The updateinfo representation must contain exactly one complete gzip member
-with a valid header, trailer, CRC, and ISIZE. Decompression must reach end of
-stream and consume all compressed bytes. Concatenated members and any trailing
-data, including zero padding, fail the repository. Truncation or an interrupted
-stream never yields candidates.
-
-Both XML documents are parsed incrementally. DTDs and entity declarations are
-rejected; only predefined XML character entities are accepted. No external
-entity, schema, XInclude, XSLT, file, or network resolver is installed. Depth
-and element counts are enforced while parsing, and the parser must finalize the
-complete document. An overflow, malformed document, unsupported construct, or
-partial parse is a repository data failure, never a successful non-match.
-
-The pool primary limits apply to the primary artifact of a pool repository
-([Pool Examination](#pool-examination)), with the same 100:1 compression
-ratio. They exceed the largest gzip primary measured on 2026-12-16 (External
-Contract Verification Status) about tenfold in size and fivefold in elements.
-
-## Snapshot Consistency
-
-One repository examination uses this bounded consistency protocol:
-
-1. Fetch and validate `repomd.xml` as R1.
-2. Fetch, decompress, checksum, and completely parse the exact updateinfo
-   artifact declared by R1.
-3. Fetch and validate `repomd.xml` again as R2 before applying any mutation.
-4. Accept candidates only when R1 and R2 have the same updateinfo identity
-   tuple: location, compressed checksum name/value, open checksum name/value,
-   compressed size, open size, and timestamp.
-5. If the tuple changed or disappeared, discard all candidates and restart the
-   repository once using R2 as the new first metadata snapshot.
-6. If the tuple changes or disappears again, mark the repository incomplete for
-   this invocation.
-
-Changes to unrelated repodata entries do not invalidate the updateinfo
-snapshot. A consistency restart is the only permitted second artifact
-download for that repository in one invocation.
-
-## Updateinfo and Advisory Validation
-
-The decompressed document must have root local name `updates` and no namespace.
-An `update` element is an advisory. Sentinel permits unknown non-consumed
-elements and attributes but applies the following contract to every advisory
-considered for a mutation:
-
-- `status` and `type` attributes are required non-empty strings;
-- exactly one non-empty `id` child is required. The ID must be 1-255 ASCII
-  characters, start with an alphanumeric character, contain only
-  alphanumerics, `.`, `_`, `:`, `+`, or `-`, and contain no whitespace or
-  control character;
-- exactly one `issued` child with one non-empty `date` attribute is required;
-- exactly one `references` child and one `pkglist` child are required;
-- `references` must contain at least one `reference`, and every `reference`
-  requires non-empty `type` and `id` attributes;
-- `pkglist` must contain at least one `collection`, and the combined collection
-  must contain at least one `package`; and
-- source entries follow the exact contract below.
-
-A malformed advisory is ignored as a whole without invalidating structurally
-valid sibling advisories. A malformed XML document or a document-level resource
-violation still fails the complete repository.
-
-Exact duplicate references and package entries collapse before matching. An
-advisory ID repeated with identical consumed content collapses to one advisory.
-If variants with one ID disagree in any consumed status, type, issued,
-reference, or package content, every variant under that ID is invalid. Duplicate
-evidence never multiplies mutations or metrics.
+The advisories considered for a mutation are the `update` elements with exact
+`type="security"` and `status="stable"` (Source Authority, condition 2). The
+advisory contract of `../integrations/product-repository-downloads.md`
+(Updateinfo Document) applies to each of them; a malformed one is ignored and
+counted ([Irreversibility, Audit, and
+Observability](#irreversibility-audit-and-observability),
+`ibs_product_release_advisories_ignored`). Duplicate evidence never multiplies
+mutations or metrics.
 
 ### Issued time
 
-`issued/@date` is canonical unsigned decimal Unix seconds: ASCII digits only,
-with no sign, fraction, whitespace, timezone text, or fixed digit-count
-assumption. It must be non-negative, representable as a UTC datetime, and no
-later than the updateinfo `timestamp` from the accepted repomd snapshot.
-Malformed or out-of-range issued time invalidates that advisory only.
-
-For one occurrence in the first successfully matching repository, select the
-earliest issued time among all matching authoritative advisories; for a
-multi-track occurrence, only an attributed advisory matches. If more than one
-advisory has that time, use the lexically smallest advisory ID as the audit
-context. The selected value is deterministic within the accepted repository
-snapshot. It is not claimed to be the globally earliest publication across
-repositories not scanned after the occurrence matched.
+The issued time of an advisory is its validated `issued/@date`
+(`../integrations/product-repository-downloads.md`, Updateinfo Document,
+Issued time). For one occurrence in the first successfully matching
+repository, select the earliest issued time among all matching authoritative
+advisories; for a multi-track occurrence, only an attributed advisory matches.
+If more than one advisory has that time, use the lexically smallest advisory
+ID as the audit context. The selected value is deterministic within the
+accepted repository snapshot. It is not claimed to be the globally earliest
+publication across repositories not scanned after the occurrence matched.
 
 ## Exact Source-Package Match
 
-Only advisory `package` entries whose exact `arch` is `src` or `nosrc` can
-establish source-package identity. Binary entries are not joined through
-`primary.xml` and do not participate in matching.
+Only the source entries of an advisory, those whose exact `arch` is `src` or
+`nosrc` (`../integrations/product-repository-downloads.md`, Source package
+entries), can establish source-package identity. Binary entries are not joined
+through `primary.xml` and do not participate in matching. An advisory that a
+source entry invalidates produces no mutation.
 
-Each source entry requires non-empty `name`, `epoch`, `version`, `release`,
-`arch`, and `src` attributes. `epoch` must be canonical unsigned decimal. The
-other identity values must be ASCII, contain no whitespace or control
-characters, and contain no `/`, `\\`, `%`, `?`, or `#`. `name` must also match
-`[A-Za-z0-9][A-Za-z0-9._+-]{0,254}` so it fits the persisted package identity.
-
-After those checks, the exact `src` value must be:
-
-```text
-src/{name}-{version}-{release}.src.rpm
-```
-
-for `arch="src"`, or:
-
-```text
-nosrc/{name}-{version}-{release}.nosrc.rpm
-```
-
-for `arch="nosrc"`. No leading slash, extra segment, encoding, normalized
-alternative, or filename parsing fallback is accepted. Cross-validating the
-separate attributes with the conventional path avoids ambiguous parsing when
-names, versions, or releases contain hyphens.
-
-After validation, `package/@name` is the source package identity. Compare it by
-exact, case-sensitive equality with the occurrence's
-`TicketPackage.package_name`. Missing, malformed, path-unsafe, unsupported, or
-ambiguous source metadata invalidates that advisory and produces no mutation.
+Compare the validated `package/@name` of a source entry by exact,
+case-sensitive equality with the occurrence's `TicketPackage.package_name`.
 
 One advisory may match multiple represented source-package occurrences, and
 each is evaluated independently. Several source entries of one source name are
 one source-name match; [Advisory Attribution](#advisory-attribution) compares
-the file name of each of them. Title matching, binary-prefix matching,
-longest-name selection, and `primary.xml` fallback are not used. The contract
-intentionally prefers a visible, retryable false negative over an irreversible
-false-positive release mutation.
+the source RPM file name of each of them. Title matching, binary-prefix
+matching, longest-name selection, and `primary.xml` fallback are not used. The
+contract intentionally prefers a visible, retryable false negative over an
+irreversible false-positive release mutation.
 
 ## Advisory Attribution
 
@@ -487,7 +277,8 @@ version to release, and an advisory of an earlier codestream is still the fix
 that the Product received (Accepted Limitations, Moved package).
 
 Each source entry of an advisory whose `name` is the package has a **source RPM
-file name**: its validated `src` value without the `src/` or `nosrc/` prefix. A
+file name**: its validated `src` value without the `src/` or `nosrc/` prefix
+(`../integrations/product-repository-downloads.md`, Source package entries). A
 candidate advisory is **attributed** to the codestream `C` of the occurrence's
 track when at least one of these file names is, by exact, case-sensitive
 equality, one of the source RPMs of the release revisions of the package in `C`
@@ -754,8 +545,8 @@ historical `ProductRepository` associations of its Product whose exact
 construction](#repository-qualification-and-url-construction): every segment
 is valid, the terminal segment is not `debug` or `src`, and no segment
 identifies a Debian or Ubuntu target. For a qualified pool name, replace each
-colon separator with `/`, append the result and `/product` to the validated
-base, and append `/repodata/repomd.xml` for the metadata request; for example
+colon separator with `/`, and append the result and `/product` to the
+validated base to form the repository root; for example
 `SUSE:Products:SLE-Module-Basesystem:15-SP7:x86_64` has the root
 `{base}/SUSE/Products/SLE-Module-Basesystem/15-SP7/x86_64/product`.
 Construction is from validated segments, as for update repositories. A
@@ -763,46 +554,25 @@ Product without a qualified pool name has no pool repository.
 
 #### Pool Examination
 
-One pool examination applies the contracts of the advisory evidence, with
-these differences:
+One pool examination reads the `primary` data type of the pool under
+`../integrations/product-repository-downloads.md`, with these consumer rules:
 
-- **Metadata.** The [Repomd Contract](#repomd-contract) applies to the `data`
-  entry whose exact `type` is `primary` instead of `updateinfo`. HTTP 404 for
-  `repomd.xml` is a complete pool that ships nothing. A valid `repomd.xml`
-  without a `primary` entry, or with more than one, fails the pool. When the
-  `primary` entry has exactly one `location` whose `href` passes [Artifact
-  location](#artifact-location) and does not end with `.gz`, for example a
+- **Metadata.** HTTP 404 for `repomd.xml` is a complete pool that ships
+  nothing. A valid `repomd.xml` without a `primary` entry fails the pool as an
+  XML structure failure, as one with more than one does. When the `primary`
+  entry has exactly one `location` whose `href` passes the Artifact location
+  rule of that specification and does not end with `.gz`, for example a
   zstd-compressed `primary.xml.zst`, the pool is also complete and ships
   nothing: its primary artifact is not requested, and the other fields of the
   entry are not validated.
-- **Artifact.** The primary artifact follows [Artifact
-  location](#artifact-location), the [HTTP and Redirect
-  Contract](#http-and-redirect-contract), including its one permitted
-  redirect, [Checksums](#checksums), and every rule of [Resource and XML
-  Safety](#resource-and-xml-safety) for the updateinfo artifact: the
-  `Content-Length`, declared and actual compressed and open sizes, ratio,
-  gzip media-type, magic, and single-member rules.
-- **Limits.** The primary rows of [Resource and XML
-  Safety](#resource-and-xml-safety) apply instead of the updateinfo rows.
-- **Snapshot.** [Snapshot Consistency](#snapshot-consistency) compares the
-  identity tuple of the `primary` entry.
-- **Document.** The decompressed document must have root local name
-  `metadata` in the exact namespace `http://linux.duke.edu/metadata/common`
-  (`common` below). Each of its `package` children in `common` has exactly one
-  `arch` child in `common`. When the `arch` text is `src` or `nosrc`, the
-  entry is a source package and is not consumed. Otherwise the entry has
-  exactly one `format` child in `common`, which has exactly one `sourcerpm`
-  child in the namespace `http://linux.duke.edu/metadata/rpm`, whose text is a
-  **source RPM file name**: 1 to 255 ASCII characters matching
-  `[A-Za-z0-9][A-Za-z0-9._+~^-]*\.(src|nosrc)\.rpm`. Unknown non-consumed
-  elements and attributes do not change the result.
+- **Artifact.** Otherwise the primary artifact is read with the primary
+  limits.
 
-A violation of any rule fails the complete pool; no entry is skipped, because
-a skipped entry could hide the build that the Product shipped. A complete
-examination yields the set of source RPM file names that the pool ships, the
-**pool contents**. Pool contents are reused within one invocation by exact
-repository identity, for every occurrence and track source, as repository
-results are (Reconciliation Boundary).
+A failed examination fails the complete pool. A complete examination yields
+the set of source RPM file names that the pool ships, the **pool contents**. Pool
+contents are reused within one invocation by exact repository identity, for
+every occurrence and track source, as repository results are (Reconciliation
+Boundary).
 
 #### Pool Builds
 
@@ -1128,18 +898,18 @@ Operational logging is structured and bounded:
 | `ibs_product_release_occurrence_stale` | WARNING | At most once per selected occurrence per invocation whose local transaction found the Ticket non-operable or the selected scope changed; `ticket_package_product_id`, `ticket_id`, `reason_category` |
 | `ibs_product_release_run_completed` | INFO | Once per periodic invocation, including an empty run, and once per catch-up invocation that selects at least one occurrence; selected, updated, no-match/no-op, and failed occurrence counts |
 
-`reason_category` is a bounded internal value. It distinguishes at least
-transport, timeout, HTTP status, redirect, unsafe path, content type, size,
-checksum, gzip, XML structure, resource limit, snapshot changed, malformed
-advisory, IBS credentials not configured, IBS authentication, IBS response
-data, incomplete IBS evidence, a track source outside the `SUSE:` namespace
-(`outside_suse_namespace`) or with an invalid identity (`invalid_identity`),
-scope changed, Ticket not operable, and database/audit failure. Logs never
-include raw response bodies, XML text, advisory titles, unsafe source values,
-URLs containing configuration, credentials, request creators or other actor
-data, or personal identifiers. Advisory IDs, release request numbers, and GA
-projects are included only in the service-owned audit event after full
-validation.
+`reason_category` is a bounded internal value. It distinguishes at least every
+failure category of a repository examination
+(`../integrations/product-repository-downloads.md`, Examination Outcomes),
+malformed advisory, IBS credentials not configured, IBS authentication, IBS
+response data, incomplete IBS evidence, a track source outside the `SUSE:`
+namespace (`outside_suse_namespace`) or with an invalid identity
+(`invalid_identity`), scope changed, Ticket not operable, and database/audit
+failure. Logs never include raw response bodies, XML text, advisory titles,
+unsafe source values, URLs containing configuration, credentials, request
+creators or other actor data, or personal identifiers. Advisory IDs, release
+request numbers, and GA projects are included only in the service-owned audit
+event after full validation.
 
 ## Fetcher: `detect_ibs_product_releases`
 
@@ -1317,7 +1087,9 @@ produce `failure`, and no failures produce `success`, including an empty run.
 
 ## Testing Requirements
 
-Implementation tests must cover:
+Implementation tests must cover the Testing Requirements of
+`../integrations/product-repository-downloads.md` for the update and pool
+repository examinations, and:
 
 - exact active-Ticket, Ticket-CVE, without-release-evidence, and IBS-workflow
   selection, including excluded, EOL, ineligible, and final-track occurrences;
@@ -1348,25 +1120,13 @@ Implementation tests must cover:
   records the earlier codestream's advisory without an IBS request;
 - 404, no-updateinfo, no-match, 403, transport, timeout, and lower-priority
   suppression after an incomplete higher-priority repository;
-- base URL, repository name, artifact path, and the exact one-redirect policy,
-  including credential absence on every request;
-- repomd namespace/cardinality, checksum algorithms, declared and actual sizes,
-  R1/R2 equality, one restart, and repeated snapshot change;
-- every resource ceiling, `Content-Length` shape, declared content coding,
-  media type, magic, gzip CRC, truncation, concatenated members, trailing
-  bytes, ratio overflow, DTD/entity, depth/count overflow, parser
-  finalization, and interrupted body;
-- a long media-type header that cannot match, rejected in time linear in its
-  length;
-- stable security, non-security with CVE, retracted, malformed, empty-package,
-  duplicate-ID, conflicting-ID, duplicate-reference, and duplicate-package
+- repository name qualification and the update repository root;
+- stable security, non-security with CVE, retracted, and malformed
   advisories;
-- canonical issued seconds, epoch boundary, out-of-range and post-metadata
-  values, multiple matching advisories, equal-time ID tiebreaking, and UTC
+- multiple matching advisories, equal-time ID tiebreaking, and UTC
   persistence;
-- exact `src` and `nosrc` entry paths with hyphenated names, multiple NVRs,
-  binary-entry exclusion, malformed attributes, path traversal, and exact
-  case-sensitive package matching;
+- multiple NVRs, binary-entry exclusion, and exact case-sensitive package
+  matching;
 - the track source: a codestream outside the `SUSE:` namespace and an invalid
   identity failing without an IBS request, a package inherited through the
   project link (GA only when the origin is the GA project), a current state
@@ -1401,11 +1161,9 @@ Implementation tests must cover:
 - the pool examination: repomd 404 as a pool that ships nothing, a repomd
   without or with several `primary` entries, a `primary` location that does
   not end with `.gz`, such as zstd, as a pool that ships nothing without an
-  artifact request, the redirect, checksum, size, gzip, snapshot, and resource
-  rules with the pool primary limits, the `metadata` namespace, source and
-  binary entries, a missing, duplicate, empty, or malformed `sourcerpm`, a
-  failed pool before the stopping point failing the occurrence while a failed
-  pool after it does not, and one examination and one repository-level log per
+  artifact request, a failed examination failing the pool, a failed pool
+  before the stopping point failing the occurrence while a failed pool after
+  it does not, and one examination and one repository-level log per
   failed pool and invocation, without a track-source-level log;
 - pool builds: exact whole-name matching of source RPM file names, the first
   matching pool in traversal order deciding `G`, a pool that ships only the
@@ -1469,38 +1227,20 @@ the IBS project metadata, source info, source history, historical issue sets,
 release request collections, and build-result source packages of the track
 evidence, and of the `repomd.xml` and primary artifacts of pool repositories
 (see External Contract Verification Status for re-verification). Hostile
-malformed upstream payloads, and any specified failure shape that no live
-fixture represents, are exercised through synthetic fixtures.
+malformed IBS API payloads, and any specified failure shape of the IBS
+evidence that no live fixture represents, are exercised through synthetic
+fixtures; `../integrations/product-repository-downloads.md` (Testing
+Requirements) does the same for repository documents.
 
 ## External Contract Verification Status
 
-Sanitized read-only verification on 2026-09-03 covered current, historical,
-suffixless, architecture-specific, module, LTSS, ESPOS, extended-security,
-debug/source, Debian/Ubuntu, missing, and no-updateinfo repository families.
-Across representative updateinfo documents, verification observed stable and
-retracted security advisories, non-security advisories containing CVEs,
-duplicate CVEs across advisories, `src` and `nosrc` source entries, multiple
-source packages in one advisory, unsigned Unix issued seconds, and both current
-SHA-256 and reachable legacy SHA-1 repomd checksums.
-
-Representative live HTTP responses established anonymous access, direct
-`repomd.xml` retrieval as `application/xml`, `updateinfo.xml.gz` as
-`application/x-gzip`, and a single same-path HTTP 302 from
-`download.suse.de` to `dist.suse.de`. Downloaded compressed/open bytes matched
-repomd sizes and checksums. Measured samples remained within the fixed limits
-above; the largest measured updateinfo was 4,817,145 compressed bytes,
-37,369,379 open bytes, depth 6, 221,719 total elements, 2,697 advisories, and
-75,558 package entries.
-
-A broader sanitized read-only sample on 2026-10-12 confirmed these shapes and
-observed further ones that the contract above already classifies: an
-anonymous HTTP 403 for some Red Hat-derived repository metadata; Red
-Hat-derived updateinfo artifacts redirected to `dist.suse.de` with a
-different path, or containing only advisories with `status="final"`; legacy
-repositories whose updateinfo entry has no `open-size`; stable security
-advisories with an empty `references`; and conflicting duplicate advisory IDs
-in legacy repositories. Each yields the repository failure, non-match, or
-ignored-advisory outcome defined above.
+The repository families, HTTP shapes, document shapes, and sizes of the
+update repositories and of the pool primaries, verified on 2026-09-03,
+2026-10-12, 2026-12-16, and 2026-12-29, are recorded in
+`../integrations/product-repository-downloads.md` (External Contract
+Verification Status). Each shape observed there yields the repository
+failure, non-match, ignored-advisory, or pool-ships-nothing outcome defined
+above.
 
 Sanitized read-only verification on 2026-12-14, against the IBS API, the
 download front door, SMELT, and the SUSE CSAF VEX documents, established the
@@ -1543,28 +1283,20 @@ front door, and the IBS API, established the Product GA evidence:
   associations, 1,242 distinct names, each of five segments ending in an
   architecture; 77 pools were shared by several Products, and no name was a
   debug, source, or Debian/Ubuntu target. Of their `repomd.xml` requests, 1,068
-  answered HTTP 200 as `application/xml`, with a `name` parameter, or
-  `text/xml`, and 174 answered HTTP 404, 120 of them SLE 11 pools. Each
-  reachable `repomd.xml` had exactly one `primary` entry with an `open-size`;
-  961 primaries were gzip with `sha256` or `sha` checksums, and 107 were zstd
-  with `sha512` or `sha256` checksums, all of them pools of 26 Products of SLE
-  16, SL Micro 6, and related Products. The complete SMELT maintained-package
+  answered HTTP 200 and 174 answered HTTP 404, 120 of them SLE 11 pools. 961
+  primaries were gzip and 107 were zstd, all of them pools of 26 Products of
+  SLE 16, SL Micro 6, and related Products; their metadata and document shapes
+  are recorded in `../integrations/product-repository-downloads.md` (External
+  Contract Verification Status). The complete SMELT maintained-package
   listing placed 55,744 targets of those Products below Git/SLFO codestreams
   and 40 below IBS codestreams, 5 packages each for the Multi-Linux Manager
   client tools for EL 10 and their beta. 79 pools of that family also had
   updateinfo. The sampled pools of Product variants held only their release
   packages, and many LTSS Products had no pool association.
-- **Pool documents.** Primary artifacts answered one same-path 302 to
-  `dist.suse.de` and `application/x-gzip`; the largest gzip primary had
-  2,355,044 compressed and 23,639,382 open bytes, and the largest ratio was
-  about 11.5:1. Six parsed primaries had the `metadata` root in the `common`
-  namespace, a `packages` count equal to their `package` entries, depth 5, at
-  most 411,637 elements and 5,861 packages, and a non-empty `sourcerpm` on
-  every binary entry, with `.src.rpm` and a few `.nosrc.rpm` names. The
-  metadata timestamps of the sampled pools lay at their Products' first
-  customer shipment. Across the four architecture pools of one module, source
-  RPMs differed only where one pool held several builds of one name from
-  different codestreams.
+- **Pool documents.** The metadata timestamps of the sampled pools lay at their
+  Products' first customer shipment. Across the four architecture pools of one
+  module, source RPMs differed only where one pool held several builds of one
+  name from different codestreams.
 - **Pool builds.** Of 70 sampled source RPMs of three pools, each of a package
   that SMELT places below exactly one IBS codestream for the Product, 41
   matched the source RPM of exactly one release package of that codestream, 29
@@ -1585,15 +1317,11 @@ front door, and the IBS API, established the Product GA evidence:
 
 A further sanitized read-only check on 2026-12-16, while implementing the
 Product GA evidence, examined every gzip pool of the catalog, 961 of its 1,242
-pool names, as [Pool Examination](#pool-examination) defines: each answered
-`application/x-gzip`, 324 after one same-path 302 to `dist.suse.de`, and each
-primary was one complete gzip member with the `metadata` root in the `common`
-namespace, exactly one `arch` per package, and exactly one valid `sourcerpm`
-in one `format` per binary package. The largest had 411,796 elements, 5,861
-packages, and depth 5, and the largest ratio was about 11.5:1. Contract
-fixtures of the pool `repomd.xml` (gzip with `sha256` or `sha`, and zstd), of
-a reduced pool primary, and of the build results of release packages were
-retained.
+pool names, as [Pool Examination](#pool-examination) defines; each examination
+was complete, with the shapes recorded in
+`../integrations/product-repository-downloads.md` (External Contract
+Verification Status). Contract fixtures of the pool `repomd.xml`, of a reduced
+pool primary, and of the build results of release packages were retained.
 
 Sanitized read-only verification on 2026-12-23, against SMELT, the download
 front door, and the IBS API, established Advisory Attribution:
@@ -1621,13 +1349,15 @@ front door, and the IBS API, established Advisory Attribution:
   results of the two release packages were retained. The dedicated IBS account
   was not used in this verification.
 
-No hostile upstream document was observed. Hostile documents are defined
-failure shapes, not claims about current repository policy. A change to a
-consumer of these responses freshly verifies representative live responses and
-retains sanitized fixtures as required by `docs/conventions.md` (External
-Integration Contract Verification). A live response that contradicts a consumed
-field is a specification gap, resolved in this specification before the
-consumer changes; it does not authorize fallback behavior.
+No hostile IBS API document was observed. Hostile documents are defined
+failure shapes, not claims about current IBS policy. A change to a consumer of
+these responses freshly verifies representative live responses and retains
+sanitized fixtures as required by `docs/conventions.md` (External Integration
+Contract Verification). A live response that contradicts a consumed field is a
+specification gap, resolved before the consumer changes in the specification
+that owns the field: this one, `../integrations/ibs-integration.md`, or, for a
+repository document, `../integrations/product-repository-downloads.md`; it
+does not authorize fallback behavior.
 
 ## Cross-references
 
@@ -1637,6 +1367,9 @@ consumer changes; it does not authorize fallback behavior.
   historical associations
 - `docs/features/packages/package-service.md` — sole release mutation and audit
   owner
+- `docs/features/integrations/product-repository-downloads.md` — download
+  origin, HTTP, redirect, integrity, resource, and XML rules, and the
+  `updateinfo` and `primary` document structure of the repository downloads
 - `docs/features/integrations/ibs-integration.md` — anonymous Product repository
   download boundary, IBS API authentication, and the IBS operations of the
   track and GA evidence
@@ -1644,13 +1377,11 @@ consumer changes; it does not authorize fallback behavior.
   rules
 - `docs/features/packages/ibs-submission-tracking.md` — package and codestream
   identity of release actions
-- `docs/features/platform/networking.md` — shared HTTP/TLS defaults and narrow
-  redirect exception
+- `docs/features/platform/networking.md` — shared HTTP/TLS defaults
 - `docs/features/platform/fetcher-infrastructure.md` — BaseFetcher lifecycle,
   metrics, status, and catch-up
 - `docs/features/tickets/ticket-audit-log.md` — `product_released` event payload
 - `docs/data-model.md` — `TicketPackageProduct.release_evidence` and
   `released_at`
 - `docs/data-sources.md` — IBS source and fetcher registry
-- `docs/configuration.md` — `IBS_DOWNLOAD_BASE_URL` and IBS API credential
-  operator reference
+- `docs/configuration.md` — IBS API credential operator reference
