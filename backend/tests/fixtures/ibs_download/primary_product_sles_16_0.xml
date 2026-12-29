@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="7">
+  <package type="rpm">
+    <name>avahi</name>
+    <arch>x86_64</arch>
+    <version epoch="0" ver="0.8" rel="160000.2.2" />
+    <checksum type="sha512" pkgid="YES">1caa7d1326b22795700604431b5ec64aab4ae3bbacbd3211b52f37f0059e39c9117992d38d33da0072cd628005fd1124469a4d763b7a6095941febedfa8e4162</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1756845367" build="1732097385" />
+    <size package="166924" installed="446761" archive="455276" />
+    <location href="x86_64/avahi-0.8-160000.2.2.x86_64.rpm" />
+    <format>
+      <rpm:license>LGPL-2.1-or-later</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>System/Daemons</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>avahi-0.8-160000.2.2.src.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="64885" />
+      <rpm:provides>
+        <rpm:entry name="avahi" flags="EQ" epoch="0" ver="0.8" rel="160000.2.2" />
+        <rpm:entry name="avahi(x86-64)" flags="EQ" epoch="0" ver="0.8" rel="160000.2.2" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/bin/sh" pre="1" />
+        <rpm:entry name="/bin/sh" />
+      </rpm:requires>
+      <rpm:obsoletes>
+        <rpm:entry name="mDNSResponder" flags="LT" epoch="0" ver="107.5" />
+      </rpm:obsoletes>
+    </format>
+  </package>
+  <package type="rpm">
+    <name>curl</name>
+    <arch>x86_64</arch>
+    <version epoch="0" ver="8.14.1" rel="160000.2.2" />
+    <checksum type="sha512" pkgid="YES">b482fe0225b0ad93374a9e5770e1d20fd1ffca392e218f7d13f37e87872fdc847da771b447e47c3f2de79377af9ad27a974a3e3eac81262c46bfd97c534690e6</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1756833041" build="1752481741" />
+    <size package="597709" installed="570889" archive="573204" />
+    <location href="x86_64/curl-8.14.1-160000.2.2.x86_64.rpm" />
+    <format>
+      <rpm:license>curl</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>Unspecified</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>curl-8.14.1-160000.2.2.src.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="299069" />
+      <rpm:provides>
+        <rpm:entry name="curl" flags="EQ" epoch="0" ver="8.14.1" rel="160000.2.2" />
+        <rpm:entry name="curl(x86-64)" flags="EQ" epoch="0" ver="8.14.1" rel="160000.2.2" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/bin/sh" />
+        <rpm:entry name="libcurl.so.4()(64bit)" />
+      </rpm:requires>
+    </format>
+  </package>
+  <package type="rpm">
+    <name>kernel-default</name>
+    <arch>x86_64</arch>
+    <version epoch="0" ver="6.12.0" rel="160000.26.1" />
+    <checksum type="sha512" pkgid="YES">037f19c6916e4b15f0ef85735f81e5716208d20bab4061fbdf69a48444954cd1ab71522b0a7c6a26f9cd17e550d93f4e4545a7ab0ebe71f06a5bb01209efcb8f</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1772191109" build="1770211675" />
+    <size package="122559568" installed="203655741" archive="123384984" />
+    <location href="x86_64/kernel-default-6.12.0-160000.26.1.x86_64.rpm" />
+    <format>
+      <rpm:license>GPL-2.0-only</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>System/Kernel</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>kernel-default-6.12.0-160000.26.1.nosrc.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="7289249" />
+      <rpm:provides>
+        <rpm:entry name="kernel" flags="EQ" epoch="0" ver="6.12.0" rel="160000.26" />
+        <rpm:entry name="kernel-base" flags="EQ" epoch="0" ver="6.12.0" rel="160000.26" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/bin/sh" />
+        <rpm:entry name="/bin/sh" pre="1" />
+      </rpm:requires>
+      <rpm:conflicts>
+        <rpm:entry name="apparmor-parser" flags="LT" epoch="0" ver="2.3" />
+        <rpm:entry name="apparmor-profiles" flags="LT" epoch="0" ver="2.1.0" />
+      </rpm:conflicts>
+      <rpm:obsoletes>
+        <rpm:entry name="kernel-bigsmp" flags="LT" epoch="0" ver="3.1" />
+        <rpm:entry name="kernel-bigsmp-base" flags="LT" epoch="0" ver="3.1" />
+      </rpm:obsoletes>
+      <rpm:suggests>
+        <rpm:entry name="dracut" />
+        <rpm:entry name="perl-Bootloader" />
+      </rpm:suggests>
+      <rpm:recommends>
+        <rpm:entry name="kernel-firmware" />
+      </rpm:recommends>
+    </format>
+  </package>
+  <package type="rpm">
+    <name>kernel-devel</name>
+    <arch>noarch</arch>
+    <version epoch="0" ver="6.12.0" rel="160000.26.1" />
+    <checksum type="sha512" pkgid="YES">db9d7cf789d350e569bb63847e9a4f42aebbb53f6ada34e522a18b840e027d77a3261e049681e1f148179f1963e10a5ccd7b7798a55417d7d7825a2892acc4f8</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1772189683" build="1770211675" />
+    <size package="21775199" installed="69399776" archive="72846976" />
+    <location href="noarch/kernel-devel-6.12.0-160000.26.1.noarch.rpm" />
+    <format>
+      <rpm:license>GPL-2.0-only</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>Development/Sources</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>kernel-source-6.12.0-160000.26.1.src.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="7891289" />
+      <rpm:provides>
+        <rpm:entry name="kernel-devel" flags="EQ" epoch="0" ver="6.12.0" rel="160000.26" />
+        <rpm:entry name="kernel-devel" flags="EQ" epoch="0" ver="6.12.0" rel="160000.26.1" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/bin/sh" pre="1" />
+        <rpm:entry name="coreutils" pre="1" />
+      </rpm:requires>
+    </format>
+  </package>
+  <package type="rpm">
+    <name>libavahi-glib1</name>
+    <arch>x86_64</arch>
+    <version epoch="0" ver="0.8" rel="160000.2.2" />
+    <checksum type="sha512" pkgid="YES">ef2db88202731b9270747bab31d0b60bf2c788de34e4a9c1a33788ad92b5f42d3a3d05c7cc269d5786c08c12ee91d825100dfe47c135d42b6ce3edb367fb74e1</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1756846260" build="1732097385" />
+    <size package="56570" installed="14398" archive="14816" />
+    <location href="x86_64/libavahi-glib1-0.8-160000.2.2.x86_64.rpm" />
+    <format>
+      <rpm:license>LGPL-2.1-or-later</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>System/Libraries</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>avahi-glib2-0.8-160000.2.2.src.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="52089" />
+      <rpm:provides>
+        <rpm:entry name="avahi-glib" flags="EQ" epoch="0" ver="0.8" />
+        <rpm:entry name="libavahi-glib.so.1()(64bit)" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/sbin/ldconfig" pre="1" />
+        <rpm:entry name="/sbin/ldconfig" />
+      </rpm:requires>
+      <rpm:obsoletes>
+        <rpm:entry name="avahi-glib" flags="LT" epoch="0" ver="0.8" />
+      </rpm:obsoletes>
+    </format>
+  </package>
+  <package type="rpm">
+    <name>libcurl4</name>
+    <arch>x86_64</arch>
+    <version epoch="0" ver="8.14.1" rel="160000.2.2" />
+    <checksum type="sha512" pkgid="YES">0da697becb8fc9909df49db812df5339394707884bad3a2a8235d11a2fa5ca10632b6c610e18492638510a37ac805cd0d7871e8968f02ce76a6c44df63c24eec</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1756833042" build="1752481741" />
+    <size package="663495" installed="886344" archive="887032" />
+    <location href="x86_64/libcurl4-8.14.1-160000.2.2.x86_64.rpm" />
+    <format>
+      <rpm:license>curl</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>Unspecified</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>curl-8.14.1-160000.2.2.src.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="298101" />
+      <rpm:provides>
+        <rpm:entry name="libcurl.so.4()(64bit)" />
+        <rpm:entry name="libcurl4" flags="EQ" epoch="0" ver="8.14.1" rel="160000.2.2" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/sbin/ldconfig" pre="1" />
+        <rpm:entry name="/sbin/ldconfig" />
+      </rpm:requires>
+      <rpm:obsoletes>
+        <rpm:entry name="libcurl-mini4" flags="LE" epoch="0" ver="8.14.1" />
+      </rpm:obsoletes>
+    </format>
+  </package>
+  <package type="rpm">
+    <name>rust1.90</name>
+    <arch>x86_64</arch>
+    <version epoch="0" ver="1.90.0" rel="160000.1.1" />
+    <checksum type="sha512" pkgid="YES">cbbab6a16ead065ea152346c02419ecfee41221b3afd088b888aa86834064e1c0d4b6a2cdd3b48d43978965099caff3b99154b7c76a96132d4fa8a005e6a068f</checksum>
+    <summary>Fictional summary</summary>
+    <description>Fictional description.</description>
+    <packager>https://packager.example.test/</packager>
+    <url>https://upstream.example.test/</url>
+    <time file="1765444444" build="1759470012" />
+    <size package="284542468" installed="1178840565" archive="1178861352" />
+    <location href="x86_64/rust1.90-1.90.0-160000.1.1.x86_64.rpm" />
+    <format>
+      <rpm:license>Apache-2.0 OR MIT</rpm:license>
+      <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+      <rpm:group>Development/Languages/Rust</rpm:group>
+      <rpm:buildhost>reproducible</rpm:buildhost>
+      <rpm:sourcerpm>rust1.90-1.90.0-160000.1.1.nosrc.rpm</rpm:sourcerpm>
+      <rpm:header-range start="4504" end="44277" />
+      <rpm:provides>
+        <rpm:entry name="librustc_driver-19207247ec1fd51a.so()(64bit)" />
+        <rpm:entry name="rust+rustc" flags="EQ" epoch="0" ver="1.90.0" />
+      </rpm:provides>
+      <rpm:requires>
+        <rpm:entry name="/bin/sh" />
+        <rpm:entry name="/sbin/ldconfig" pre="1" />
+      </rpm:requires>
+      <rpm:conflicts>
+        <rpm:entry name="rust+rustc" flags="LT" epoch="0" ver="1.90.0" />
+        <rpm:entry name="rust-gdb" flags="LT" epoch="0" ver="1.90.0" />
+      </rpm:conflicts>
+      <rpm:obsoletes>
+        <rpm:entry name="rust-gdb" flags="LT" epoch="0" ver="1.90.0" />
+        <rpm:entry name="rust-std" flags="LT" epoch="0" ver="1.90.0" />
+      </rpm:obsoletes>
+      <rpm:recommends>
+        <rpm:entry name="cargo" />
+        <rpm:entry name="glibc-devel-static" />
+      </rpm:recommends>
+    </format>
+  </package>
+</metadata>

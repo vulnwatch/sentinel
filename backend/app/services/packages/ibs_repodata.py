@@ -13,10 +13,13 @@ docs/features/integrations/product-repository-downloads.md):
 - Download Origin > Artifact location: validation of the updateinfo and
   pool primary `location/@href`;
 - Repomd Contract (with Checksums) and the `repomd.xml` rows of Resource
-  and XML Safety: the updateinfo identity tuple of a complete document,
-  and (Product GA Evidence > Pool Examination, Metadata, and Snapshot
-  Consistency) the identity tuple of the pool `primary` entry under the
-  primary limits.
+  and XML Safety: the identity tuple of the `updateinfo` or `primary`
+  entry of a complete document under the limits of that data type, and
+  (Product GA Evidence > Pool Examination, Metadata, and Snapshot
+  Consistency) the identity tuple of the pool `primary` entry, decided
+  from a location that does not end in `.gz` alone;
+- Repomd Contract > Compression: the compression row that a validated
+  artifact location selects, and the fixed Zstandard window limit.
 
 `RepositoryDataError` carries the bounded failure category shared by the
 whole boundary (product-repository-downloads.md, Examination Outcomes; the
@@ -48,6 +51,7 @@ RepositoryFailureCategory = Literal[
     "size",
     "checksum",
     "gzip",
+    "zstd",
     "xml_structure",
     "resource_limit",
     "snapshot_changed",
@@ -77,11 +81,14 @@ REPOMD_MAX_ELEMENTS: Final = 10_000
 UPDATEINFO_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
 UPDATEINFO_MAX_OPEN_BYTES: Final = 256 * 1024 * 1024
 UPDATEINFO_MAX_RATIO: Final = 100
-# The primary rows are separate rows of the specification; their values
-# equal the updateinfo rows (32 MiB, 256 MiB) and the shared 100:1 ratio.
-POOL_PRIMARY_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
-POOL_PRIMARY_MAX_OPEN_BYTES: Final = 256 * 1024 * 1024
-POOL_PRIMARY_MAX_RATIO: Final = 100
+# The primary rows apply to every primary, of an IBS pool or of a Product
+# repository of a Git track; the ratio is the shared 100:1.
+PRIMARY_MAX_COMPRESSED_BYTES: Final = 32 * 1024 * 1024
+PRIMARY_MAX_OPEN_BYTES: Final = 512 * 1024 * 1024
+PRIMARY_MAX_RATIO: Final = 100
+ZSTD_MAX_WINDOW_BYTES: Final = 128 * 1024 * 1024
+"""The Zstandard window size limit, checked from the frame header before
+decompression (Resource and XML Safety)."""
 
 # --- Repository names --------------------------------------------------------
 
@@ -183,6 +190,20 @@ def order_tier(
 # --- Artifact location -------------------------------------------------------
 
 _LOCATION_PREFIX: Final = "repodata/"
+_ZSTD_SUFFIX: Final = ".zst"
+
+Compression = Literal["gzip", "zstd"]
+"""A row of the Compression table of the Repomd Contract."""
+
+
+def artifact_compression(location: str) -> Compression:
+    """The compression row that a validated artifact location selects.
+
+    A last segment ending in `.zst` selects zstd; every other location
+    selects gzip, as before zstd was accepted. The response's media type
+    never selects the row.
+    """
+    return "zstd" if location.rsplit("/", 1)[-1].endswith(_ZSTD_SUFFIX) else "gzip"
 
 
 def validate_artifact_location(href: str) -> str:
@@ -230,7 +251,7 @@ _TEXT_FIELDS: Final = frozenset(_FIELDS) - {"location"}
 _MAX_FIELD_TEXT: Final = 128
 
 CHECKSUM_ALGORITHMS: Final[frozendict[str, tuple[str, int]]] = frozendict(
-    {"sha256": ("sha256", 64), "sha": ("sha1", 40)}
+    {"sha512": ("sha512", 128), "sha256": ("sha256", 64), "sha": ("sha1", 40)}
 )
 """Accepted repomd checksum names: hashlib name and hexadecimal length."""
 
@@ -429,33 +450,56 @@ def _identity(
     )
 
 
-def parse_repomd(content: bytes) -> ArtifactIdentity | None:
-    """Validate a complete `repomd.xml` and return its updateinfo identity.
+DataType = Literal["updateinfo", "primary"]
+"""The data types that the shared repository rules define (Consumers)."""
 
-    Returns `None` when the document has no `data` child of type
-    `updateinfo` in the repomd namespace (a successful non-match). Raises
+# Compressed size, open size, and ratio limits of each data type.
+_SIZE_LIMITS: Final[frozendict[DataType, tuple[int, int, int]]] = frozendict(
+    {
+        "updateinfo": (
+            UPDATEINFO_MAX_COMPRESSED_BYTES,
+            UPDATEINFO_MAX_OPEN_BYTES,
+            UPDATEINFO_MAX_RATIO,
+        ),
+        "primary": (
+            PRIMARY_MAX_COMPRESSED_BYTES,
+            PRIMARY_MAX_OPEN_BYTES,
+            PRIMARY_MAX_RATIO,
+        ),
+    }
+)
+
+
+def parse_repomd(content: bytes, data_type: DataType) -> ArtifactIdentity | None:
+    """Validate a complete `repomd.xml` and return the identity of its
+    `data_type` entry.
+
+    Returns `None` when the document has no `data` child of that type in
+    the repomd namespace; its meaning is the consumer's (No entry). Raises
     `RepositoryDataError` for a document that is not complete, safe XML
     within the repomd limits (`xml_structure`, `resource_limit`), for a
-    root other than `repomd` in the exact namespace or more than one
-    updateinfo entry (`xml_structure`), and for a missing, duplicate,
-    empty, or malformed consumed field: location (`unsafe_path`),
-    checksums (`checksum`), sizes and timestamp (`xml_structure`), or sizes
-    outside the fixed limits (`size` for a zero compressed size,
-    `resource_limit` otherwise). Unknown non-consumed elements and
-    attributes are ignored.
+    root other than `repomd` in the exact namespace or more than one entry
+    of the type (`xml_structure`), and for a missing, duplicate, empty, or
+    malformed consumed field: location (`unsafe_path`), checksums
+    (`checksum`), sizes and timestamp (`xml_structure`), or sizes outside
+    the limits of the data type (`size` for a zero compressed size,
+    `resource_limit` otherwise). Every compression row is accepted; the
+    location selects it (`artifact_compression()`). Unknown non-consumed
+    elements and attributes are ignored.
     """
-    entries = _entries(content, "updateinfo", eager=True)
+    entries = _entries(content, data_type, eager=True)
     if not entries:
         return None
     if len(entries) > 1:
         raise RepositoryDataError("xml_structure")
     entry = entries[0]
+    max_compressed, max_open, max_ratio = _SIZE_LIMITS[data_type]
     return _identity(
         entry,
         _location(entry),
-        max_compressed=UPDATEINFO_MAX_COMPRESSED_BYTES,
-        max_open=UPDATEINFO_MAX_OPEN_BYTES,
-        max_ratio=UPDATEINFO_MAX_RATIO,
+        max_compressed=max_compressed,
+        max_open=max_open,
+        max_ratio=max_ratio,
     )
 
 
@@ -471,9 +515,10 @@ def parse_pool_repomd(content: bytes) -> ArtifactIdentity | NonGzipPrimary:
     must have exactly one `location` (`xml_structure`) whose `href` is a
     safe artifact location (`unsafe_path`). An `href` that does not end
     with `.gz` returns `NonGzipPrimary` without validating the entry's
-    other fields. Otherwise the fields are validated as for updateinfo
-    (`parse_repomd()`), with the pool primary size limits. Document-level
-    failures are those of `parse_repomd()`.
+    other fields: the IBS pool examination reads only gzip primaries.
+    Otherwise the fields are validated as by `parse_repomd()` with the
+    primary size limits. Document-level failures are those of
+    `parse_repomd()`.
     """
     entries = _entries(content, "primary", eager=False)
     if len(entries) != 1:
@@ -486,7 +531,7 @@ def parse_pool_repomd(content: bytes) -> ArtifactIdentity | NonGzipPrimary:
     return _identity(
         entry,
         location,
-        max_compressed=POOL_PRIMARY_MAX_COMPRESSED_BYTES,
-        max_open=POOL_PRIMARY_MAX_OPEN_BYTES,
-        max_ratio=POOL_PRIMARY_MAX_RATIO,
+        max_compressed=PRIMARY_MAX_COMPRESSED_BYTES,
+        max_open=PRIMARY_MAX_OPEN_BYTES,
+        max_ratio=PRIMARY_MAX_RATIO,
     )

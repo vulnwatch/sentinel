@@ -483,5 +483,152 @@
         "libvpx7"
       ]
     }
+  },
+  "products": {
+    "captured_at": "2026-12-29",
+    "repomd": {
+      "sles_16_0": {
+        "repo_name": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+        "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/repomd.xml",
+        "status": 200,
+        "content_type": "application/xml;name=\"repomd.xml\"",
+        "content_length": [
+          "13638"
+        ]
+      },
+      "mlm_server_5_1": {
+        "repo_name": "SUSE:Products:Multi-Linux-Manager-Server:5.1:x86_64",
+        "url_path": "/ibs/SUSE/Products/Multi-Linux-Manager-Server/5.1/x86_64/product/repodata/repomd.xml",
+        "status": 200,
+        "content_type": "application/xml;name=\"repomd.xml\"",
+        "content_length": [
+          "3822"
+        ]
+      }
+    },
+    "artifacts": {
+      "primary_sles_16_0": {
+        "repo_name": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/b3000643f6351a4f178bfc0041964f599a7d9c039c19c89419fbd75715cbfa757041e4e8bc532f28606b75ea9a956d0efb4596805c22746234a573ad302ba8ea-primary.xml.zst",
+            "status": 302,
+            "content_type": "text/xml",
+            "content_length": [
+              "0"
+            ],
+            "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/b3000643f6351a4f178bfc0041964f599a7d9c039c19c89419fbd75715cbfa757041e4e8bc532f28606b75ea9a956d0efb4596805c22746234a573ad302ba8ea-primary.xml.zst"
+          },
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/b3000643f6351a4f178bfc0041964f599a7d9c039c19c89419fbd75715cbfa757041e4e8bc532f28606b75ea9a956d0efb4596805c22746234a573ad302ba8ea-primary.xml.zst",
+            "status": 200,
+            "content_type": "application/zstd",
+            "content_length": [
+              "6842228"
+            ]
+          }
+        ],
+        "verification": {
+          "checksum_type": "sha512",
+          "compressed_bytes": 6842228,
+          "open_bytes": 219297940,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "frame_header": "28b52ffd0060",
+          "trailing_bytes": 0,
+          "single_frame": true,
+          "window_bytes": 4194304
+        }
+      },
+      "updateinfo_sles_16_0": {
+        "repo_name": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/0b890bc8204699d5c301091f279f6ad9df0e70f9fce9488ca070b7c21124214e469301e86c38b504336d8eb0a0659f30644d1f408659b15c873aec82fb1b6b76-updateinfo.xml.zst",
+            "status": 302,
+            "content_type": "text/xml",
+            "content_length": [
+              "0"
+            ],
+            "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/0b890bc8204699d5c301091f279f6ad9df0e70f9fce9488ca070b7c21124214e469301e86c38b504336d8eb0a0659f30644d1f408659b15c873aec82fb1b6b76-updateinfo.xml.zst"
+          },
+          {
+            "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/0b890bc8204699d5c301091f279f6ad9df0e70f9fce9488ca070b7c21124214e469301e86c38b504336d8eb0a0659f30644d1f408659b15c873aec82fb1b6b76-updateinfo.xml.zst",
+            "status": 200,
+            "content_type": "application/zstd",
+            "content_length": [
+              "1810956"
+            ]
+          }
+        ],
+        "verification": {
+          "checksum_type": "sha512",
+          "compressed_bytes": 1810956,
+          "open_bytes": 16934432,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "frame_header": "28b52ffd0060",
+          "trailing_bytes": 0,
+          "single_frame": true,
+          "window_bytes": 4194304
+        }
+      },
+      "primary_mlm_server_5_1": {
+        "repo_name": "SUSE:Products:Multi-Linux-Manager-Server:5.1:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/Multi-Linux-Manager-Server/5.1/x86_64/product/repodata/0ab9cd47b0138a8a52f320ffbf3d2f988e1cba6e690e8814d5228dadbdfc8874c2e843d0563e3b85a5eea9e3ee29bc97eb887f808865384bdaf6ca2866b1e08c-primary.xml.zst",
+            "status": 200,
+            "content_type": "application/x-download;name=\"0ab9cd47b0138a8a52f320ffbf3d2f988e1cba6e690e8814d5228dadbdfc8874c2e843d0563e3b85a5eea9e3ee29bc97eb887f808865384bdaf6ca2866b1e08c-primary.xml.zst\"",
+            "content_length": [
+              "17573"
+            ]
+          }
+        ],
+        "verification": {
+          "checksum_type": "sha512",
+          "compressed_bytes": 17573,
+          "open_bytes": 207293,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "frame_header": "28b52ffd0060",
+          "trailing_bytes": 0,
+          "single_frame": true,
+          "window_bytes": 4194304
+        }
+      },
+      "updateinfo_mlm_server_5_1": {
+        "repo_name": "SUSE:Products:Multi-Linux-Manager-Server:5.1:x86_64",
+        "responses": [
+          {
+            "url_path": "/ibs/SUSE/Products/Multi-Linux-Manager-Server/5.1/x86_64/product/repodata/390538136b4f8bc5bb1b38d6633eaff455007527dd4d218c8dcaaccd239bbca11f7cf46fe5abc8d0e933f16747a48593da394bb802bd22124fc46ab3d7ee4811-updateinfo.xml.zst",
+            "status": 200,
+            "content_type": "application/x-download;name=\"390538136b4f8bc5bb1b38d6633eaff455007527dd4d218c8dcaaccd239bbca11f7cf46fe5abc8d0e933f16747a48593da394bb802bd22124fc46ab3d7ee4811-updateinfo.xml.zst\"",
+            "content_length": [
+              "26075"
+            ]
+          }
+        ],
+        "verification": {
+          "checksum_type": "sha512",
+          "compressed_bytes": 26075,
+          "open_bytes": 153722,
+          "size_matches": true,
+          "open_size_matches": true,
+          "checksum_matches": true,
+          "open_checksum_matches": true,
+          "frame_header": "28b52ffd0060",
+          "trailing_bytes": 0,
+          "single_frame": true,
+          "window_bytes": 4194304
+        }
+      }
+    }
   }
 }

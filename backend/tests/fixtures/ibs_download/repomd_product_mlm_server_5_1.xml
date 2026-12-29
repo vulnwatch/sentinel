@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<repomd xmlns="http://linux.duke.edu/metadata/repo" xmlns:rpm="http://linux.duke.edu/metadata/rpm">
+  <revision>1797598967</revision>
+  <tags>
+    <content>pool</content>
+    <repo>obsproduct://build.suse.de/SUSE:SLFO:Products:Multi-Linux-Manager:5.1/Multi-Linux-Manager-Server/5.1</repo>
+    <repo>https://src.suse.de/products/SUSE_Multi-Linux_Manager?subdir=000productcompose#5.1</repo>
+    <distro cpeid="cpe:/o:SUSE:Multi-Linux-Manager-Server:5.1">SUSE Multi-Linux Manager Server 5.1</distro>
+  </tags>
+  <data type="primary">
+    <checksum type="sha512">0ab9cd47b0138a8a52f320ffbf3d2f988e1cba6e690e8814d5228dadbdfc8874c2e843d0563e3b85a5eea9e3ee29bc97eb887f808865384bdaf6ca2866b1e08c</checksum>
+    <open-checksum type="sha512">debf97d27383273e053222218749e9d0ccd244db80af15eeb32a8512274583904e158a46f74aafdac9b0868898ce12bb01c1f219e44530978236b02a610bd582</open-checksum>
+    <location href="repodata/0ab9cd47b0138a8a52f320ffbf3d2f988e1cba6e690e8814d5228dadbdfc8874c2e843d0563e3b85a5eea9e3ee29bc97eb887f808865384bdaf6ca2866b1e08c-primary.xml.zst"/>
+    <timestamp>1797598967</timestamp>
+    <size>17573</size>
+    <open-size>207293</open-size>
+  </data>
+  <data type="filelists">
+    <checksum type="sha512">5f9faddb603f80ae1ddc89f74eb9750e23ea3dbadd742f4236e8d3ecea5a6636905450ae638f4a53d6e58355f8edcd7d4497cb4e0366f223ee98db7d0f7c6c5e</checksum>
+    <open-checksum type="sha512">319c8c41e9866f5caf6271cba4fd907860ea1887494b0e02b9d767583123ad196992dfb1641f76faf75f791c31f027e13650552469552d6d22a705d4cd5ebd7e</open-checksum>
+    <location href="repodata/5f9faddb603f80ae1ddc89f74eb9750e23ea3dbadd742f4236e8d3ecea5a6636905450ae638f4a53d6e58355f8edcd7d4497cb4e0366f223ee98db7d0f7c6c5e-filelists.xml.zst"/>
+    <timestamp>1797598967</timestamp>
+    <size>11258</size>
+    <open-size>76842</open-size>
+  </data>
+  <data type="other">
+    <checksum type="sha512">3bd74686857c1d89baa491a733fbcf2e7735dd21df57701520094aed786b0d3cbe75ba24d009e80cac5b884b829645d3be1a8924ce708b190a9a11dbc634ecff</checksum>
+    <open-checksum type="sha512">aa76d73a87fd33c075fa95498c509cfd8e77c6a658418fb1473b07c067fa4b04777a3702ce51f00a3bf2ac73b6d88ad9dfa30a882fa57e8fd231124fded84b2c</open-checksum>
+    <location href="repodata/3bd74686857c1d89baa491a733fbcf2e7735dd21df57701520094aed786b0d3cbe75ba24d009e80cac5b884b829645d3be1a8924ce708b190a9a11dbc634ecff-other.xml.zst"/>
+    <timestamp>1797598967</timestamp>
+    <size>15021</size>
+    <open-size>324124</open-size>
+  </data>
+  <data type="susedata">
+    <checksum type="sha512">b48c0a754c71012d5c7962360c092ba76c2250a17bec46648fd3cd5d49a89fd9aeec1e9c3cc2534f36c0ea36530b41d600656f4ea922573bb85d2e13867109aa</checksum>
+    <open-checksum type="sha512">6de54ef48e8e093eb1f9963d3c099932854ccb2a14ca21b838f88ffd83137a209f61e4b6c802c29eb4d18085de92d23359c3c2f0d397ece301171dc77ba5b82a</open-checksum>
+    <location href="repodata/b48c0a754c71012d5c7962360c092ba76c2250a17bec46648fd3cd5d49a89fd9aeec1e9c3cc2534f36c0ea36530b41d600656f4ea922573bb85d2e13867109aa-susedata.xml.zst"/>
+    <timestamp>1797598970</timestamp>
+    <size>11538</size>
+    <open-size>89325</open-size>
+  </data>
+  <data type="updateinfo">
+    <checksum type="sha512">390538136b4f8bc5bb1b38d6633eaff455007527dd4d218c8dcaaccd239bbca11f7cf46fe5abc8d0e933f16747a48593da394bb802bd22124fc46ab3d7ee4811</checksum>
+    <open-checksum type="sha512">555dbdb663124703041b6dfe88b38f5f090fa778267c7c85626c40b7e3927dc687f083da516d39712c769d459c7f09b9ef3225b9ff90e49054a586f45abbbcd6</open-checksum>
+    <location href="repodata/390538136b4f8bc5bb1b38d6633eaff455007527dd4d218c8dcaaccd239bbca11f7cf46fe5abc8d0e933f16747a48593da394bb802bd22124fc46ab3d7ee4811-updateinfo.xml.zst"/>
+    <timestamp>1797598970</timestamp>
+    <size>26075</size>
+    <open-size>153722</open-size>
+  </data>
+</repomd>

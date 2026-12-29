@@ -13,8 +13,16 @@ docs/features/integrations/product-repository-downloads.md:
   content coding, media types checked in linear time, and at most one
   manually validated 302 of an artifact to `dist.suse.de` with an
   identical path (`repomd.xml` is never redirected);
+- Repomd Contract > Compression: the row that the artifact location
+  selects (`artifact_compression()`) fixes the accepted media types, the
+  `Accept` header, the magic bytes, and the representation: exactly one
+  gzip member, or exactly one Zstandard frame (RFC 8878) without a
+  dictionary ID, skippable frame, or trailing data, whose declared content
+  size equals the repomd open size and whose content checksum, when
+  present, is verified;
 - Resource and XML Safety: the `repomd.xml` transfer limit, the
-  `Content-Length` rules, and the bounded, checksummed, single-member gzip
+  `Content-Length` rules, the Zstandard window limit checked from the
+  frame header before decompression, and the bounded, checksummed
   decompression of an artifact (`ArtifactStream`) feeding a parser;
 - docs/features/packages/ibs-product-release-detection.md, Fetcher:
   Request Delay: every request, a redirect included, first waits on the
@@ -31,6 +39,8 @@ import hashlib
 import re
 import zlib
 from collections.abc import Callable
+from compression.zstd import DecompressionParameter, ZstdDecompressor, ZstdError
+from dataclasses import dataclass
 from typing import Final, Protocol
 from urllib.parse import urlsplit
 
@@ -40,19 +50,48 @@ from app.services.http_client import INFRA_FAILURE_TYPES, response_content_codin
 from app.services.packages.ibs_repodata import (
     CHECKSUM_ALGORITHMS,
     REPOMD_MAX_BYTES,
+    ZSTD_MAX_WINDOW_BYTES,
     ArtifactIdentity,
+    Compression,
     RepositoryDataError,
+    artifact_compression,
 )
 
 REDIRECT_HOST: Final = "dist.suse.de"
 
 REPOMD_MEDIA_TYPES: Final = frozenset({"application/xml", "text/xml"})
-GZIP_MEDIA_TYPES: Final = frozenset({"application/gzip", "application/x-gzip"})
 REPOMD_ACCEPT: Final = "application/xml, text/xml"
-GZIP_ACCEPT: Final = "application/gzip, application/x-gzip"
-_GZIP_MAGIC: Final = b"\x1f\x8b"
 _INVALID_LOCATION_ERROR: Final = "Invalid URL in location header"
 _DECOMPRESS_CHUNK: Final = 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class CompressionRow:
+    """One row of the Compression table: the base media types and magic
+    bytes that an artifact of the row must have, and the `Accept` header
+    of its request, which lists those media types."""
+
+    media_types: frozenset[str]
+    accept: str
+    magic: bytes
+
+
+COMPRESSION_ROWS: Final[frozendict[Compression, CompressionRow]] = frozendict(
+    {
+        "gzip": CompressionRow(
+            media_types=frozenset({"application/gzip", "application/x-gzip"}),
+            accept="application/gzip, application/x-gzip",
+            magic=b"\x1f\x8b",
+        ),
+        "zstd": CompressionRow(
+            media_types=frozenset(
+                {"application/zstd", "application/x-download", "text/xml"}
+            ),
+            accept="application/zstd, application/x-download, text/xml",
+            magic=b"\x28\xb5\x2f\xfd",
+        ),
+    }
+)
 
 # RFC 9110 media-type grammar: type "/" subtype *( OWS ";" OWS parameter ).
 # The quantifiers on whitespace and on the parameter repetition are
@@ -143,16 +182,18 @@ class RepositoryHTTP:
         *,
         max_compressed: int,
     ) -> T:
-        """Download the gzip artifact `identity` declares below `root`,
-        feed its decompressed bytes to `sink`, and return `sink.close()`.
+        """Download the artifact `identity` declares below `root`, feed its
+        decompressed bytes to `sink`, and return `sink.close()`.
 
-        One compliant 302 is followed. The status, the gzip media type,
-        `Content-Length` against `max_compressed` and the declared size,
-        and every rule of `ArtifactStream` apply.
+        The location selects the compression row. One compliant 302 is
+        followed. The status, the media types of the row, `Content-Length`
+        against `max_compressed` and the declared size, and every rule of
+        `ArtifactStream` apply.
         """
+        row = COMPRESSION_ROWS[artifact_compression(identity.location)]
         response = await self.open(
             httpx.URL(f"{root}/{identity.location}"),
-            accept=GZIP_ACCEPT,
+            accept=row.accept,
             redirect_allowed=True,
         )
         try:
@@ -160,7 +201,7 @@ class RepositoryHTTP:
                 raise RepositoryDataError(
                     "http_status", http_status=response.status_code
                 )
-            check_representation(response, GZIP_MEDIA_TYPES)
+            check_representation(response, row.media_types)
             length = content_length(response)
             if length is not None:
                 if length > max_compressed:
@@ -309,12 +350,15 @@ async def read_body(response: httpx.Response, consume: Callable[[bytes], None]) 
 class ArtifactStream[T]:
     """Bounded decompression, checksums, and parsing of one artifact.
 
-    The compressed bytes must be exactly one gzip member (magic, header,
-    CRC, ISIZE) of the declared size without trailing data; the
-    decompressed bytes must have the declared open size; both checksums
-    must match. `identity` has passed the repomd size and ratio limits, so
-    bounding the open bytes by its open size enforces them while
-    decompressing. Each decompressed step is fed to `sink`.
+    The location of `identity` selects the compression row. The compressed
+    bytes must start with the magic bytes of that row (`content_type`
+    otherwise), have the declared size, and be exactly one gzip member
+    (magic, header, CRC, ISIZE) or one Zstandard frame (`ZstdFrame`)
+    without trailing data; the decompressed bytes must have the declared
+    open size; both checksums must match. `identity` has passed the repomd
+    size and ratio limits, so bounding the open bytes by its open size
+    enforces them while decompressing. Each decompressed step is fed to
+    `sink`.
     """
 
     def __init__(self, identity: ArtifactIdentity, sink: ArtifactSink[T]) -> None:
@@ -323,45 +367,34 @@ class ArtifactStream[T]:
         self._compressed = 0
         self._open = 0
         self._head = b""
+        compression = artifact_compression(identity.location)
+        self._magic = COMPRESSION_ROWS[compression].magic
         self._compressed_hash = hashlib.new(
             CHECKSUM_ALGORITHMS[identity.checksum_type][0]
         )
         self._open_hash = hashlib.new(
             CHECKSUM_ALGORITHMS[identity.open_checksum_type][0]
         )
-        # wbits 31: exactly one gzip member, header and trailer (CRC32,
-        # ISIZE) verified by zlib.
-        self._decompressor = zlib.decompressobj(wbits=31)
+        self._decoder: _Decoder = (
+            ZstdFrame(identity.open_size) if compression == "zstd" else GzipMember()
+        )
 
     def feed(self, chunk: bytes) -> None:
         self._compressed += len(chunk)
         if self._compressed > self._identity.size:
             raise RepositoryDataError("size")
-        if len(self._head) < len(_GZIP_MAGIC):
-            self._head += chunk[: len(_GZIP_MAGIC) - len(self._head)]
-            if not _GZIP_MAGIC.startswith(self._head):
+        if len(self._head) < len(self._magic):
+            self._head += chunk[: len(self._magic) - len(self._head)]
+            if not self._magic.startswith(self._head):
                 raise RepositoryDataError("content_type")
         self._compressed_hash.update(chunk)
-        data = chunk
-        while data:
-            if self._decompressor.eof:
-                raise RepositoryDataError("gzip")
-            self._accept(self._decompress(data))
-            data = self._decompressor.unconsumed_tail
-        if self._decompressor.unused_data:
-            raise RepositoryDataError("gzip")
+        self._decoder.feed(chunk, self._accept)
 
     def close(self) -> T:
         identity = self._identity
         if self._compressed != identity.size:
             raise RepositoryDataError("size")
-        while not self._decompressor.eof:
-            output = self._decompress(b"")
-            if not output:
-                break
-            self._accept(output)
-        if not self._decompressor.eof or self._decompressor.unused_data:
-            raise RepositoryDataError("gzip")
+        self._decoder.close(self._accept)
         if self._open != identity.open_size:
             raise RepositoryDataError("size")
         if (
@@ -370,12 +403,6 @@ class ArtifactStream[T]:
         ):
             raise RepositoryDataError("checksum")
         return self._sink.close()
-
-    def _decompress(self, data: bytes) -> bytes:
-        try:
-            return self._decompressor.decompress(data, _DECOMPRESS_CHUNK)
-        except zlib.error:
-            raise RepositoryDataError("gzip") from None
 
     def _accept(self, output: bytes) -> None:
         if not output:
@@ -387,3 +414,193 @@ class ArtifactStream[T]:
             raise RepositoryDataError("size")
         self._open_hash.update(output)
         self._sink.feed(output)
+
+
+class _Decoder(Protocol):
+    """The representation of one compression row.
+
+    `feed()` passes every decompressed step of `data` to `accept`;
+    `close()` passes the rest and fails unless the representation ended
+    exactly at the last compressed byte.
+    """
+
+    def feed(self, data: bytes, accept: Callable[[bytes], None]) -> None: ...
+
+    def close(self, accept: Callable[[bytes], None]) -> None: ...
+
+
+class GzipMember:
+    """Exactly one gzip member, decompressed in bounded steps (`gzip`)."""
+
+    def __init__(self) -> None:
+        # wbits 31: exactly one gzip member, header and trailer (CRC32,
+        # ISIZE) verified by zlib.
+        self._decompressor = zlib.decompressobj(wbits=31)
+
+    def feed(self, data: bytes, accept: Callable[[bytes], None]) -> None:
+        while data:
+            if self._decompressor.eof:
+                raise RepositoryDataError("gzip")
+            accept(self._decompress(data))
+            data = self._decompressor.unconsumed_tail
+        if self._decompressor.unused_data:
+            raise RepositoryDataError("gzip")
+
+    def close(self, accept: Callable[[bytes], None]) -> None:
+        while not self._decompressor.eof:
+            output = self._decompress(b"")
+            if not output:
+                break
+            accept(output)
+        if not self._decompressor.eof or self._decompressor.unused_data:
+            raise RepositoryDataError("gzip")
+
+    def _decompress(self, data: bytes) -> bytes:
+        try:
+            return self._decompressor.decompress(data, _DECOMPRESS_CHUNK)
+        except zlib.error:
+            raise RepositoryDataError("gzip") from None
+
+
+# Frame_Header_Descriptor (RFC 8878, 3.1.1.1.1) and its field sizes.
+_FCS_FIELD_SIZES: Final = (0, 2, 4, 8)
+_DICTIONARY_ID_FIELD_SIZES: Final = (0, 1, 2, 4)
+_SINGLE_SEGMENT_FLAG: Final = 0x20
+_RESERVED_BIT: Final = 0x08
+_CONTENT_CHECKSUM_FLAG: Final = 0x04
+_DICTIONARY_ID_FLAG: Final = 0x03
+_ZSTD_MAGIC_LENGTH: Final = 4
+_ZSTD_WINDOW_LOG_MAX: Final = ZSTD_MAX_WINDOW_BYTES.bit_length() - 1
+
+
+@dataclass(frozen=True, slots=True)
+class ZstdFrameHeader:
+    """The fields of a Zstandard frame header (RFC 8878, Frame Header).
+
+    `length` counts the magic number too. `window_size` is decoded from the
+    window descriptor, or, for a single-segment frame, which has none, is
+    its frame content size. `content_size` is `None` when the frame does
+    not declare one.
+    """
+
+    length: int
+    window_size: int
+    content_size: int | None
+    has_dictionary_id: bool
+    reserved_bit: bool
+    content_checksum: bool
+
+
+def parse_zstd_frame_header(data: bytes) -> ZstdFrameHeader | None:
+    """Decode the frame header at the start of `data`, or `None` while
+    `data` is too short to hold it.
+
+    `data` starts with the Zstandard magic number, which the caller has
+    checked. The standard library does not report the window size, so the
+    header is read here.
+    """
+    position = _ZSTD_MAGIC_LENGTH
+    if len(data) <= position:
+        return None
+    descriptor = data[position]
+    position += 1
+    single_segment = bool(descriptor & _SINGLE_SEGMENT_FLAG)
+    content_size_flag = descriptor >> 6
+    content_size_bytes = _FCS_FIELD_SIZES[content_size_flag]
+    if content_size_flag == 0 and single_segment:
+        content_size_bytes = 1
+    window_size = 0
+    if not single_segment:
+        if len(data) <= position:
+            return None
+        window_descriptor = data[position]
+        position += 1
+        window_base = 1 << (10 + (window_descriptor >> 3))
+        window_size = window_base + (window_base >> 3) * (window_descriptor & 0x07)
+    position += _DICTIONARY_ID_FIELD_SIZES[descriptor & _DICTIONARY_ID_FLAG]
+    end = position + content_size_bytes
+    if len(data) < end:
+        return None
+    content_size: int | None = None
+    if content_size_bytes:
+        content_size = int.from_bytes(data[position:end], "little")
+        if content_size_bytes == 2:
+            content_size += 256
+    if single_segment:
+        assert content_size is not None
+        window_size = content_size
+    return ZstdFrameHeader(
+        length=end,
+        window_size=window_size,
+        content_size=content_size,
+        has_dictionary_id=bool(descriptor & _DICTIONARY_ID_FLAG),
+        reserved_bit=bool(descriptor & _RESERVED_BIT),
+        content_checksum=bool(descriptor & _CONTENT_CHECKSUM_FLAG),
+    )
+
+
+class ZstdFrame:
+    """Exactly one Zstandard frame, decompressed in bounded steps.
+
+    The frame header is buffered until complete and checked before any
+    decompression: a reserved bit or a dictionary ID is a `zstd` failure, a
+    window over `ZSTD_MAX_WINDOW_BYTES` a `resource_limit` failure, and a
+    declared content size other than `open_size` a `size` failure. The
+    decoder's own window limit is the same, as a second bound. A frame
+    content checksum is verified by the decoder. Corrupt data, truncation,
+    and any byte after the frame, including a second or skippable frame
+    and zero padding, are `zstd` failures.
+    """
+
+    def __init__(self, open_size: int) -> None:
+        self._open_size = open_size
+        self._header = b""
+        self._decompressor: ZstdDecompressor | None = None
+
+    def feed(self, data: bytes, accept: Callable[[bytes], None]) -> None:
+        if self._decompressor is None:
+            self._header += data
+            header = parse_zstd_frame_header(self._header)
+            if header is None:
+                return
+            self._check(header)
+            self._decompressor = ZstdDecompressor(
+                options={DecompressionParameter.window_log_max: _ZSTD_WINDOW_LOG_MAX}
+            )
+            data, self._header = self._header, b""
+        self._decompress(self._decompressor, data, accept)
+
+    def close(self, accept: Callable[[bytes], None]) -> None:
+        decompressor = self._decompressor
+        if decompressor is None or not decompressor.eof:
+            raise RepositoryDataError("zstd")
+
+    def _check(self, header: ZstdFrameHeader) -> None:
+        if header.reserved_bit or header.has_dictionary_id:
+            raise RepositoryDataError("zstd")
+        if header.window_size > ZSTD_MAX_WINDOW_BYTES:
+            raise RepositoryDataError("resource_limit")
+        if header.content_size is not None and header.content_size != self._open_size:
+            raise RepositoryDataError("size")
+
+    @staticmethod
+    def _decompress(
+        decompressor: ZstdDecompressor,
+        data: bytes,
+        accept: Callable[[bytes], None],
+    ) -> None:
+        if decompressor.eof:
+            if data:
+                raise RepositoryDataError("zstd")
+            return
+        try:
+            output = decompressor.decompress(data, _DECOMPRESS_CHUNK)
+            accept(output)
+            # The decoder keeps unconsumed input; drain it in bounded steps.
+            while output and not decompressor.eof and not decompressor.needs_input:
+                output = decompressor.decompress(b"", _DECOMPRESS_CHUNK)
+                accept(output)
+        except ZstdError:
+            raise RepositoryDataError("zstd") from None
+        if decompressor.eof and decompressor.unused_data:
+            raise RepositoryDataError("zstd")

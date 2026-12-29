@@ -31,9 +31,9 @@ from typing import Any, Final
 import pytest
 
 from app.services.packages.ibs_repodata import (
-    POOL_PRIMARY_MAX_COMPRESSED_BYTES,
-    POOL_PRIMARY_MAX_OPEN_BYTES,
-    POOL_PRIMARY_MAX_RATIO,
+    PRIMARY_MAX_COMPRESSED_BYTES,
+    PRIMARY_MAX_OPEN_BYTES,
+    PRIMARY_MAX_RATIO,
     RECOGNIZED_ARCHITECTURES,
     REPOMD_MAX_BYTES,
     REPOMD_MAX_DEPTH,
@@ -118,7 +118,7 @@ def _repomd(
 
 def _failure(content: bytes) -> str:
     with pytest.raises(RepositoryDataError) as caught:
-        parse_repomd(content)
+        parse_repomd(content, "updateinfo")
     return caught.value.category
 
 
@@ -392,13 +392,17 @@ def _fixture_identity(name: str) -> ArtifactIdentity:
 
 @pytest.mark.parametrize("name", REPOMD_WITH_UPDATEINFO)
 def test_parse_repomd_live_fixture_returns_the_declared_identity(name: str) -> None:
-    assert parse_repomd(load_repomd_fixture(name)) == _fixture_identity(name)
+    assert parse_repomd(load_repomd_fixture(name), "updateinfo") == _fixture_identity(
+        name
+    )
 
 
 def test_parse_repomd_current_fixture_returns_exact_values() -> None:
     checksum = "fa618aba4fb91be6c4ba5d732e175f4a89c81af8cd1667e64c167c15540b79c8"
 
-    assert parse_repomd(load_repomd_fixture("current")) == ArtifactIdentity(
+    assert parse_repomd(
+        load_repomd_fixture("current"), "updateinfo"
+    ) == ArtifactIdentity(
         location=f"repodata/{checksum}-updateinfo.xml.gz",
         checksum_type="sha256",
         checksum=checksum,
@@ -411,7 +415,7 @@ def test_parse_repomd_current_fixture_returns_exact_values() -> None:
 
 
 def test_parse_repomd_legacy_fixture_returns_sha1_identity() -> None:
-    identity = parse_repomd(load_repomd_fixture("legacy_sha1"))
+    identity = parse_repomd(load_repomd_fixture("legacy_sha1"), "updateinfo")
 
     assert identity is not None
     assert identity.location == "repodata/updateinfo.xml.gz"
@@ -422,18 +426,18 @@ def test_parse_repomd_legacy_fixture_returns_sha1_identity() -> None:
 
 @pytest.mark.parametrize("name", ["espos_no_updateinfo", "source_no_updateinfo"])
 def test_parse_repomd_live_fixture_without_updateinfo_returns_none(name: str) -> None:
-    assert parse_repomd(load_repomd_fixture(name)) is None
+    assert parse_repomd(load_repomd_fixture(name), "updateinfo") is None
 
 
 # --- Repomd: structure and cardinality ---------------------------------------
 
 
 def test_parse_repomd_valid_entry_returns_identity() -> None:
-    assert parse_repomd(_repomd()) == _identity(_ITEM)
+    assert parse_repomd(_repomd(), "updateinfo") == _identity(_ITEM)
 
 
 def test_parse_repomd_zero_updateinfo_entries_returns_none() -> None:
-    assert parse_repomd(repomd_document()) is None
+    assert parse_repomd(repomd_document(), "updateinfo") is None
 
 
 def test_parse_repomd_two_updateinfo_entries_raises_xml_structure() -> None:
@@ -478,13 +482,13 @@ def test_parse_repomd_prefixed_names_in_exact_namespace_are_accepted() -> None:
     prefixed = entry.replace("<", "<r:").replace("<r:/", "</r:")
     content = f'<r:repomd xmlns:r="{REPOMD_NAMESPACE}">{prefixed}</r:repomd>'.encode()
 
-    assert parse_repomd(content) == _identity(_ITEM)
+    assert parse_repomd(content, "updateinfo") == _identity(_ITEM)
 
 
 def test_parse_repomd_nested_updateinfo_entry_is_ignored() -> None:
     nested = f"<tags>{updateinfo_data(_ITEM)}</tags>"
 
-    assert parse_repomd(repomd_document(nested)) is None
+    assert parse_repomd(repomd_document(nested), "updateinfo") is None
 
 
 @pytest.mark.parametrize(
@@ -499,7 +503,7 @@ def test_parse_repomd_nested_updateinfo_entry_is_ignored() -> None:
 def test_parse_repomd_inexact_updateinfo_type_is_ignored(replacement: str) -> None:
     entry = updateinfo_data(_ITEM).replace('type="updateinfo"', replacement, 1)
 
-    assert parse_repomd(repomd_document(entry)) is None
+    assert parse_repomd(repomd_document(entry), "updateinfo") is None
 
 
 def test_parse_repomd_data_in_other_namespace_is_ignored() -> None:
@@ -509,7 +513,7 @@ def test_parse_repomd_data_in_other_namespace_is_ignored() -> None:
         .replace("</data>", "</o:data>")
     )
 
-    assert parse_repomd(repomd_document(entry)) is None
+    assert parse_repomd(repomd_document(entry), "updateinfo") is None
 
 
 @pytest.mark.parametrize("field", _FIELDS)
@@ -561,9 +565,9 @@ def test_parse_repomd_unknown_elements_and_attributes_are_ignored() -> None:
         .replace("</data>", f"{extra_children}</data>")
     )
 
-    assert parse_repomd(repomd_document(entry, "<unknown><data/></unknown>")) == (
-        _identity(_ITEM)
-    )
+    assert parse_repomd(
+        repomd_document(entry, "<unknown><data/></unknown>"), "updateinfo"
+    ) == (_identity(_ITEM))
 
 
 # --- Repomd: checksums --------------------------------------------------------
@@ -577,6 +581,8 @@ def test_parse_repomd_unknown_elements_and_attributes_are_ignored() -> None:
         ("sha256", _HEX64[:32].upper() + _HEX64[32:]),
         ("sha", _HEX40),
         ("sha", _HEX40.upper()),
+        ("sha512", _HEX64 * 2),
+        ("sha512", (_HEX64 * 2).upper()),
     ],
 )
 @pytest.mark.parametrize("field", ["checksum", "open-checksum"])
@@ -585,7 +591,7 @@ def test_parse_repomd_supported_checksum_is_accepted_lowercased(
 ) -> None:
     markup = f'<{field} type="{algorithm}">{value}</{field}>'
 
-    identity = parse_repomd(_repomd(overrides={field: markup}))
+    identity = parse_repomd(_repomd(overrides={field: markup}), "updateinfo")
 
     assert identity is not None
     if field == "checksum":
@@ -604,7 +610,8 @@ def test_parse_repomd_supported_checksum_is_accepted_lowercased(
         pytest.param('type="sha1"', _HEX40, id="sha1-name"),
         pytest.param('type="SHA256"', _HEX64, id="uppercase-name"),
         pytest.param('type="Sha"', _HEX40, id="mixed-case-sha"),
-        pytest.param('type="sha512"', _HEX64 * 2, id="sha512"),
+        pytest.param('type="SHA512"', _HEX64 * 2, id="uppercase-sha512-name"),
+        pytest.param('type="sha384"', _HEX64 + _HEX64[:32], id="sha384"),
         pytest.param('type=" sha256"', _HEX64, id="padded-name"),
         pytest.param("", _HEX64, id="missing-type"),
         pytest.param('type=""', _HEX64, id="empty-type"),
@@ -612,6 +619,10 @@ def test_parse_repomd_supported_checksum_is_accepted_lowercased(
         pytest.param('type="sha256"', _HEX64 + "0", id="long"),
         pytest.param('type="sha256"', _HEX40, id="sha1-length-for-sha256"),
         pytest.param('type="sha"', _HEX64, id="sha256-length-for-sha"),
+        pytest.param('type="sha512"', _HEX64, id="sha256-length-for-sha512"),
+        pytest.param('type="sha512"', (_HEX64 * 2)[:127], id="short-sha512"),
+        pytest.param('type="sha256"', _HEX64 * 2, id="sha512-length-for-sha256"),
+        pytest.param('type="sha"', _HEX64 * 2, id="sha512-length-for-sha"),
         pytest.param('type="sha256"', "g" + _HEX64[1:], id="non-hex"),
         pytest.param('type="sha256"', "0x" + _HEX64[2:], id="hex-prefix"),
         pytest.param('type="sha256"', f" {_HEX64}", id="leading-space"),
@@ -663,7 +674,7 @@ def test_parse_repomd_non_canonical_number_raises_xml_structure(
 
 def test_parse_repomd_zero_timestamp_is_accepted() -> None:
     identity = parse_repomd(
-        _repomd(overrides={"timestamp": "<timestamp>0</timestamp>"})
+        _repomd(overrides={"timestamp": "<timestamp>0</timestamp>"}), "updateinfo"
     )
 
     assert identity is not None
@@ -687,7 +698,7 @@ def test_parse_repomd_zero_compressed_size_raises_size() -> None:
     ],
 )
 def test_parse_repomd_sizes_at_limits_are_accepted(size: int, open_size: int) -> None:
-    identity = parse_repomd(_repomd(overrides=_sizes(size, open_size)))
+    identity = parse_repomd(_repomd(overrides=_sizes(size, open_size)), "updateinfo")
 
     assert identity is not None
     assert (identity.size, identity.open_size) == (size, open_size)
@@ -797,7 +808,7 @@ def test_parse_repomd_depth_at_limit_is_accepted() -> None:
 
     content = _repomd(extra="<x>" * depth + "</x>" * depth)
 
-    assert parse_repomd(content) == _identity(_ITEM)
+    assert parse_repomd(content, "updateinfo") == _identity(_ITEM)
 
 
 def test_parse_repomd_depth_over_limit_raises_resource_limit() -> None:
@@ -813,7 +824,7 @@ def test_parse_repomd_element_count_at_limit_is_accepted() -> None:
 
     content = _repomd(extra="<x/>" * (REPOMD_MAX_ELEMENTS - base))
 
-    assert parse_repomd(content) == _identity(_ITEM)
+    assert parse_repomd(content, "updateinfo") == _identity(_ITEM)
 
 
 def test_parse_repomd_element_count_over_limit_raises_resource_limit() -> None:
@@ -876,8 +887,8 @@ def test_parse_repomd_data_type_with_inadmissible_reference_raises_xml_structure
 
 
 def test_identity_same_document_parsed_twice_is_equal() -> None:
-    first = parse_repomd(_repomd())
-    second = parse_repomd(_repomd())
+    first = parse_repomd(_repomd(), "updateinfo")
+    second = parse_repomd(_repomd(), "updateinfo")
 
     assert first == second
     assert hash(first) == hash(second)
@@ -892,7 +903,9 @@ def test_identity_checksum_case_does_not_change_equality() -> None:
         ),
     }
 
-    assert parse_repomd(_repomd(overrides=upper)) == parse_repomd(_repomd())
+    assert parse_repomd(_repomd(overrides=upper), "updateinfo") == parse_repomd(
+        _repomd(), "updateinfo"
+    )
 
 
 @pytest.mark.parametrize(
@@ -930,10 +943,10 @@ def test_identity_checksum_case_does_not_change_equality() -> None:
     ],
 )
 def test_identity_any_differing_field_is_unequal(overrides: dict[str, str]) -> None:
-    changed = parse_repomd(_repomd(overrides=overrides))
+    changed = parse_repomd(_repomd(overrides=overrides), "updateinfo")
 
     assert changed is not None
-    assert changed != parse_repomd(_repomd())
+    assert changed != parse_repomd(_repomd(), "updateinfo")
 
 
 @pytest.mark.parametrize(
@@ -1156,7 +1169,10 @@ def test_parse_pool_repomd_non_gzip_location_ships_nothing(href: str) -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        pytest.param({"checksum": f'<checksum type="sha512">{"c" * 128}</checksum>'}),
+        pytest.param(
+            {"checksum": f'<checksum type="sha512">{"c" * 64}</checksum>'},
+            id="sha512-length",
+        ),
         pytest.param({"checksum": '<checksum type="md5">zz</checksum>'}, id="md5"),
         pytest.param({"checksum": "<checksum><x/></checksum>"}, id="child-element"),
         pytest.param(
@@ -1246,9 +1262,9 @@ def test_parse_pool_repomd_gzip_duplicate_field_raises_xml_structure(
     ("overrides", "category"),
     [
         pytest.param(
-            {"checksum": f'<checksum type="sha512">{"c" * 128}</checksum>'},
+            {"checksum": f'<checksum type="sha512">{"c" * 64}</checksum>'},
             "checksum",
-            id="sha512",
+            id="sha512-length",
         ),
         pytest.param(
             {
@@ -1289,13 +1305,13 @@ def test_parse_pool_repomd_gzip_malformed_field_fails(
 @pytest.mark.parametrize(
     ("size", "open_size"),
     [
-        pytest.param(POOL_PRIMARY_MAX_COMPRESSED_BYTES, 1, id="compressed-at-limit"),
+        pytest.param(PRIMARY_MAX_COMPRESSED_BYTES, 1, id="compressed-at-limit"),
         pytest.param(
-            POOL_PRIMARY_MAX_COMPRESSED_BYTES,
-            POOL_PRIMARY_MAX_OPEN_BYTES,
+            PRIMARY_MAX_COMPRESSED_BYTES,
+            PRIMARY_MAX_OPEN_BYTES,
             id="open-at-limit",
         ),
-        pytest.param(1000, 1000 * POOL_PRIMARY_MAX_RATIO, id="ratio-at-limit"),
+        pytest.param(1000, 1000 * PRIMARY_MAX_RATIO, id="ratio-at-limit"),
     ],
 )
 def test_parse_pool_repomd_sizes_at_pool_limits_are_accepted(
@@ -1312,17 +1328,15 @@ def test_parse_pool_repomd_sizes_at_pool_limits_are_accepted(
     [
         pytest.param(0, 0, "size", id="zero"),
         pytest.param(
-            POOL_PRIMARY_MAX_COMPRESSED_BYTES + 1, 1, "resource_limit", id="compressed"
+            PRIMARY_MAX_COMPRESSED_BYTES + 1, 1, "resource_limit", id="compressed"
         ),
         pytest.param(
-            POOL_PRIMARY_MAX_COMPRESSED_BYTES,
-            POOL_PRIMARY_MAX_OPEN_BYTES + 1,
+            PRIMARY_MAX_COMPRESSED_BYTES,
+            PRIMARY_MAX_OPEN_BYTES + 1,
             "resource_limit",
             id="open",
         ),
-        pytest.param(
-            1000, 1000 * POOL_PRIMARY_MAX_RATIO + 1, "resource_limit", id="ratio"
-        ),
+        pytest.param(1000, 1000 * PRIMARY_MAX_RATIO + 1, "resource_limit", id="ratio"),
     ],
 )
 def test_parse_pool_repomd_sizes_outside_pool_limits_fail(
@@ -1331,10 +1345,10 @@ def test_parse_pool_repomd_sizes_outside_pool_limits_fail(
     assert _pool_failure(_pool_repomd(overrides=_sizes(size, open_size))) == category
 
 
-def test_pool_primary_limit_constants_match_the_specification() -> None:
-    assert POOL_PRIMARY_MAX_COMPRESSED_BYTES == 32 * 1024 * 1024
-    assert POOL_PRIMARY_MAX_OPEN_BYTES == 256 * 1024 * 1024
-    assert POOL_PRIMARY_MAX_RATIO == 100
+def test_primary_limit_constants_match_the_specification() -> None:
+    assert PRIMARY_MAX_COMPRESSED_BYTES == 32 * 1024 * 1024
+    assert PRIMARY_MAX_OPEN_BYTES == 512 * 1024 * 1024
+    assert PRIMARY_MAX_RATIO == 100
 
 
 @pytest.mark.parametrize(

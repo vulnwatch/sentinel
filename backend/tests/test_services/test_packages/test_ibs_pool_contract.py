@@ -155,8 +155,7 @@ def test_zstd_pool_primary_location_is_not_gzip_and_uses_sha512() -> None:
     entry = _entry("zstd")
 
     assert (_child(entry, "location").get("href") or "").endswith(".xml.zst")
-    # Not an accepted repomd checksum name: never validated for a non-gzip
-    # primary.
+    # Never validated for a pool, whose non-gzip primary ships nothing.
     assert _child(entry, "checksum").get("type") == "sha512"
     assert _child(entry, "open-checksum").get("type") == "sha512"
 

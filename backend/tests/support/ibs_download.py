@@ -50,6 +50,44 @@ Verification Status):
   (`SUSE:Updates:RES:7-LTSS:x86_64`), which the contract treats as a
   repository failure.
 
+The Product repository files were captured the same way on 2026-12-29
+(docs/features/packages/git-product-release-detection.md, External
+Contract Verification Status), from the `product` repositories of
+`SUSE:Products:SLE-Product-SLES:16.0:x86_64` and
+`SUSE:Products:Multi-Linux-Manager-Server:5.1:x86_64`; provenance is in the
+`products` section of `responses.json`:
+
+- `repomd_product_sles_16_0.xml` and `repomd_product_mlm_server_5_1.xml`
+  are complete `repomd.xml` documents stored as served: zstd `primary` and
+  `updateinfo` entries with `sha512` checksums. They contain repository
+  metadata and signing-key fingerprints only; no personal identifier was
+  present.
+- `updateinfo_product_sles_16_0.xml` is a reduced excerpt of the
+  decompressed SLES 16.0 updateinfo: six advisories (two recommended, one
+  with `nosrc` entries; three stable security advisories, one of the
+  kernel and one with two source packages; and one stable security
+  advisory with an empty `references`), sanitized and trimmed as the
+  `updateinfo_<family>.xml` documents above.
+- `primary_product_sles_16_0.xml` is a reduced excerpt of the decompressed
+  SLES 16.0 primary: the root as served (its `packages` attribute set to
+  the kept count) and seven binary entries, two of them built from
+  `.nosrc.rpm` source RPMs. `summary`, `description`, `packager`, and
+  `url` were replaced with fictional values, dependency lists were cut to
+  two entries, and file entries were dropped.
+- `responses.json` (`products`) records the HTTP shapes: `repomd.xml` as
+  `application/xml;name="repomd.xml"`; the SLES 16.0 artifacts as one
+  same-path HTTP 302 to `dist.suse.de` (served as `text/xml` with an empty
+  body) followed by `application/zstd`; the Multi-Linux Manager artifacts
+  served directly as `application/x-download` with a `name` parameter;
+  and, per artifact, that the complete downloaded bytes matched the repomd
+  sizes and `sha512` checksums, its frame header (`28b52ffd0060`: no
+  content size, checksum, or dictionary ID, a 4 MiB window), and that it
+  was exactly one frame without trailing bytes.
+
+The excerpts do not match the checksums of the repomd fixtures. Tests
+compress them with the live frame parameters (`zstd_frame()`), whose
+header equals the recorded one.
+
 `DownloadServer` is an `httpx.MockTransport` handler serving fictional
 repositories under `TEST_BASE_URL` with live-shaped responses: `repomd.xml`
 as `application/xml;name="repomd.xml"`, the updateinfo artifact as a
@@ -62,8 +100,9 @@ handed out, so tests can prove that a download was aborted early.
 `candidate()` and `observe()` drive one `ProductRepositoryDownloads`
 invocation against such a client.
 
-Consumers: `tests/test_services/test_packages/test_ibs_download_contract.py`
-and the `test_ibs_*` boundary tests in the same directory.
+Consumers: `tests/test_services/test_packages/test_ibs_download_contract.py`,
+`test_git_product_repository_contract.py`, and the `test_ibs_*` boundary
+tests in the same directory.
 """
 
 from __future__ import annotations
@@ -73,6 +112,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
+from compression.zstd import CompressionParameter, ZstdCompressor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -127,6 +167,12 @@ REPOMD_NAMESPACE: Final = "http://linux.duke.edu/metadata/repo"
 
 def load_repomd_fixture(name: str) -> bytes:
     return (FIXTURE_DIR / f"repomd_{name}.xml").read_bytes()
+
+
+def load_product_fixture(name: str) -> bytes:
+    """A Product repository fixture by its file stem, such as
+    `repomd_product_sles_16_0`."""
+    return (FIXTURE_DIR / f"{name}.xml").read_bytes()
 
 
 def load_updateinfo_fixture(name: str) -> bytes:
@@ -239,7 +285,9 @@ class Artifact:
 
     @property
     def algorithm(self) -> str:
-        return {"sha256": "sha256", "sha": "sha1"}[self.checksum_type]
+        return {"sha512": "sha512", "sha256": "sha256", "sha": "sha1"}[
+            self.checksum_type
+        ]
 
     @property
     def checksum(self) -> str:
@@ -256,6 +304,68 @@ class Artifact:
 
 def artifact(open_bytes: bytes, **kwargs: Any) -> Artifact:
     return Artifact(compressed=gzip_member(open_bytes), open_bytes=open_bytes, **kwargs)
+
+
+LIVE_ZSTD_WINDOW_LOG: Final = 22
+"""The window of every live zstd artifact examined: 4 MiB."""
+
+
+def zstd_frame(
+    data: bytes,
+    *,
+    content_size: bool = False,
+    checksum: bool = False,
+    window_log: int = LIVE_ZSTD_WINDOW_LOG,
+) -> bytes:
+    """One Zstandard frame of `data`.
+
+    The defaults give the live frame header (`28 b5 2f fd 00 60`): no
+    declared content size, no content checksum, no dictionary ID, and a
+    4 MiB window. `content_size` declares the size, which the library
+    then encodes in a single-segment frame when `data` fits the window.
+    """
+    compressor = ZstdCompressor(
+        options={
+            CompressionParameter.window_log: window_log,
+            CompressionParameter.checksum_flag: int(checksum),
+            CompressionParameter.content_size_flag: int(content_size),
+        }
+    )
+    if content_size:
+        return compressor.compress(data, ZstdCompressor.FLUSH_FRAME)
+    return compressor.compress(data) + compressor.flush(ZstdCompressor.FLUSH_FRAME)
+
+
+def zstd_artifact(
+    open_bytes: bytes,
+    *,
+    compressed: bytes | None = None,
+    data_type: str = "updateinfo",
+    checksum_type: str = "sha512",
+    **kwargs: Any,
+) -> Artifact:
+    """A zstd artifact at `repodata/{sha512}-{data_type}.xml.zst`, in the
+    live shape unless `compressed` gives other frame bytes."""
+    frame = zstd_frame(open_bytes) if compressed is None else compressed
+    location = kwargs.pop("location", None)
+    if location is None:
+        location = f"repodata/{hashlib.sha512(frame).hexdigest()}-{data_type}.xml.zst"
+    return Artifact(
+        compressed=frame,
+        open_bytes=open_bytes,
+        checksum_type=checksum_type,
+        location=location,
+        **kwargs,
+    )
+
+
+def artifact_response(item: Artifact) -> httpx.Response:
+    """The live final response of `item`: `application/zstd` (as
+    `dist.suse.de` serves it) for a `.zst` location, `application/x-gzip`
+    otherwise."""
+    if item.href.endswith(".zst"):
+        return gzip_response(item.compressed, content_type="application/zstd")
+    return gzip_response(item.compressed)
 
 
 def updateinfo_data(
@@ -385,7 +495,7 @@ class DownloadServer:
                 return xml_response(repomd_document(*data))
             if item is not None and path == f"{root}/{item.href}":
                 if request.url.host == REDIRECT_HOST or repo_name in self.direct:
-                    return gzip_response(item.compressed)
+                    return artifact_response(item)
                 return redirect_response(
                     f"https://{REDIRECT_HOST}{request.url.raw_path.decode()}"
                 )

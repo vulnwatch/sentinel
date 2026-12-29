@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<updates>
+  <update from="maintenance@example.invalid" status="stable" type="recommended" version="1">
+    <id>SUSE-SLES-16.0-10</id>
+    <title>Fictional title of SUSE-SLES-16.0-10</title>
+    <severity>important</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1762336903" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1248137" id="1248137" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1250076" id="1250076" title="Fictional reference title" type="bugzilla" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="suse-migration-pre-checks" epoch="0" version="2.1.26" release="160000.1.1" arch="noarch" src="noarch/suse-migration-pre-checks-2.1.26-160000.1.1.noarch.rpm">
+          <filename>suse-migration-pre-checks-2.1.26-160000.1.1.noarch.rpm</filename>
+        </package>
+        <package name="suse-migration-services" epoch="0" version="2.1.26" release="160000.1.1" arch="src" src="src/suse-migration-services-2.1.26-160000.1.1.src.rpm">
+          <filename>suse-migration-services-2.1.26-160000.1.1.src.rpm</filename>
+        </package>
+        <package name="suse-migration-services-common" epoch="0" version="2.1.26" release="160000.1.1" arch="noarch" src="noarch/suse-migration-services-common-2.1.26-160000.1.1.noarch.rpm">
+          <filename>suse-migration-services-common-2.1.26-160000.1.1.noarch.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+  <update from="maintenance@example.invalid" status="stable" type="recommended" version="1">
+    <id>SUSE-SLES-16.0-100</id>
+    <title>Fictional title of SUSE-SLES-16.0-100</title>
+    <severity>moderate</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1765447561" />
+    <references>
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="cargo1.89" epoch="0" version="1.89.0" release="160000.1.1" arch="x86_64" src="x86_64/cargo1.89-1.89.0-160000.1.1.x86_64.rpm">
+          <filename>cargo1.89-1.89.0-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="cargo1.89-debuginfo" epoch="0" version="1.89.0" release="160000.1.1" arch="x86_64" src="x86_64/cargo1.89-debuginfo-1.89.0-160000.1.1.x86_64.rpm">
+          <filename>cargo1.89-debuginfo-1.89.0-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="rust1.89" epoch="0" version="1.89.0" release="160000.1.1" arch="nosrc" src="nosrc/rust1.89-1.89.0-160000.1.1.nosrc.rpm">
+          <filename>rust1.89-1.89.0-160000.1.1.nosrc.rpm</filename>
+        </package>
+        <package name="rust1.90" epoch="0" version="1.90.0" release="160000.1.1" arch="nosrc" src="nosrc/rust1.90-1.90.0-160000.1.1.nosrc.rpm">
+          <filename>rust1.90-1.90.0-160000.1.1.nosrc.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-16.0-1026</id>
+    <title>Fictional title of SUSE-SLES-16.0-1026</title>
+    <severity>moderate</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1782139298" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1257235" id="1257235" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1261546" id="1261546" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-24401" id="CVE-2026-24401" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-34933" id="CVE-2026-34933" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="avahi" epoch="0" version="0.8" release="160000.5.1" arch="src" src="src/avahi-0.8-160000.5.1.src.rpm">
+          <filename>avahi-0.8-160000.5.1.src.rpm</filename>
+        </package>
+        <package name="avahi" epoch="0" version="0.8" release="160000.5.1" arch="x86_64" src="x86_64/avahi-0.8-160000.5.1.x86_64.rpm">
+          <filename>avahi-0.8-160000.5.1.x86_64.rpm</filename>
+        </package>
+        <package name="avahi-autoipd" epoch="0" version="0.8" release="160000.5.1" arch="x86_64" src="x86_64/avahi-autoipd-0.8-160000.5.1.x86_64.rpm">
+          <filename>avahi-autoipd-0.8-160000.5.1.x86_64.rpm</filename>
+        </package>
+        <package name="avahi-glib2" epoch="0" version="0.8" release="160000.5.1" arch="src" src="src/avahi-glib2-0.8-160000.5.1.src.rpm">
+          <filename>avahi-glib2-0.8-160000.5.1.src.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-16.0-113</id>
+    <title>Fictional title of SUSE-SLES-16.0-113</title>
+    <severity>important</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1766158392" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1235463" id="1235463" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1243474" id="1243474" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-50253" id="CVE-2022-50253" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-37916" id="CVE-2025-37916" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-38084" id="CVE-2025-38084" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="kernel-devel" epoch="0" version="6.12.0" release="160000.8.1" arch="noarch" src="noarch/kernel-devel-6.12.0-160000.8.1.noarch.rpm">
+          <filename>kernel-devel-6.12.0-160000.8.1.noarch.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-macros" epoch="0" version="6.12.0" release="160000.8.1" arch="noarch" src="noarch/kernel-macros-6.12.0-160000.8.1.noarch.rpm">
+          <filename>kernel-macros-6.12.0-160000.8.1.noarch.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-source" epoch="0" version="6.12.0" release="160000.8.1" arch="src" src="src/kernel-source-6.12.0-160000.8.1.src.rpm">
+          <filename>kernel-source-6.12.0-160000.8.1.src.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-default-base" epoch="0" version="6.12.0" release="160000.8.1.160000.2.5" arch="src" src="src/kernel-default-base-6.12.0-160000.8.1.160000.2.5.src.rpm">
+          <filename>kernel-default-base-6.12.0-160000.8.1.160000.2.5.src.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-default" epoch="0" version="6.12.0" release="160000.8.1" arch="nosrc" src="nosrc/kernel-default-6.12.0-160000.8.1.nosrc.rpm">
+          <filename>kernel-default-6.12.0-160000.8.1.nosrc.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-docs" epoch="0" version="6.12.0" release="160000.8.1" arch="nosrc" src="nosrc/kernel-docs-6.12.0-160000.8.1.nosrc.rpm">
+          <filename>kernel-docs-6.12.0-160000.8.1.nosrc.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-kvmsmall" epoch="0" version="6.12.0" release="160000.8.1" arch="nosrc" src="nosrc/kernel-kvmsmall-6.12.0-160000.8.1.nosrc.rpm">
+          <filename>kernel-kvmsmall-6.12.0-160000.8.1.nosrc.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-obs-qa" epoch="0" version="6.12.0" release="160000.8.1" arch="src" src="src/kernel-obs-qa-6.12.0-160000.8.1.src.rpm">
+          <filename>kernel-obs-qa-6.12.0-160000.8.1.src.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-syms" epoch="0" version="6.12.0" release="160000.8.1" arch="src" src="src/kernel-syms-6.12.0-160000.8.1.src.rpm">
+          <filename>kernel-syms-6.12.0-160000.8.1.src.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-16.0-1187</id>
+    <title>Fictional title of SUSE-SLES-16.0-1187</title>
+    <severity>important</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1783518327" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1268402" id="1268402" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1268407" id="1268407" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-8286" id="CVE-2026-8286" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-8458" id="CVE-2026-8458" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-8924" id="CVE-2026-8924" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="curl" epoch="0" version="8.14.1" release="160000.8.1" arch="src" src="src/curl-8.14.1-160000.8.1.src.rpm">
+          <filename>curl-8.14.1-160000.8.1.src.rpm</filename>
+        </package>
+        <package name="curl" epoch="0" version="8.14.1" release="160000.8.1" arch="x86_64" src="x86_64/curl-8.14.1-160000.8.1.x86_64.rpm">
+          <filename>curl-8.14.1-160000.8.1.x86_64.rpm</filename>
+        </package>
+        <package name="curl-debuginfo" epoch="0" version="8.14.1" release="160000.8.1" arch="x86_64" src="x86_64/curl-debuginfo-8.14.1-160000.8.1.x86_64.rpm">
+          <filename>curl-debuginfo-8.14.1-160000.8.1.x86_64.rpm</filename>
+        </package>
+        <package name="curl-mini" epoch="0" version="8.14.1" release="160000.8.1" arch="src" src="src/curl-mini-8.14.1-160000.8.1.src.rpm">
+          <filename>curl-mini-8.14.1-160000.8.1.src.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-16.0-1590</id>
+    <title>Fictional title of SUSE-SLES-16.0-1590</title>
+    <severity>moderate</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1788358105" />
+    <references>
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="lkl" epoch="0" version="0.6.4+git.4863.9c68545add5d" release="160000.1.1" arch="src" src="src/lkl-0.6.4+git.4863.9c68545add5d-160000.1.1.src.rpm">
+          <filename>lkl-0.6.4+git.4863.9c68545add5d-160000.1.1.src.rpm</filename>
+        </package>
+        <package name="lkl-debuginfo" epoch="0" version="0.6.4+git.4863.9c68545add5d" release="160000.1.1" arch="x86_64" src="x86_64/lkl-debuginfo-0.6.4+git.4863.9c68545add5d-160000.1.1.x86_64.rpm">
+          <filename>lkl-debuginfo-0.6.4+git.4863.9c68545add5d-160000.1.1.x86_64.rpm</filename>
+        </package>
+        <package name="lkl-debugsource" epoch="0" version="0.6.4+git.4863.9c68545add5d" release="160000.1.1" arch="x86_64" src="x86_64/lkl-debugsource-0.6.4+git.4863.9c68545add5d-160000.1.1.x86_64.rpm">
+          <filename>lkl-debugsource-0.6.4+git.4863.9c68545add5d-160000.1.1.x86_64.rpm</filename>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+</updates>
