@@ -1,12 +1,14 @@
 """TicketPackageTrack model — one package's maintenance track in one Ticket.
 
 See `docs/data-model.md` (TicketPackageTrack, PackageStatus Enum,
-DeliveryStatus Enum, WorkflowType Enum) and
+DeliveryStatus Enum, WorkflowType Enum),
 `docs/features/packages/package-model.md` (Data Model, Three Orthogonal
-Dimensions, Exclusion and Actionability) for the full specification. This
-module implements only the persistence record; affectedness and delivery
-mutations, exclusion and restoration, and actionability belong to
-`package_service`.
+Dimensions, Exclusion and Actionability), and
+`docs/features/packages/git-track-release-detection.md` (Fix Evidence Count)
+for the full specification. This module implements only the persistence
+record; affectedness and delivery mutations, exclusion and restoration, and
+actionability belong to `package_service`, and `fix_evidence_count` is
+written only by Git track release detection.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     UniqueConstraint,
     func,
@@ -27,10 +30,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums import DeliveryStatus, PackageStatus
+from app.core.enums import DeliveryStatus, PackageStatus, WorkflowType
 from app.database import Base
 
 if TYPE_CHECKING:
+    from app.models.git_track_pull_request import GitTrackPullRequest
     from app.models.ticket_package import TicketPackage
     from app.models.ticket_package_product import TicketPackageProduct
     from app.models.track_release_checkpoint import TrackReleaseCheckpoint
@@ -39,18 +43,30 @@ if TYPE_CHECKING:
 class TicketPackageTrack(Base):
     """The affectedness and delivery status of a package in one track.
 
-    The track is identified by the `reference` string (IBS codestream project
-    name or git branch name), unique per package by `(ticket_package_id,
-    reference)`, which also covers the `ticket_package_id` access path.
-    `status` (`PackageStatus`) and `delivery_status` (`DeliveryStatus`) are
-    Category A, protected by `chk_ticket_package_track_status_valid` and
+    The track is identified by the `reference` string, the codestream name
+    that SMELT returns: an IBS project (e.g. `SUSE:SLE-15-SP6:Update`) or a
+    Git codestream (e.g. `SUSE:SLFO:1.2`); the repository and branch of a Git
+    codestream are not stored. `reference` is unique per package by
+    `(ticket_package_id, reference)`, which also covers the
+    `ticket_package_id` access path. `status` (`PackageStatus`) and
+    `delivery_status` (`DeliveryStatus`) are Category A, protected by
+    `chk_ticket_package_track_status_valid` and
     `chk_ticket_package_track_delivery_status_valid`; new records start at
     `ANALYSIS` / `PENDING`. `workflow_type` (`WorkflowType`) is Category B and
     validated by the writing service. `deleted_at` is the direct
     manual-exclusion marker; current actionability is derived at read time
     and never persisted. The FK uses the PostgreSQL default `NO ACTION`
-    (#633 decision A3). An IBS track may have one operational
-    `release_checkpoint`, which is not Ticket domain history.
+    (#633 decision A3).
+
+    `fix_evidence_count` is operational state of Git track release
+    detection (`docs/features/packages/git-track-release-detection.md`, Fix
+    Evidence Count): the highest fix count observed while the track was
+    `FIXED`, or `NULL`. It is written only by that detector as an ordinary
+    update of the row, never appears in an API response, and creates no
+    audit event; `chk_ticket_package_track_fix_evidence_count_coherence`
+    keeps it `NULL` on an IBS track and positive otherwise. An IBS track may
+    have one operational `release_checkpoint` and a Git track its
+    `git_pull_requests`; neither is Ticket domain history.
     """
 
     __tablename__ = "ticket_package_track"
@@ -67,6 +83,11 @@ class TicketPackageTrack(Base):
         CheckConstraint(
             f"delivery_status IN ({', '.join(repr(e.value) for e in DeliveryStatus)})",
             name="chk_ticket_package_track_delivery_status_valid",
+        ),
+        CheckConstraint(
+            "fix_evidence_count IS NULL OR "
+            f"(workflow_type = '{WorkflowType.GIT.value}' AND fix_evidence_count > 0)",
+            name="chk_ticket_package_track_fix_evidence_count_coherence",
         ),
     )
 
@@ -93,6 +114,7 @@ class TicketPackageTrack(Base):
         default=DeliveryStatus.PENDING.value,
         server_default=DeliveryStatus.PENDING.value,
     )
+    fix_evidence_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -128,5 +150,14 @@ class TicketPackageTrack(Base):
         "TrackReleaseCheckpoint",
         back_populates="ticket_package_track",
         uselist=False,
+        passive_deletes="all",
+    )
+    # Operational state of Git track release detection. passive_deletes="all"
+    # for the same reason as `products`: the database FK (ON DELETE RESTRICT)
+    # must reject a track delete instead of SQLAlchemy nulling the pull
+    # requests' NOT NULL FK.
+    git_pull_requests: Mapped[list[GitTrackPullRequest]] = relationship(
+        "GitTrackPullRequest",
+        back_populates="ticket_package_track",
         passive_deletes="all",
     )

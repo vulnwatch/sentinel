@@ -3554,6 +3554,12 @@ REQUEST_CATCH_UP_DISPATCH_FAILED_EVENT: Final = "ibs_request_catch_up_dispatch_f
 """The sanitized WARNING of a failed package-add request catch-up
 publication (ibs-submission-tracking.md, Structured Logs)."""
 
+GIT_TRACK_CATCH_UP_DISPATCH_FAILED_EVENT: Final = (
+    "git_track_release_catch_up_dispatch_failed"
+)
+"""The sanitized WARNING of a failed package-add Git track release catch-up
+publication (git-track-release-detection.md, Structured Logs)."""
+
 
 async def add_package_to_ticket(
     db: AsyncSession,
@@ -3606,13 +3612,15 @@ async def add_package_to_ticket(
     assignment, and reconciliation; (9) when the delegated result created
     at least one track whose persisted `workflow_type` is `ibs`, registers
     exactly one best-effort `run_catch_up("sync_ibs_requests", ticket_id)`
-    publication through `register_post_commit_callback()`, which the
-    transaction owner runs only after its commit (`get_db()`, or the
-    post-ingest and Product catalog backfill owners through
-    `detach_post_commit_callbacks()`); a package-only, Product-only,
-    Git-only, maintainer-only, no-op, or `active_ticket_only`-skipped
-    result registers nothing. Never commits, logs a SMELT body, email,
-    username, URL, or raw exception text, or performs Redis or broker I/O.
+    publication, and when it created at least one `git` track one of
+    `run_catch_up("detect_git_track_releases", ticket_id)`, each through
+    `register_post_commit_callback()`, which the transaction owner runs
+    only after its commit (`get_db()`, or the post-ingest and Product
+    catalog backfill owners through `detach_post_commit_callbacks()`); a
+    package-only, Product-only, maintainer-only, no-op, or
+    `active_ticket_only`-skipped result registers nothing. Never commits,
+    logs a SMELT body, email, username, URL, or raw exception text, or
+    performs Redis or broker I/O.
 
     Q4: returns the delegated `AddPackageResult`.
 
@@ -3660,12 +3668,19 @@ async def add_package_to_ticket(
         allow_excluded_reresolution=allow_excluded_reresolution,
     )
     # Step 9: only `package_tree_changed` lists created tracks.
-    if any(track.workflow_type is WorkflowType.IBS for track in result.created_tracks):
+    workflows = {track.workflow_type for track in result.created_tracks}
+    if WorkflowType.IBS in workflows:
 
-        async def _publish() -> None:
+        async def _publish_request() -> None:
             await _publish_request_catch_up(ticket_id)
 
-        register_post_commit_callback(db, _publish)
+        register_post_commit_callback(db, _publish_request)
+    if WorkflowType.GIT in workflows:
+
+        async def _publish_git_track() -> None:
+            await _publish_git_track_catch_up(ticket_id)
+
+        register_post_commit_callback(db, _publish_git_track)
     return result
 
 
@@ -3675,31 +3690,75 @@ async def _publish_request_catch_up(ticket_id: uuid.UUID) -> None:
     `add_package_to_ticket()` step 9 (ibs-submission-tracking.md,
     Accelerators > Package Addition), run by the transaction owner after
     its commit with no transaction or row lock open: one `run_catch_up`
-    publication for `sync_ibs_requests` and the Ticket, with that fetcher
-    class's queue (`None` keeps the default route). A publication failure
-    is logged once as `ibs_request_catch_up_dispatch_failed` (Ticket UUID,
-    fetcher name, exception class) and absorbed, so it never rolls back or
-    fails the committed package addition and never reaches the owner's
-    generic callback log; the daily fetcher remains the recovery owner.
-    `SoftTimeLimitExceeded`, `MemoryError`, and cancellation propagate.
+    publication for `sync_ibs_requests` and the Ticket, logged as
+    `ibs_request_catch_up_dispatch_failed` when it fails
+    (`_publish_package_add_catch_up()`).
     """
     # Deferred: the fetcher module imports this module through the request
     # reconciliation boundary.
     from app.services.packages.sync_ibs_requests import SyncIbsRequests
 
+    await _publish_package_add_catch_up(
+        ticket_id,
+        fetcher_name=SyncIbsRequests.name,
+        queue=SyncIbsRequests.queue,
+        failure_event=REQUEST_CATCH_UP_DISPATCH_FAILED_EVENT,
+    )
+
+
+async def _publish_git_track_catch_up(ticket_id: uuid.UUID) -> None:
+    """Publish the package-add Git track release catch-up, best effort.
+
+    `add_package_to_ticket()` step 9 (git-track-release-detection.md,
+    Triggers), run by the transaction owner after its commit with no
+    transaction or row lock open: one `run_catch_up` publication for
+    `detect_git_track_releases` and the Ticket, logged as
+    `git_track_release_catch_up_dispatch_failed` when it fails
+    (`_publish_package_add_catch_up()`).
+    """
+    # Deferred: the fetcher module imports this module through the Git
+    # track release reconciliation.
+    from app.services.packages.detect_git_track_releases import (
+        DetectGitTrackReleases,
+    )
+
+    await _publish_package_add_catch_up(
+        ticket_id,
+        fetcher_name=DetectGitTrackReleases.name,
+        queue=DetectGitTrackReleases.queue,
+        failure_event=GIT_TRACK_CATCH_UP_DISPATCH_FAILED_EVENT,
+    )
+
+
+async def _publish_package_add_catch_up(
+    ticket_id: uuid.UUID,
+    *,
+    fetcher_name: str,
+    queue: str | None,
+    failure_event: str,
+) -> None:
+    """One package-add `run_catch_up` publication with the fetcher class's
+    queue (`None` keeps the default route).
+
+    A publication failure is logged once as `failure_event` (Ticket UUID,
+    fetcher name, exception class) and absorbed, so it never rolls back or
+    fails the committed package addition and never reaches the owner's
+    generic callback log; the daily fetcher remains the recovery owner.
+    `SoftTimeLimitExceeded`, `MemoryError`, and cancellation propagate.
+    """
     try:
         await task_publication.publish_task(
             RUN_CATCH_UP_TASK,
-            kwargs={"fetcher_name": SyncIbsRequests.name, "ticket_id": str(ticket_id)},
-            queue=SyncIbsRequests.queue,
+            kwargs={"fetcher_name": fetcher_name, "ticket_id": str(ticket_id)},
+            queue=queue,
         )
     except SoftTimeLimitExceeded, MemoryError:
         raise
     except Exception as exc:
         logger.warning(
-            REQUEST_CATCH_UP_DISPATCH_FAILED_EVENT,
+            failure_event,
             ticket_id=str(ticket_id),
-            fetcher_name=SyncIbsRequests.name,
+            fetcher_name=fetcher_name,
             cause=type(exc).__name__,
         )
 
@@ -4435,10 +4494,10 @@ async def _converge_package(
     roll back the unit and are logged; a manual-zone re-entry is a stale
     no-op. Every other exception escapes with the unit not committed or
     its commit outcome unconfirmed; a drain exception escapes after the
-    unit committed. The step-9 request catch-up that
-    `add_package_to_ticket()` registers for a new IBS track is never run
-    (its session is discarded): the roster publishes the
-    `sync_ibs_requests` catch-up once after every package.
+    unit committed. The step-9 catch-ups that `add_package_to_ticket()`
+    registers for a new IBS or Git track are never run (their session is
+    discarded): the roster publishes the `sync_ibs_requests` and
+    `detect_git_track_releases` catch-ups once after every package.
     """
     try:
         _validate_persisted_package_name(package_name)

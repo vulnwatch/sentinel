@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 import structlog
 from fastapi import Depends
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -47,6 +48,26 @@ class Base(DeclarativeBase):
     """Base class for all SQLAlchemy models."""
 
     pass
+
+
+_CONNECTION_EXCEPTION_CLASS = "08"
+"""SQLSTATE class of connection exceptions."""
+
+
+def commit_definitely_failed(exc: DBAPIError) -> bool:
+    """Whether a `DBAPIError` raised by a commit proves that it did not happen.
+
+    A server-reported error on a connection that is still valid means the
+    commit was rejected. A connection-class error (SQLSTATE class `08`), an
+    invalidated connection, or an error without an SQLSTATE leaves the
+    outcome unknown: the commit is ambiguous.
+    """
+    sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    return (
+        not exc.connection_invalidated
+        and isinstance(sqlstate, str)
+        and not sqlstate.startswith(_CONNECTION_EXCEPTION_CLASS)
+    )
 
 
 # Key under which post-commit callbacks are stashed in `AsyncSession.info`

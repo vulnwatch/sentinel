@@ -39,7 +39,7 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final, Literal
 
 import pytest
 from celery.exceptions import OperationalError as BrokerOperationalError
@@ -61,13 +61,18 @@ from app.services.package_service import (
     PackageAlreadyExcludedError,
     PackageRecordsOutcome,
 )
+from app.services.packages.detect_git_track_releases import DetectGitTrackReleases
 from app.services.packages.sync_ibs_requests import SyncIbsRequests
 from tests.support.cvss_chain import DEFAULT_VERSION
 from tests.support.package_addition import (
+    GIT_TRACK_CATCH_UP_FAILED,
     REQUEST_CATCH_UP_FAILED,
     PackageSmelt,
     add,
+    by_fetcher,
     codestream,
+    git_track_catch_up,
+    git_track_catch_up_failed,
     publish,
     request_catch_up,
     request_catch_up_failed,
@@ -103,6 +108,7 @@ PKG = "fictional-libexample"
 IBS_REF = "Fictional:Product:15-SP7:Update"
 IBS_REF_2 = "Fictional:Product:16.0:Update"
 GIT_REF = "fictional/slfo-1.1"
+GIT_REF_2 = "fictional/slfo-1.2"
 
 MARKER = "fictional-private-marker-5c1e"
 """A private string carried by an injected publication error; it must never
@@ -111,8 +117,9 @@ reach a log."""
 BROKER_URL = f"amqp://sentinel-user:{MARKER}@broker.example.test:5672//"
 """A fictional credential-bearing broker URL carried by the injected error."""
 
-QUEUE = "fictional-ibs-requests"
-"""A fictional queue name for the `SyncIbsRequests.queue` substitution."""
+QUEUE = "fictional-catch-up-queue"
+"""A fictional queue name for the `SyncIbsRequests.queue` and
+`DetectGitTrackReleases.queue` substitutions."""
 
 
 @pytest.fixture(autouse=True)
@@ -176,29 +183,74 @@ def _catch_up_logs(logs: Logs) -> Logs:
     return [
         entry
         for entry in logs
-        if entry["event"] in {REQUEST_CATCH_UP_FAILED, "post_commit_callback_failed"}
+        if entry["event"]
+        in {
+            REQUEST_CATCH_UP_FAILED,
+            GIT_TRACK_CATCH_UP_FAILED,
+            "post_commit_callback_failed",
+        }
     ]
+
+
+async def _committed_callbacks(
+    db: AsyncSession, published: _Publish, count: int
+) -> list[Callable[[], Awaitable[None]]]:
+    """Act as the transaction owner: no publication happened before the
+    commit; commit; detach exactly `count` registered callbacks, still
+    without a publication."""
+    assert published.calls == []
+    await db.commit()
+    callbacks = detach_post_commit_callbacks(db)
+    assert len(callbacks) == count
+    assert published.calls == []
+    return callbacks
 
 
 async def _committed_callback(
     db: AsyncSession, published: _Publish
 ) -> Callable[[], Awaitable[None]]:
-    """Act as the transaction owner: no publication happened before the
-    commit; commit; detach the one registered callback."""
-    assert published.calls == []
-    await db.commit()
-    (callback,) = detach_post_commit_callbacks(db)
-    assert published.calls == []
+    """`_committed_callbacks()` for exactly one registered callback."""
+    (callback,) = await _committed_callbacks(db, published, 1)
     return callback
 
 
-async def _ibs_addition(
-    db: AsyncSession, ticket_factory: TicketFactory
+Workflow = Literal["ibs", "git"]
+
+_WORKFLOWS = [pytest.param("ibs", id="ibs"), pytest.param("git", id="git")]
+
+_ENTRY: Final[frozendict[Workflow, tuple[str, str, WorkflowType]]] = frozendict(
+    {
+        "ibs": (IBS_REF, "IBS", WorkflowType.IBS),
+        "git": (GIT_REF, "SLFO", WorkflowType.GIT),
+    }
+)
+"""The reference, SMELT maintenance process, and persisted workflow of the
+one new track of each workflow."""
+
+
+def _expected_publication(workflow: Workflow, ticket_id: uuid.UUID) -> dict[str, Any]:
+    if workflow == "ibs":
+        return request_catch_up(ticket_id)
+    return git_track_catch_up(ticket_id)
+
+
+def _expected_failure(
+    workflow: Workflow, ticket_id: uuid.UUID, cause: str
+) -> dict[str, Any]:
+    if workflow == "ibs":
+        return request_catch_up_failed(ticket_id, cause)
+    return git_track_catch_up_failed(ticket_id, cause)
+
+
+async def _addition(
+    db: AsyncSession, ticket_factory: TicketFactory, workflow: Workflow
 ) -> tuple[uuid.UUID, Product, AddPackageResult]:
-    """Add `PKG` with one new IBS track holding one current Product."""
+    """Add `PKG` with one new track of `workflow` holding one current
+    Product."""
     ticket = await cveless(ticket_factory)
     (product,) = await _current(db)
-    smelt = PackageSmelt.ok(codestream(IBS_REF, "IBS", product.cpe))
+    reference, process, _ = _ENTRY[workflow]
+    smelt = PackageSmelt.ok(codestream(reference, process, product.cpe))
     result = await add(db, ticket.id, PKG, smelt)
     return ticket.id, product, result
 
@@ -211,106 +263,174 @@ async def _ibs_addition(
 @pytest.mark.integration
 class TestRegistration:
     @pytest.mark.parametrize(
-        "ibs_tracks", [pytest.param(1, id="one-ibs"), pytest.param(2, id="two-ibs")]
+        ("ibs_tracks", "git_tracks"),
+        [
+            pytest.param(1, 1, id="one-ibs-one-git"),
+            pytest.param(2, 1, id="two-ibs-one-git"),
+            pytest.param(1, 2, id="one-ibs-two-git"),
+        ],
     )
-    async def test_new_ibs_tracks_register_one_callback_publishing_one_catch_up(
+    async def test_new_ibs_and_git_tracks_register_one_callback_per_workflow(
         self,
         db_session: AsyncSession,
         ticket_factory: TicketFactory,
         va_user: VAUser,
         published: _Publish,
         ibs_tracks: int,
+        git_tracks: int,
     ) -> None:
-        """A user-facing addition creates `ibs_tracks` IBS tracks and one Git
-        track. Nothing is published by the call or the commit; exactly one
-        callback is registered, and running it after the commit publishes
-        exactly one generic `run_catch_up` for `sync_ibs_requests` and the
-        Ticket with the default queue, and nothing else. The publication
-        creates no audit event: only the delegated `package_added` exists."""
+        """A user-facing addition creates `ibs_tracks` IBS tracks and
+        `git_tracks` Git tracks. Nothing is published by the call or the
+        commit; exactly two callbacks are registered, each of which, run
+        after the commit, publishes exactly one generic `run_catch_up` with
+        the default queue: together one for `sync_ibs_requests` and one for
+        `detect_git_track_releases`, both for the Ticket, and nothing else.
+        The publications create no audit event: only the delegated
+        `package_added` exists."""
         actor = await va_user()
         ticket = await cveless(ticket_factory, assignee_id=actor.id)
-        products = await _current(db_session, 3)
-        ibs_refs = [IBS_REF, IBS_REF_2][:ibs_tracks]
+        products = await _current(db_session, ibs_tracks + git_tracks)
+        refs = [
+            *[(ref, "IBS") for ref in [IBS_REF, IBS_REF_2][:ibs_tracks]],
+            *[(ref, "SLFO") for ref in [GIT_REF, GIT_REF_2][:git_tracks]],
+        ]
         smelt = PackageSmelt.ok(
             *[
-                codestream(ref, "IBS", product.cpe)
-                for ref, product in zip(ibs_refs, products[:ibs_tracks], strict=True)
-            ],
-            codestream(GIT_REF, "SLFO", products[2].cpe),
+                codestream(ref, process, product.cpe)
+                for (ref, process), product in zip(refs, products, strict=True)
+            ]
         )
 
         result = await add(db_session, ticket.id, PKG, smelt, actor=actor)
 
         assert result.outcome is PackageRecordsOutcome.PACKAGE_TREE_CHANGED
         assert sorted(t.workflow_type for t in result.created_tracks) == sorted(
-            [WorkflowType.IBS] * ibs_tracks + [WorkflowType.GIT]
+            [WorkflowType.IBS] * ibs_tracks + [WorkflowType.GIT] * git_tracks
         )
-        callback = await _committed_callback(db_session, published)
+        callbacks = await _committed_callbacks(db_session, published, 2)
         events_before = await _audit_event_count(db_session)
 
         with capture_logs() as logs:
-            await callback()
+            for index, callback in enumerate(callbacks, start=1):
+                await callback()
+                assert len(published.calls) == index
 
-        assert published.calls == [request_catch_up(ticket.id)]
-        assert [call["task_name"] for call in published.calls] == ["run_catch_up"]
+        assert by_fetcher(published.calls) == [
+            git_track_catch_up(ticket.id),
+            request_catch_up(ticket.id),
+        ]
         assert await _audit_event_count(db_session) == events_before
         assert await ticket_events_by_id(db_session, ticket.id) == [
             package_added_event(PKG, actor)
         ]
         assert _catch_up_logs(logs) == []
 
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
+    @pytest.mark.parametrize(
+        "tracks", [pytest.param(1, id="one-track"), pytest.param(2, id="two-tracks")]
+    )
+    async def test_new_tracks_of_one_workflow_register_one_callback(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        va_user: VAUser,
+        published: _Publish,
+        workflow: Workflow,
+        tracks: int,
+    ) -> None:
+        """A user-facing addition that creates `tracks` new tracks of only
+        one workflow registers exactly one callback; run after the commit,
+        it publishes exactly one `run_catch_up` for that workflow's fetcher
+        (`sync_ibs_requests` or `detect_git_track_releases`) and the Ticket
+        with the default queue (`None`), and none for the other workflow.
+        The publication creates no audit event."""
+        actor = await va_user()
+        ticket = await cveless(ticket_factory, assignee_id=actor.id)
+        products = await _current(db_session, tracks)
+        references = {"ibs": [IBS_REF, IBS_REF_2], "git": [GIT_REF, GIT_REF_2]}
+        _, process, workflow_type = _ENTRY[workflow]
+        smelt = PackageSmelt.ok(
+            *[
+                codestream(ref, process, product.cpe)
+                for ref, product in zip(
+                    references[workflow][:tracks], products, strict=True
+                )
+            ]
+        )
+
+        result = await add(db_session, ticket.id, PKG, smelt, actor=actor)
+
+        assert result.outcome is PackageRecordsOutcome.PACKAGE_TREE_CHANGED
+        assert [t.workflow_type for t in result.created_tracks] == [
+            workflow_type
+        ] * tracks
+        callback = await _committed_callback(db_session, published)
+        events_before = await _audit_event_count(db_session)
+
+        with capture_logs() as logs:
+            await callback()
+
+        assert published.calls == [_expected_publication(workflow, ticket.id)]
+        assert await _audit_event_count(db_session) == events_before
+        assert _catch_up_logs(logs) == []
+
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
     async def test_queue_comes_from_the_registered_fetcher_class(
         self,
         db_session: AsyncSession,
         ticket_factory: TicketFactory,
         published: _Publish,
         monkeypatch: pytest.MonkeyPatch,
+        workflow: Workflow,
     ) -> None:
-        """The publication carries `SyncIbsRequests.queue`, here a fictional
-        queue name instead of the default `None`."""
-        monkeypatch.setattr(SyncIbsRequests, "queue", QUEUE)
-        ticket_id, _product, _result = await _ibs_addition(db_session, ticket_factory)
+        """The publication carries the `queue` of the workflow's fetcher
+        class (`SyncIbsRequests` or `DetectGitTrackReleases`), here a
+        fictional queue name instead of the default `None`."""
+        fetcher = SyncIbsRequests if workflow == "ibs" else DetectGitTrackReleases
+        monkeypatch.setattr(fetcher, "queue", QUEUE)
+        ticket_id, _product, _result = await _addition(
+            db_session, ticket_factory, workflow
+        )
         callback = await _committed_callback(db_session, published)
 
         await callback()
 
-        assert published.calls == [request_catch_up(ticket_id, QUEUE)]
+        expected = _expected_publication(workflow, ticket_id)
+        assert published.calls == [{**expected, "queue": QUEUE}]
 
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
     @pytest.mark.parametrize(
-        "case", ["product-only", "git-only", "maintainer-only", "no-op", "inactive"]
+        "case", ["product-only", "maintainer-only", "no-op", "inactive"]
     )
-    async def test_outcome_without_a_new_ibs_track_registers_nothing(
+    async def test_outcome_without_a_new_track_registers_nothing(
         self,
         db_session: AsyncSession,
         ticket_factory: TicketFactory,
         published: _Publish,
         case: str,
+        workflow: Workflow,
     ) -> None:
-        """A Product added below an existing IBS track, a Git-track-only
-        creation, a maintainer-only mutation, a complete no-op repeat, and
-        the `active_ticket_only` skip of a `Resolved` Ticket register no
+        """For each workflow, a Product added below an existing track of
+        that workflow, a maintainer-only mutation, a complete no-op repeat,
+        and the `active_ticket_only` skip of a `Resolved` Ticket register no
         callback and publish nothing, even after the commit."""
+        reference, process, workflow_type = _ENTRY[workflow]
         inactive = case == "inactive"
         status = TicketStatus.RESOLVED if inactive else TicketStatus.ANALYSIS
         ticket = await cveless(ticket_factory, status=status)
         p1, p2 = await _current(db_session, 2)
         if case in {"product-only", "maintainer-only", "no-op"}:
             package = await seed_package(db_session, ticket.id, PKG)
-            await seed_occurrence(
-                db_session, await seed_track(db_session, package, IBS_REF), p1
+            track = await seed_track(
+                db_session, package, reference, workflow=workflow_type
             )
+            await seed_occurrence(db_session, track, p1)
         emails: list[str] = []
         if case == "maintainer-only":
             await seed_user(db_session, email="maint.catchup@example.com")
             emails.append("maint.catchup@example.com")
-        entry = {
-            "product-only": codestream(IBS_REF, "IBS", p1.cpe, p2.cpe),
-            "git-only": codestream(GIT_REF, "SLFO", p1.cpe),
-            "maintainer-only": codestream(IBS_REF, "IBS", p1.cpe),
-            "no-op": codestream(IBS_REF, "IBS", p1.cpe),
-            "inactive": codestream(IBS_REF, "IBS", p1.cpe),
-        }[case]
-        smelt = PackageSmelt.ok(entry, emails=emails)
+        cpes = (p1.cpe, p2.cpe) if case == "product-only" else (p1.cpe,)
+        smelt = PackageSmelt.ok(codestream(reference, process, *cpes), emails=emails)
 
         result = await add(
             db_session, ticket.id, PKG, smelt, active_ticket_only=inactive
@@ -318,18 +438,19 @@ class TestRegistration:
 
         expected_outcome = {
             "product-only": PackageRecordsOutcome.PACKAGE_TREE_CHANGED,
-            "git-only": PackageRecordsOutcome.PACKAGE_TREE_CHANGED,
             "maintainer-only": PackageRecordsOutcome.MAINTAINER_ONLY,
             "no-op": PackageRecordsOutcome.PACKAGE_TREE_NO_OP,
             "inactive": PackageRecordsOutcome.ACTIVE_TICKET_ONLY_SKIPPED,
         }[case]
         assert result.outcome is expected_outcome
+        assert result.created_tracks == ()
         if inactive:
             assert result == SKIPPED
         await db_session.commit()
         assert detach_post_commit_callbacks(db_session) == []
         assert published.calls == []
 
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
     @pytest.mark.parametrize("case", ["already-excluded", "not-mutable"])
     async def test_raising_call_registers_nothing(
         self,
@@ -338,10 +459,11 @@ class TestRegistration:
         va_user: VAUser,
         published: _Publish,
         case: str,
+        workflow: Workflow,
     ) -> None:
-        """A public addition that would create a new IBS track raises
-        `PackageAlreadyExcludedError` (a directly excluded package) or
-        `TicketNotMutableError` (an `Ignored` Ticket) under the lock: no
+        """A public addition that would create a new track of `workflow`
+        raises `PackageAlreadyExcludedError` (a directly excluded package)
+        or `TicketNotMutableError` (an `Ignored` Ticket) under the lock: no
         callback is registered and nothing is published."""
         actor = await va_user()
         not_mutable = case == "not-mutable"
@@ -350,7 +472,8 @@ class TestRegistration:
         (product,) = await _current(db_session)
         if case == "already-excluded":
             await seed_package(db_session, ticket.id, PKG, excluded=True)
-        smelt = PackageSmelt.ok(codestream(IBS_REF, "IBS", product.cpe))
+        reference, process, _ = _ENTRY[workflow]
+        smelt = PackageSmelt.ok(codestream(reference, process, product.cpe))
         error = TicketNotMutableError if not_mutable else PackageAlreadyExcludedError
 
         with pytest.raises(error):
@@ -359,16 +482,20 @@ class TestRegistration:
         assert detach_post_commit_callbacks(db_session) == []
         assert published.calls == []
 
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
     async def test_nothing_is_published_before_commit_or_after_a_rollback(
         self,
         db_session: AsyncSession,
         ticket_factory: TicketFactory,
         published: _Publish,
+        workflow: Workflow,
     ) -> None:
         """The call registers its callback but publishes nothing itself; a
         caller that rolls back instead of committing publishes nothing and
         leaves no package tree."""
-        ticket_id, _product, result = await _ibs_addition(db_session, ticket_factory)
+        ticket_id, _product, result = await _addition(
+            db_session, ticket_factory, workflow
+        )
 
         assert result.outcome is PackageRecordsOutcome.PACKAGE_TREE_CHANGED
         assert published.calls == []
@@ -386,6 +513,7 @@ class TestRegistration:
 
 @pytest.mark.integration
 class TestBestEffortPublication:
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
     @pytest.mark.parametrize(
         "make_error",
         [
@@ -402,13 +530,17 @@ class TestBestEffortPublication:
         ticket_factory: TicketFactory,
         published: _Publish,
         make_error: Callable[[], Exception],
+        workflow: Workflow,
     ) -> None:
         """The callback returns normally (no exception) after exactly one
-        `ibs_request_catch_up_dispatch_failed` WARNING carrying only the
+        WARNING of its workflow (`ibs_request_catch_up_dispatch_failed` or
+        `git_track_release_catch_up_dispatch_failed`) carrying only the
         Ticket UUID, the fetcher name, and the exception class (no
         `exc_info`, no exception text); the committed rows and events are
         unchanged and nothing is retried."""
-        ticket_id, product, _result = await _ibs_addition(db_session, ticket_factory)
+        ticket_id, product, _result = await _addition(
+            db_session, ticket_factory, workflow
+        )
         callback = await _committed_callback(db_session, published)
         error = make_error()
         published.error = error
@@ -417,19 +549,61 @@ class TestBestEffortPublication:
         with capture_logs() as logs:
             await callback()
 
-        assert published.calls == [request_catch_up(ticket_id)]
+        reference, _, workflow_type = _ENTRY[workflow]
+        assert published.calls == [_expected_publication(workflow, ticket_id)]
         assert _catch_up_logs(logs) == [
-            request_catch_up_failed(ticket_id, type(error).__name__)
+            _expected_failure(workflow, ticket_id, type(error).__name__)
         ]
         assert MARKER not in repr(logs)
         assert "broker.example.test" not in repr(logs)
         assert await package_tree(db_session, ticket_id, PKG) == Tree(
             None,
-            {IBS_REF: NEW_TRACK[WorkflowType.IBS]},
-            {(IBS_REF, product.id): new_occurrence(True)},
+            {reference: NEW_TRACK[workflow_type]},
+            {(reference, product.id): new_occurrence(True)},
         )
         assert await ticket_events_by_id(db_session, ticket_id) == events_before
 
+    async def test_failed_git_track_publication_leaves_the_request_publication(
+        self,
+        db_session: AsyncSession,
+        ticket_factory: TicketFactory,
+        published: _Publish,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A package with new tracks of both workflows: the Git track release
+        catch-up publication fails and is logged once and absorbed, while
+        the request catch-up callback still publishes normally; neither
+        raises."""
+        ticket = await cveless(ticket_factory)
+        p1, p2 = await _current(db_session, 2)
+        smelt = PackageSmelt.ok(
+            codestream(IBS_REF, "IBS", p1.cpe), codestream(GIT_REF, "SLFO", p2.cpe)
+        )
+        await add(db_session, ticket.id, PKG, smelt)
+        callbacks = await _committed_callbacks(db_session, published, 2)
+        error = RuntimeError(MARKER)
+
+        async def _publish(task_name: str, **options: Any) -> None:
+            published.calls.append({"task_name": task_name, **options})
+            if options["kwargs"]["fetcher_name"] == DetectGitTrackReleases.name:
+                raise error
+
+        monkeypatch.setattr(task_publication, "publish_task", _publish)
+
+        with capture_logs() as logs:
+            for callback in callbacks:
+                await callback()
+
+        assert by_fetcher(published.calls) == [
+            git_track_catch_up(ticket.id),
+            request_catch_up(ticket.id),
+        ]
+        assert _catch_up_logs(logs) == [
+            git_track_catch_up_failed(ticket.id, "RuntimeError")
+        ]
+        assert MARKER not in repr(logs)
+
+    @pytest.mark.parametrize("workflow", _WORKFLOWS)
     @pytest.mark.parametrize(
         "make_signal",
         [
@@ -444,11 +618,14 @@ class TestBestEffortPublication:
         ticket_factory: TicketFactory,
         published: _Publish,
         make_signal: Callable[[], BaseException],
+        workflow: Workflow,
     ) -> None:
         """`SoftTimeLimitExceeded`, `MemoryError`, and cancellation raised by
         the publication escape the callback as the same object and are not
         logged as a failed catch-up publication."""
-        ticket_id, _product, _result = await _ibs_addition(db_session, ticket_factory)
+        ticket_id, _product, _result = await _addition(
+            db_session, ticket_factory, workflow
+        )
         callback = await _committed_callback(db_session, published)
         signal = make_signal()
         published.error = signal
@@ -457,5 +634,5 @@ class TestBestEffortPublication:
             await callback()
 
         assert raised.value is signal
-        assert published.calls == [request_catch_up(ticket_id)]
+        assert published.calls == [_expected_publication(workflow, ticket_id)]
         assert _catch_up_logs(logs) == []

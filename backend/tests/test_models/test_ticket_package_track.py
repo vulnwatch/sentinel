@@ -34,6 +34,7 @@ _DOCUMENTED_COLUMNS = {
     "reference",
     "status",
     "delivery_status",
+    "fix_evidence_count",
     "deleted_at",
     "created_at",
     "updated_at",
@@ -48,6 +49,7 @@ _COLUMN_LENGTHS = {
 
 _STATUS_CHECK = "chk_ticket_package_track_status_valid"
 _DELIVERY_STATUS_CHECK = "chk_ticket_package_track_delivery_status_valid"
+_FIX_EVIDENCE_CHECK = "chk_ticket_package_track_fix_evidence_count_coherence"
 
 
 @pytest.mark.integration
@@ -125,9 +127,9 @@ class TestTicketPackageTrackCreation:
 @pytest.mark.unit
 class TestTicketPackageTrackSchemaShape:
     """Exactly the documented columns and constraints (#633 decision A2):
-    no persisted actionability or lifecycle column, only the two
-    enum-validation CHECKs (none on Category B `workflow_type`), and no
-    standalone index."""
+    no persisted actionability or lifecycle column, the two
+    enum-validation CHECKs (none on Category B `workflow_type`) and the
+    fix evidence count coherence CHECK, and no standalone index."""
 
     def test_columns_match_documented_set(self) -> None:
         assert set(TicketPackageTrack.__table__.columns.keys()) == _DOCUMENTED_COLUMNS
@@ -149,7 +151,15 @@ class TestTicketPackageTrackSchemaShape:
     def test_exact_check_constraint_set(self) -> None:
         table = TicketPackageTrack.metadata.tables["ticket_package_track"]
         checks = {c.name for c in table.constraints if isinstance(c, CheckConstraint)}
-        assert checks == {_STATUS_CHECK, _DELIVERY_STATUS_CHECK}
+        assert checks == {_STATUS_CHECK, _DELIVERY_STATUS_CHECK, _FIX_EVIDENCE_CHECK}
+
+    def test_fix_evidence_count_is_nullable_without_default(self) -> None:
+        """`NULL` when there was no observation (docs/data-model.md,
+        TicketPackageTrack); only Git track release detection writes it."""
+        column = TicketPackageTrack.__table__.c.fix_evidence_count
+        assert column.nullable
+        assert column.default is None
+        assert column.server_default is None
 
     def test_no_standalone_index(self) -> None:
         """The `(ticket_package_id, reference)` UNIQUE constraint covers the
@@ -439,6 +449,95 @@ class TestTicketPackageTrackWorkflowType:
         track = await ticket_package_track_factory(workflow_type="uncategorized")
         await db_session.refresh(track)
         assert track.workflow_type == "uncategorized"
+
+
+@pytest.mark.integration
+class TestTicketPackageTrackFixEvidenceCountCheckConstraint:
+    """`fix_evidence_count` is `NULL` or a positive count on a Git track
+    (`chk_ticket_package_track_fix_evidence_count_coherence`,
+    docs/data-model.md, TicketPackageTrack;
+    docs/features/packages/git-track-release-detection.md, Fix Evidence
+    Count)."""
+
+    @pytest.mark.parametrize("workflow_type", list(WorkflowType), ids=lambda w: w.name)
+    async def test_null_accepted_on_every_workflow_type(
+        self,
+        db_session: AsyncSession,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+        workflow_type: WorkflowType,
+    ) -> None:
+        track = await ticket_package_track_factory(workflow_type=workflow_type.value)
+        await db_session.refresh(track)
+        assert track.fix_evidence_count is None
+
+    @pytest.mark.parametrize("count", [1, 2, 1000])
+    async def test_positive_count_on_git_track_accepted(
+        self,
+        db_session: AsyncSession,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+        count: int,
+    ) -> None:
+        track = await ticket_package_track_factory(
+            workflow_type=WorkflowType.GIT.value, fix_evidence_count=count
+        )
+        await db_session.refresh(track)
+        assert track.fix_evidence_count == count
+
+    @pytest.mark.parametrize("count", [0, -1])
+    async def test_non_positive_count_on_git_track_rejected(
+        self,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+        count: int,
+    ) -> None:
+        with pytest.raises(IntegrityError, match=_FIX_EVIDENCE_CHECK):
+            await ticket_package_track_factory(
+                workflow_type=WorkflowType.GIT.value, fix_evidence_count=count
+            )
+
+    @pytest.mark.parametrize("count", [1, 0])
+    async def test_count_on_ibs_track_rejected(
+        self,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+        count: int,
+    ) -> None:
+        with pytest.raises(IntegrityError, match=_FIX_EVIDENCE_CHECK):
+            await ticket_package_track_factory(
+                workflow_type=WorkflowType.IBS.value, fix_evidence_count=count
+            )
+
+    async def test_count_on_unknown_workflow_type_rejected(
+        self,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+    ) -> None:
+        """`workflow_type` has no CHECK of its own, but a count requires
+        exactly `git`."""
+        with pytest.raises(IntegrityError, match=_FIX_EVIDENCE_CHECK):
+            await ticket_package_track_factory(
+                workflow_type="uncategorized", fix_evidence_count=1
+            )
+
+    async def test_update_to_zero_rejected_and_clearing_accepted(
+        self,
+        db_session: AsyncSession,
+        ticket_package_track_factory: TicketPackageTrackFactory,
+    ) -> None:
+        track = await ticket_package_track_factory(
+            workflow_type=WorkflowType.GIT.value, fix_evidence_count=2
+        )
+        with pytest.raises(IntegrityError, match=_FIX_EVIDENCE_CHECK):
+            async with db_session.begin_nested():
+                await db_session.execute(
+                    text(
+                        "UPDATE ticket_package_track SET fix_evidence_count = 0 "
+                        "WHERE id = :id"
+                    ),
+                    {"id": track.id},
+                )
+
+        track.fix_evidence_count = None
+        await db_session.flush()
+        await db_session.refresh(track)
+        assert track.fix_evidence_count is None
 
 
 @pytest.mark.integration

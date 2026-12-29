@@ -24,10 +24,11 @@ Owning specifications:
   (Concurrency Testing: explicit cleanup of committed rows; Audit Trail
   Testing).
 - docs/features/packages/product-catalog.md (Product Catalog Backfill: the
-  IBS-track request catch-up paragraph) with package-service.md
+  package-add acceleration paragraph) with package-service.md
   (`add_package_to_ticket()` step 9; Architectural Test Requirement
-  "Package-add request catch-up") and ibs-submission-tracking.md
-  (Accelerators > Package Addition; Structured Logs).
+  "Package-add catch-up"), ibs-submission-tracking.md (Accelerators >
+  Package Addition; Structured Logs), and git-track-release-detection.md
+  (Triggers; Structured Logs).
 
 The workflow owns its sessions, so it receives a recording factory over
 `real_session_factory` (index 0 is the selection session, then one session
@@ -40,8 +41,9 @@ test database; each test owns all of them. SMELT is the in-process
 is substituted by a recorder, and the orchestrator's own client factory
 fails the test if a pair does not use the shared client. A pair that
 creates at least one IBS track publishes exactly one `run_catch_up` for
-`sync_ibs_requests` (`request_catch_up()`); every other pair outcome
-publishes nothing.
+`sync_ibs_requests` (`request_catch_up()`), and one that creates at least
+one Git track exactly one for `detect_git_track_releases`
+(`git_track_catch_up()`); every other pair outcome publishes nothing.
 
 Unless a test states otherwise: a Ticket is a committed unassigned
 CVE-less `Analysis` Ticket with `severity_manual = High`; a catalog Product
@@ -102,6 +104,7 @@ from app.services.ticket_convergence_registry import (
     detach_ticket_convergence_effects,
 )
 from tests.support.package_addition import (
+    GIT_TRACK_CATCH_UP_FAILED,
     MAINTAINED_PATH,
     REQUEST_CATCH_UP_FAILED,
     PackageSmelt,
@@ -109,6 +112,8 @@ from tests.support.package_addition import (
     Respond,
     codestream,
     fail,
+    git_track_catch_up,
+    git_track_catch_up_failed,
     maintained,
     maintainership,
     not_found,
@@ -780,9 +785,9 @@ class TestPairOutcomes:
         Product, and a previously omitted Git track is created with its
         Product: one system `package_added` with the backfill comment, the
         existing track keeps its affectedness and delivery, the unassigned
-        Ticket stays unassigned, and nothing is published (a Product below
-        an existing IBS track and a new Git track register no request
-        catch-up)."""
+        Ticket stays unassigned, and exactly one Git track release catch-up
+        is published (a Product below an existing IBS track registers no
+        request catch-up; the new Git track registers its catch-up)."""
         await world.user(role=Role.VULNERABILITY_ANALYST)
         ticket = await _ticket(world)
         p1, p2, p3 = [await _current_product(world) for _ in range(3)]
@@ -832,7 +837,7 @@ class TestPairOutcomes:
             },
             [],
         )
-        assert published.calls == []
+        assert published.calls == [git_track_catch_up(ticket.id)]
 
     async def test_analyzed_regression_registers_and_publishes_no_convergence(
         self,
@@ -843,9 +848,9 @@ class TestPairOutcomes:
     ) -> None:
         """#785 D3: a backfill pair that creates a new `ANALYSIS` track on an
         `Analyzed` Ticket regresses it to `Analysis` through normal
-        reconciliation, but registers no Ticket convergence effect and
-        publishes nothing (the new track is a Git track, so no request
-        catch-up either)."""
+        reconciliation, but registers no Ticket convergence effect; the only
+        publication is the Git track release catch-up of the new Git track
+        (no request catch-up)."""
         ticket = await _ticket(world, status=TicketStatus.ANALYZED)
         p1, p2 = await _current_product(world), await _current_product(world)
         (a,) = _names("a")
@@ -883,7 +888,7 @@ class TestPairOutcomes:
         assert tree.tracks[GIT_REF] == NEW_TRACK[WorkflowType.GIT]
         assert registered == []
         assert detach_ticket_convergence_effects(sessions.sessions[1]) == ()
-        assert published.calls == []
+        assert published.calls == [git_track_catch_up(ticket.id)]
 
     async def test_package_tree_no_op_acquires_maintainership_and_counts_as_no_op(
         self,
@@ -1463,7 +1468,7 @@ class TestCompletionLine:
 
 @pytest.mark.integration
 class TestRequestCatchUp:
-    async def test_each_ibs_track_creating_pair_publishes_after_commit_and_close(
+    async def test_each_track_creating_pair_publishes_after_commit_and_close(
         self,
         world: CommittedWorld,
         sessions: _Sessions,
@@ -1474,10 +1479,11 @@ class TestRequestCatchUp:
         `a` creates an IBS track, `b` only gains the maintainer M (no-op),
         `c` only gains a Product below its existing IBS track, and `d` only
         creates a Git track; on the second Ticket, `e` creates an IBS track.
-        Exactly `a` and `e` publish one request catch-up each, in pair
-        order. At each publication the pair's session is closed, an
-        independent session acquires `FOR UPDATE NOWAIT` on the pair's
-        Ticket, and the pair's tree is committed."""
+        Exactly `a` and `e` publish one request catch-up each and `d` one
+        Git track release catch-up, in pair order. At each publication the
+        pair's session is closed, an independent session acquires `FOR
+        UPDATE NOWAIT` on the pair's Ticket, and the pair's tree is
+        committed."""
         m = await world.user(role=Role.RESTRICTED_ANALYST)
         first_id, second_id = sorted(uuid.uuid4() for _ in range(2))
         first = await _ticket(world, ticket_id=first_id)
@@ -1499,11 +1505,16 @@ class TestRequestCatchUp:
             }
         )
         smelt.install(monkeypatch)
-        package_of = {first.id: a, second.id: e}
+        package_of = {
+            ("sync_ibs_requests", first.id): a,
+            ("detect_git_track_releases", first.id): d,
+            ("sync_ibs_requests", second.id): e,
+        }
         observed: list[tuple[int, bool, bool, Tree | None]] = []
 
         async def observe(call: dict[str, Any]) -> None:
             ticket_id = uuid.UUID(call["kwargs"]["ticket_id"])
+            package = package_of[(call["kwargs"]["fetcher_name"], ticket_id)]
             probe = await world.open_session()
             try:
                 await probe.execute(
@@ -1515,7 +1526,7 @@ class TestRequestCatchUp:
             except DBAPIError:
                 unlocked = False
             await probe.rollback()
-            tree = await package_tree(probe, ticket_id, package_of[ticket_id])
+            tree = await package_tree(probe, ticket_id, package)
             await probe.rollback()
             index = len(sessions.sessions) - 1
             observed.append((index, sessions.closed[index], unlocked, tree))
@@ -1529,12 +1540,19 @@ class TestRequestCatchUp:
         assert _backfill_logs(logs) == [
             _completed(candidates=5, record_creating=4, no_op=1)
         ]
+        git_tree = Tree(
+            None,
+            {GIT_REF: NEW_TRACK[WorkflowType.GIT]},
+            {(GIT_REF, p5.id): new_occurrence(True)},
+        )
         assert published.calls == [
             request_catch_up(first.id),
+            git_track_catch_up(first.id),
             request_catch_up(second.id),
         ]
         assert observed == [
             (1, True, True, _created(p1)),
+            (4, True, True, git_tree),
             (5, True, True, _created(p6)),
         ]
         assert (await _committed(world, first.id, b, c, d)).trees == {
@@ -1547,14 +1565,12 @@ class TestRequestCatchUp:
                     (IBS_REF, p4.id): new_occurrence(True),
                 },
             ),
-            d: Tree(
-                None,
-                {GIT_REF: NEW_TRACK[WorkflowType.GIT]},
-                {(GIT_REF, p5.id): new_occurrence(True)},
-            ),
+            d: git_tree,
         }
         assert [
-            entry for entry in logs if entry["event"] == REQUEST_CATCH_UP_FAILED
+            entry
+            for entry in logs
+            if entry["event"] in {REQUEST_CATCH_UP_FAILED, GIT_TRACK_CATCH_UP_FAILED}
         ] == []
 
     @pytest.mark.parametrize(
@@ -1619,6 +1635,61 @@ class TestRequestCatchUp:
                 package_added_event(b, None, BACKFILL),
             ],
             {a: _created(p1), b: _created(p2)},
+            [],
+        )
+        rendered = repr(logs)
+        for forbidden in (MARKER, "broker.example.test", "amqp://"):
+            assert forbidden not in rendered
+
+    async def test_git_track_publication_failure_leaves_the_pair_unchanged(
+        self,
+        world: CommittedWorld,
+        sessions: _Sessions,
+        published: _Publish,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The Git track release catch-up publication of a Git-track-creating
+        pair raises a broker error carrying a private marker: the pair
+        stays committed and record-creating, exactly one sanitized
+        `git_track_release_catch_up_dispatch_failed` WARNING is logged (no
+        pair failure, no generic callback error), and the completion line
+        and summary are those of a fully successful run."""
+        ticket = await _ticket(world)
+        product = await _current_product(world)
+        (a,) = _names("a")
+        await _package(world, ticket, a)
+        published.error = BrokerOperationalError(
+            f"amqp://sentinel:{MARKER}@broker.example.test//"
+        )
+        _Smelt({a: _resolves(codestream(GIT_REF, "SLFO", product.cpe))}).install(
+            monkeypatch
+        )
+
+        with capture_logs() as logs:
+            summary = await _backfill(sessions)
+
+        assert [
+            entry
+            for entry in logs
+            if entry["event"] in {REQUEST_CATCH_UP_FAILED, GIT_TRACK_CATCH_UP_FAILED}
+            or entry["event"] == "post_commit_callback_failed"
+            or str(entry["event"]).startswith("product_catalog_backfill")
+        ] == [
+            git_track_catch_up_failed(ticket.id, "OperationalError"),
+            _completed(candidates=1, record_creating=1),
+        ]
+        assert summary == ProductCatalogBackfillSummary(1, 1, 0, 0, 0, 0)
+        assert published.calls == [git_track_catch_up(ticket.id)]
+        assert await _committed(world, ticket.id, a) == _Committed(
+            (ANALYSIS, None),
+            [package_added_event(a, None, BACKFILL)],
+            {
+                a: Tree(
+                    None,
+                    {GIT_REF: NEW_TRACK[WorkflowType.GIT]},
+                    {(GIT_REF, product.id): new_occurrence(True)},
+                )
+            },
             [],
         )
         rendered = repr(logs)

@@ -68,7 +68,7 @@ from app.core.enums import (
     WorkflowType,
 )
 from app.core.exceptions import ServiceError, TicketNotMutableError
-from app.database import async_session_factory
+from app.database import async_session_factory, commit_definitely_failed
 from app.models.cve import CVE
 from app.models.ibs_request import IBSRequest
 from app.models.ibs_request_action import IBSRequestAction
@@ -131,7 +131,6 @@ DATABASE_CATEGORY: Final = "database"
 SNAPSHOT_BATCH_SIZE: Final = 1000
 """Most tracks read by one step-1 statement."""
 
-_CONNECTION_EXCEPTION_CLASS: Final = "08"
 
 IBSRequestOutcomeKind = Literal["created", "updated", "no_op", "failed"]
 
@@ -616,7 +615,7 @@ class _Reconciliation:
                     try:
                         await unit.commit()
                     except DBAPIError as exc:
-                        if not _definitely_failed(exc):
+                        if not commit_definitely_failed(exc):
                             raise
                         await unit.rollback()
                         self._log_failed(scope, DATABASE_CATEGORY)
@@ -664,18 +663,6 @@ def _scope_fields(scope: IBSRequestScope) -> dict[str, object]:
     if scope.codestream.startswith(SUSE_NAMESPACE):
         fields["codestream"] = scope.codestream
     return fields
-
-
-def _definitely_failed(exc: DBAPIError) -> bool:
-    """A server-reported error on a connection that is still valid: the
-    commit did not happen. A connection-class error or an error without an
-    SQLSTATE leaves the outcome unknown."""
-    sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
-    return (
-        not exc.connection_invalidated
-        and isinstance(sqlstate, str)
-        and not sqlstate.startswith(_CONNECTION_EXCEPTION_CLASS)
-    )
 
 
 # ---------------------------------------------------------------------------
