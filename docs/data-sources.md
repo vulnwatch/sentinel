@@ -28,8 +28,6 @@ relevant feature specifications in `docs/features/`.
 | SMELT | Internal | Aggregated Product catalog, maintained package names, package-target resolution, and maintainership | Active |
 | SCC | Internal | Product registration catalog, architectures, extensions, migrations | Reference only |
 | AIMAAS | Internal | Product lifecycle dates, CVSS thresholds | Active |
-| SUSE Active Directory | Internal | Employee identity, line manager, groups | Not integrated |
-| SUSE OpenLDAP | Internal | Employee identity, POSIX accounts | Not integrated |
 | SUSEID (Authentik) | Internal | Centralized identity provisioning via SCIM push | Planned |
 | Slack | Internal | Profile picture URLs of Sentinel users | Active |
 | SUSE Bugzilla | Public | Bug tracking, security issues, the bug of each CVE, needinfo requests to the security team | Active |
@@ -1333,89 +1331,6 @@ interpreted as a lifecycle transition.
 ---
 
 ## Identity and Directory Services
-
-### SUSE Active Directory (`pan.suse.de`)
-
-SUSE operates a corporate Active Directory environment that serves as the
-authoritative source for employee identity data across the organization.
-The LDAP endpoint at `pan.suse.de` is an **OpenLDAP proxy** (using the
-`back-ldap` backend with a `pcache` overlay) that forwards queries to the
-underlying Microsoft Active Directory domain controllers. From a client
-perspective the distinction is mostly transparent — the proxy speaks
-standard LDAPv3 and relays AD responses including AD-specific attributes
-(`sAMAccountName`, `objectGUID`, `MEMBEROF`, etc.) — but it has
-implications for schema discovery, error diagnostics, caching behavior,
-and TLS termination.
-
-The directory contains records for all active SUSE employees with detailed
-profile information including organizational hierarchy, group memberships,
-and employment status.
-
-Active Directory is the only directory service that provides the correct
-**direct line manager** for each employee (single-value `manager`
-attribute pointing to the manager's DN). This makes it the preferred
-source for identity data in Sentinel over the OpenLDAP instance at
-`ldap.suse.de`.
-
-- **Relevant data**: Employee identity (`sAMAccountName`, `cn`, `mail`),
-  direct line manager (`manager` — single-value DN reference), employment
-  status (`EMPLOYEESTATUS`), AD group memberships (`MEMBEROF`), job title
-  (`title`), office location (`SITELOCATION`), country (`co`), employee
-  start date (`EMPLOYEESTARTDATE`), employee ID (`EMPLOYEEID`)
-- **Access**: LDAPS protocol at `ldaps://pan.suse.de` (port 636, TLS).
-  Supports anonymous bind — no credentials required for read access.
-  Server certificate validated against SUSE Trust Root CA
-  (`backend/certs/SUSE_Trust_Root.crt`). Base DN:
-  `OU=User accounts,DC=corp,DC=suse,DC=com`. Approximately 913 active
-  employee records (as of 2026). Security groups are located under
-  `OU=Security Groups,OU=Groups,DC=corp,DC=suse,DC=com`
-- **Integration status**: **Not integrated**. Previously considered as
-  Sentinel's identity source via LDAP sync; the LDAP endpoint at
-  `pan.suse.de` is being decommissioned in favor of SUSEID (see below).
-  Documented here as a SUSE infrastructure reference
-- **Proxy caching**: the `pcache` overlay on `pan.suse.de` caches query
-  results transparently. For the daily background sync this is harmless —
-  staleness within a 24-hour window is acceptable. However, on-demand
-  queries (e.g., verifying whether an AD group exists) may receive cached
-  results rather than real-time data from AD. In practice this means
-  recently created AD groups or recently modified group memberships may not
-  be immediately visible. There is no reliable client-side mechanism to
-  force a cache miss through an LDAP proxy — callers should be aware of
-  this limitation during development and debugging
-- **Documentation**: Internal — no public documentation available
-
-### SUSE OpenLDAP (`ldap.suse.de`)
-
-SUSE also operates an OpenLDAP instance at `ldap.suse.de` with a custom
-schema (`suseudbobject`). This directory contains employee identity data,
-POSIX account information, and department structures. It predates the
-Active Directory deployment and uses a different schema with
-SUSE-specific attributes.
-
-The OpenLDAP instance has a **multi-value `manager` attribute** that
-contains the entire managerial chain flattened into a list of DNs (from
-direct manager up to the CEO). This makes it impossible to determine the
-direct line manager from this field alone — all employees under the same
-organizational branch share the same `manager` values. For this reason,
-Sentinel uses Active Directory instead.
-
-- **Relevant data**: Employee identity (`uid`, `cn`, `mail`,
-  `suseudbemailalias` for `.de` email), SUSE-specific identifiers
-  (`suseid`), managerial chain (`manager` — multi-value, entire hierarchy
-  flattened), employment type (`employeeType`), office location (`l`,
-  `roomNumber`, `postalAddress`), department structure
-  (`ou=departments`), POSIX accounts (`ou=accounts` — `uidNumber`,
-  `gidNumber`, `homeDirectory`, `loginShell`)
-- **Access**: LDAP protocol at `ldap://ldap.suse.de` (port 389). Supports
-  anonymous bind — no credentials required for read access. Base DN:
-  `dc=suse,dc=de`. Organization units: `ou=people` (employee profiles),
-  `ou=accounts` (POSIX accounts), `ou=departments` (department
-  structure), `ou=mounts`, `ou=Netgroup`
-- **Integration status**: **Not integrated**. Documented here for
-  reference. Sentinel uses Active Directory (`pan.suse.de`) instead because
-  it provides the correct direct line manager relationship. The `.de`
-  email alias available on OpenLDAP (`suseudbemailalias`) is not imported
-- **Documentation**: Internal — no public documentation available
 
 ### SUSEID (Authentik)
 

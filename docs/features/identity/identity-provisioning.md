@@ -20,8 +20,7 @@ This specification owns:
 
 ## Background
 
-The LDAP endpoint at `pan.suse.de` (OpenLDAP proxy to SUSE Active
-Directory) is being decommissioned. The replacement provisioning
+SUSE's LDAP directories are deprecated. The replacement provisioning
 mechanism will be SCIM push from SUSEID (Authentik), with hourly full
 sync and near-real-time event delivery. The SCIM specification is not
 yet finalized (authentication, scope, retry semantics, and group naming
