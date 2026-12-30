@@ -7,9 +7,9 @@ Git track serves. The detector records which evidence established the release
 in `TicketPackageProduct.release_evidence` and, when the evidence has a time,
 that UTC time in `TicketPackageProduct.released_at`. It accepts two kinds of
 evidence ([Release Evidence](#release-evidence)): a validated stable security
-advisory in a repository of the Product, and a build of the package that a
-repository of the Product ships and that an advisory of the track published no
-earlier than the first advisory of the fix.
+advisory in a repository of the Product, and a build of the package, or of one
+of its flavors, that a repository of the Product ships and that an advisory of
+the track's Products published no earlier than the first advisory of the fix.
 
 A Git track becomes `RELEASED` when its codestream pull request merges
 (`git-track-release-detection.md`). Each Product publishes the merged update on
@@ -54,7 +54,7 @@ The detector records exactly one kind of evidence for an occurrence:
 | Evidence | `release_evidence` | `released_at` | Audit context | Defined in |
 |---|---|---|---|---|
 | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | Advisory ID | [Advisory Evidence](#advisory-evidence) |
-| A repository of the Product ships a source RPM of the package that a stable advisory of the track's Products published no earlier than their first security advisory that names the Ticket CVE | `shipped_build` | `NULL` | ID of the advisory that published the shipped build | [Shipped Build Evidence](#shipped-build-evidence) |
+| A repository of the Product ships a source RPM of the package, or of one of its flavors, that a stable advisory of the track's Products published no earlier than their first security advisory that names the Ticket CVE | `shipped_build` | `NULL` | ID of the advisory that published the shipped build | [Shipped Build Evidence](#shipped-build-evidence) |
 
 The advisory evidence is evaluated first. An occurrence reaches the shipped
 build evidence only after its advisory evidence completed without a match:
@@ -172,6 +172,16 @@ The build of a package from a codestream carries every fix that the codestream
 contained when it was built, so a Product that ships a build published no
 earlier than the first advisory of the fix holds the fix.
 
+A package can also ship through its **flavors**: multibuild builds of the same
+sources under another source package name, such as `kernel-default` and
+`kernel-syms` of `kernel-source`, or `krb5-mini` of `krb5`. One update builds
+the package and its flavors with one version and release, and the advisories
+of that update have one issued time in every Product of the codestream. A
+Product that ships only flavors of a package, such as SUSE Linux Enterprise
+High Availability Extension or SUSE Linux Micro Extras for the kernel,
+publishes advisories and builds under the source names of the flavors only,
+sometimes only in its own advisories.
+
 ### Track Advisories
 
 For one occurrence below track `T`, of package `L` and Ticket CVE `X`:
@@ -179,21 +189,28 @@ For one occurrence below track `T`, of package `L` and Ticket CVE `X`:
 - The **sibling Products** are the Products of every `TicketPackageProduct`
   below `T`, including the occurrence's own Product, whatever their exclusion,
   eligibility, lifecycle, or release evidence.
-- The **track advisories** are the advisories of the complete `updateinfo`
+- The **sibling advisories** are the advisories of the complete `updateinfo`
   examinations of the Product repositories of the sibling Products, current and
-  historical alike, that have `status="stable"`, of any `type`, pass the
-  Updateinfo Document contract, and have a validated source entry whose `name`
-  equals `L`. A stable advisory of any `type` that fails the contract is
-  ignored and counted (`git_product_release_advisories_ignored`), as in
-  [Advisory Validation](#advisory-validation).
+  historical alike, that have `status="stable"`, of any `type`, and pass the
+  Updateinfo Document contract. A stable advisory of any `type` that fails the
+  contract is ignored and counted (`git_product_release_advisories_ignored`),
+  as in [Advisory Validation](#advisory-validation).
+- The **track advisories** are the sibling advisories that have a validated
+  source entry whose `name` equals `L`.
 - The **fix time** is the earliest issued time of a track advisory with
   `type="security"` that has a structurally valid `reference` with exact
   `type="cve"` and an `id` equal to `X`.
+- The **builds** of a track advisory `A` are the validated source entries, of
+  any `name`, of `A` and of every other sibling advisory whose issued time
+  equals that of `A`, whose `version` and `release` equal the `version` and
+  `release` of a source entry of `A` named `L`. They include the entries named
+  `L` of `A` and the entries of the flavors of the same build.
 - The **qualifying builds** are the source RPM file names
   (`../integrations/product-repository-downloads.md`, Source package entries)
-  of the source entries named `L` of every track advisory whose issued time is
-  no earlier than the fix time. A qualifying build names its advisory; a file
-  name that several track advisories name names each of them.
+  of the builds of every track advisory whose issued time is no earlier than
+  the fix time. A qualifying build names every sibling advisory whose source
+  entry it is among those builds; a file name that several sibling advisories
+  list names each of them.
 
 ### Decision
 
@@ -211,8 +228,8 @@ Product in the same repository order.
    the examination order. At the first complete examination that yields a
    shipped file equal, by exact, case-sensitive comparison of the whole file
    name, to a qualifying build, the occurrence records `shipped_build` and
-   stops. Its audit context is the ID of the earliest issued track advisory
-   that names a qualifying build that this examination ships, and, when
+   stops. Its audit context is the ID of the earliest issued sibling advisory
+   that a qualifying build that this examination ships names, and, when
    several have that time, the lexically smallest ID.
 3. When no complete examination yields a qualifying build, the occurrence
    completes without evidence if every examination of steps 1 and 2 completed.
@@ -220,14 +237,17 @@ Product in the same repository order.
    examination order.
 
 A match from complete examinations is evidence even when another examination
-failed. A missing track advisory can only make the fix time later, or remove a
-qualifying build; neither turns a found match into a false one. Without a
+failed. A missing sibling advisory can only make the fix time later, or remove
+a qualifying build; neither turns a found match into a false one. Without a
 match, a failed examination makes the result incomplete, because the missing
 document could hold a qualifying build or an earlier fix time.
 
-File names are compared whole: the version and release are never parsed or
-compared, and the changelog of a package is never read. The `primary` of a
-Product is examined only when at least one of its occurrences reaches step 2.
+File names are compared whole. The `version` and `release` of source entries
+are compared only by exact, case-sensitive equality of their validated
+attribute values, and issued times by equality of their validated seconds:
+versions and releases are never parsed or ordered, and the changelog of a
+package is never read. The `primary` of a Product is examined only when at
+least one of its occurrences reaches step 2.
 
 ### Cost
 
@@ -289,7 +309,17 @@ completes without evidence is examined again on every run.
   6.0, holds the advisories of both, and each counts for the occurrences below
   both tracks. A shipped file is identified by its file name alone, which the
   release number of a build makes distinct in practice.
-- **False shipped build.** Under the two limitations above, `shipped_build`
+- **Builds of one version and release.** A flavor is recognized by its version
+  and release and the issued time of its advisory alone. A source entry of
+  another package that the same update builds with the same version and
+  release, or of an advisory of another update with the same issued time and
+  the same version and release, also counts as a build of the track advisory.
+  On 2026-12-30 this changed one outcome: `gstreamer-plugins-libav` on SUSE
+  Linux Enterprise Base Container Images 16.0, whose update built the
+  `gstreamer` packages with one version and release
+  ([External Contract Verification Status](#external-contract-verification-status),
+  Flavors).
+- **False shipped build.** Under the three limitations above, `shipped_build`
   can be recorded for a Product that does not hold the fix, and recorded
   evidence is irreversible. It can resolve the Ticket automatically. An
   analyst who finds the fix missing returns the track to `AFFECTED`, which
@@ -305,15 +335,17 @@ completes without evidence is examined again on every run.
 - **Kernel live patches.** A live patch is its own source package, such as
   `kernel-livepatch-MICRO-6-0_Update_29`, and an advisory that names only live
   patches does not match a `kernel-source` occurrence. The real-time kernel is
-  the source package `kernel-source-rt`.
-- **Kernel flavors.** SUSE Linux Enterprise High Availability Extension and
-  SUSE Linux Micro Extras ship the kernel only through its flavors. Their
-  advisories and builds carry the source package names of the flavors, such as
-  `kernel-default`, `kernel-64kb`, `kernel-syms`, or `kernel-obs-build`, and
-  never `kernel-source`. A `kernel-source` occurrence of these Products
-  therefore has no evidence, although the Product ships the fixed build, and
-  keeps its Ticket below `Resolved` until an analyst excludes the Product or
-  overrides its eligibility.
+  the source package `kernel-source-rt` in SUSE Linux Micro 6.0 and 6.1, and
+  the flavor `kernel-rt` of `kernel-source` in SUSE Linux Enterprise 16 and
+  SUSE Linux Micro 6.2.
+- **Flavors.** A build of a flavor counts only when a sibling advisory lists
+  it with the version and release of the package's own entry in a track
+  advisory of the same issued time. A Product that ships a flavor built with
+  another release, such as `kernel-default-base`, or a flavor that no sibling
+  advisory lists, has no evidence of it. A Product that ships only flavors
+  receives `shipped_build`, without a time, even when its own advisory names
+  the Ticket CVE under the names of the flavors: the advisory evidence matches
+  the package's own name only.
 - **Architectures.** One repository of the Product is enough: release is
   tracked per Product, not per architecture. An update published for one
   architecture only releases the Product.
@@ -600,7 +632,16 @@ including zstd and `sha512`, and:
    with the context advisory of its shipped builds and its tiebreak; a failed
    sibling or primary examination beside a match recording the evidence, and
    without a match failing the occurrence with the first failed examination in
-   the examination order; a match in one architecture only.
+   the examination order; a match in one architecture only; flavors: a
+   Product that ships only a flavor build listed in a track advisory with the
+   version and release of its entry named after the package, and one listed
+   only in another sibling advisory with the issued time of a track advisory,
+   each with that advisory as context; a source entry with the version and
+   release of the package but in an advisory with another issued time, one
+   with the issued time but another version or release, and one of a track
+   advisory issued before the fix time, none of which qualifies; a failed
+   sibling examination that holds only the flavor advisory, failing the
+   occurrence without a match.
 6. **Evidence order**: no shipped build evaluation after an advisory match or
    an incomplete advisory evaluation.
 7. **Transactions**: one transaction per occurrence, the stage and Product
@@ -647,7 +688,7 @@ the IBS API, established the evidence:
   in all but two. Advisory IDs are a Product prefix and an incident number,
   such as `SUSE-SLES-16.0-379`. The 21 kernel advisories of SUSE Linux
   Enterprise Server 16.0 have a `kernel-source` source entry; real-time kernel
-  advisories of SUSE Linux Micro name `kernel-source-rt`.
+  advisories of SUSE Linux Micro 6.0 and 6.1 name `kernel-source-rt`.
 - **Times.** The latest advisory of SUSE Linux Enterprise Server 16.0, issued
   on 2026-12-20, was published by a release request accepted on 2026-12-24.
   The IBS API records each accepted release request into a Product project,
@@ -670,15 +711,45 @@ the IBS API, established the evidence:
   file name with 16.0. Of the pairs that an advisory of 16.0 fixes and whose
   package 16.1 ships, 30,620 had no advisory of 16.1.
 
+A further sanitized read-only verification on 2026-12-30 covered the flavors,
+over the SMELT sweep of the 11 Git codestreams whose packages carry CVE fixes,
+the `updateinfo` of the 127 `SUSE:Products:` repositories of their Products,
+and one `primary` per Product. A pair is one track and one CVE that a stable
+security track advisory names, per Product:
+
+- **Flavors.** The advisories of SUSE Linux Enterprise High Availability
+  Extension 16.0 and 16.1 and SUSE Linux Micro Extras 6.0, 6.1, and 6.2 name
+  the kernel only through `kernel-default`, `kernel-64kb`, `kernel-syms`,
+  `kernel-obs-build`, or `kernel-rt`, with the version and release of the
+  `kernel-source` entry of the advisories of the same update in SUSE Linux
+  Enterprise Server and SUSE Linux Micro, and with the same issued time. Those
+  advisories list the flavors that SUSE Linux Micro Extras 6.1 ships only in
+  the advisories of Extras itself. The same shape was found for
+  `kernel-source-rt` (`kernel-rt`), `krb5` (`krb5-mini`), `velociraptor`
+  (`velociraptor-client`), `dpkg` (`update-alternatives`), `u-boot`
+  (`u-boot-rpiarm64`), and `pgvector` (`postgresqlNN-pgvector`).
+- **Effect.** The flavor builds gave `shipped_build` evidence to 62,801 of the
+  62,961 pairs without evidence of the Products above, SUSE Linux Enterprise
+  Server for NVIDIA 16.1, SUSE Linux Micro 6.0 and 6.2, and SUSE Linux
+  Enterprise Base Container Images 16.0, through a flavor of the package in
+  every pair but one (Builds of one version and release). For the remaining
+  pairs, the Product ships no flavor build of the package. Restricting the
+  builds to the entries of the track advisory itself left SUSE Linux Micro
+  Extras 6.1 and `krb5` without evidence; counting every source entry of a
+  track advisory gave evidence to at least 62 more pairs through builds of
+  other packages of the same updates; and comparing the version and release
+  across issued times matched different kernel builds that share a release.
+
 An end-to-end run on 2026-12-30, against a throwaway database with the real
 Product catalog and read-only toward every external source, covered at least
 one released CVE in each of the 11 Git codestreams whose packages carry CVE
 fixes; the other 10 hold only release packages, and none of their sampled
 changelogs names a CVE. Every Product occurrence below a fixed track received
 `advisory` or `shipped_build` evidence, except the cases of the Accepted
-Limitations Fix before the Product's first shipment, Products without an
-advisory of the fix, and Kernel flavors. One more Product had not yet
-published the fix. An update of several packages recorded `advisory`
+Limitations Fix before the Product's first shipment and Products without an
+advisory of the fix, and the Products that ship the kernel only through its
+flavors, which that run preceded. One more Product had not yet published the
+fix. An update of several packages recorded `advisory`
 evidence for a package whose own changelog does not name the CVE (Updates of
 several packages). A second run recorded nothing.
 

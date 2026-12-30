@@ -712,10 +712,11 @@ then shipped builds:
   its issued time, the time of the update's build, which precedes its
   publication.
 - `shipped_build`: a repository of the Product ships a source RPM of the
-  package that a stable advisory of the track's Products published no earlier
-  than their first security advisory that names the Ticket CVE; `released_at`
-  stays `NULL`. It covers the Products, such as container base images, that
-  publish no advisory of their own.
+  package, or of one of its flavors, that a stable advisory of the track's
+  Products published no earlier than their first security advisory that names
+  the Ticket CVE; `released_at` stays `NULL`. It covers the Products, such as
+  container base images, that publish no advisory of their own, and those
+  that ship a package only through its flavors.
 
 Matching completes independently for each `TicketPackageProduct`; one
 Product/package match never suppresses an unresolved sibling package. No
