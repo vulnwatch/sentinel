@@ -67,7 +67,10 @@ _BCI_CPE: Final = "cpe:/o:example:fles-bci:16.0"
 
 def _snapshot(*advisories: str) -> UpdateinfoResult:
     """A complete examination parsed as the detector parses it: every
-    `type`, the advisories of `PACKAGE`, and the builds of the others."""
+    `type`, the advisories of `PACKAGE`, and the builds of the others. An
+    advisory of another source name is therefore dropped by the parser's
+    package filter; `test_ibs_updateinfo.py` proves the exact name
+    comparison itself."""
     parser = UpdateinfoParser(
         metadata_timestamp=2_000_000_000,
         types=None,
@@ -735,21 +738,22 @@ class TestFlavorBuilds:
             BCI, "SUSE-FLES-B-1"
         )
 
-    async def test_later_update_of_another_package_at_the_same_time(self) -> None:
-        """A sibling advisory with the issued time of a track advisory but
-        of an unrelated package and release is not a build; one with the
-        package's release is (Builds of one version and release)."""
+    async def test_cve_named_only_under_a_flavor_sets_no_fix_time(self) -> None:
+        """A sibling advisory names the CVE only under the flavor's name,
+        before any track advisory does: no fix time, so no `primary`
+        request and no evidence, whatever the Product ships."""
         examinations = FakeExaminations(
             {
-                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
-                MICRO: _snapshot(
-                    _update("SUSE-FLES-M-1", ("example-other", "160000.7.1"))
+                SERVER: _snapshot(
+                    _update("SUSE-FLES-1", (PACKAGE, "160000.1.1"), cves=(_OTHER_CVE,))
                 ),
+                BCI: _snapshot(_update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1"))),
             },
-            {BCI: _ships(build("example-other", "160000.7.1"))},
+            {BCI: _ships(build(_FLAVOR))},
         )
 
         assert await _shipped(examinations) == NoEvidence()
+        assert ("primary", BCI) not in examinations.requests
 
     async def test_context_tiebreak_among_advisories_listing_the_build(
         self,
@@ -781,12 +785,3 @@ class TestFlavorBuilds:
         assert await _shipped(examinations) == EvidenceFailure(
             BCI, "updateinfo", "http_status", 503
         )
-
-    async def test_flavor_listing_is_no_advisory_evidence(self) -> None:
-        """The Product's own advisory names the CVE under the flavor's
-        name only: no advisory evidence, so the shipped build decides."""
-        examinations = FakeExaminations(
-            {BCI: _snapshot(_update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1")))}
-        )
-
-        assert await _advisory(examinations, BCI) == NoEvidence()
