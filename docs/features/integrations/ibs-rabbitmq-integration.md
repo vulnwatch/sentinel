@@ -1073,6 +1073,13 @@ Implementation tests must cover:
   takes seconds, but one of a package with a very long changelog, such as
   `kernel-source`, can take tens of seconds, and the shutdown deadline can
   cancel it; its committed tracks remain.
+- The number of `PR:` lines that a pull request body may name is not limited.
+  A body that names many packages, written by anyone who can open or edit a
+  pull request in `products`, makes one delivery reconcile inline at most the
+  Git tracks that a nightly run reconciles, and delays every later delivery of
+  both families meanwhile. Every outcome still comes from the current state,
+  and a repeated edit finds fewer tracks in scope. Real codestream pull
+  requests name up to a few dozen package pull requests.
 - The pull request family covers only `pool` and `products`. The routing key of
   a reopen, `pull_request.reopened`, and the exchange of private repositories
   are known from the forwarder's source and were not observed live

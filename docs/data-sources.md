@@ -940,7 +940,14 @@ Gitea API and SMELT, and from PostgreSQL, and periodic polling owns recovery.
   events of `pool` and `products`: 75 in 7.0 days and 241 in 6.1 days, against
   935 and 1,915 IBS deliveries of the three IBS bindings per day; `push` of the
   same organizations: 62 and 345. `pool` (19,432 repositories) and `products`
-  (34) are public organizations without a private repository.
+  (34) are public organizations without a private repository. On 2026-12-30,
+  a 51-minute capture of `suse.src.{pool,products}.pull_request.*` and
+  `suse.src.{pool,products}.pull_request_sync`, in a holiday period with low
+  traffic, received three `suse.src.products.pull_request.opened` events on
+  `pubsub` with the same AMQP properties. For each, the pull request that the
+  Gitea API returned seconds later had the state, base branch, head commit,
+  and merge base of the event, and the codestream pull request search found
+  the new codestream pull request at the first attempt.
   Documentation-only (from the forwarder's source): the `pull_request.reopened`
   key, the `pubsub-private` exchange, and the completeness of the action list
 - **Documentation**: https://rabbit.opensuse.org (OBS),
