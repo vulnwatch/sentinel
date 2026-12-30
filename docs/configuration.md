@@ -255,11 +255,13 @@ role, including the API, workers, and Beat, even when
 
 The exchange, queue properties, bindings, AMQP heartbeat, QoS, client
 connection name, and shutdown deadline are fixed integration constants. The
-consumer binds exactly `suse.obs.package.commit`, `suse.obs.request.create`,
-and `suse.obs.request.state_change`; there is no routing-key environment
-variable.
+consumer always binds `suse.obs.package.commit`, `suse.obs.request.create`,
+and `suse.obs.request.state_change`, and, when `SUSE_GIT_TOKEN` is non-empty,
+the ten pull request keys of `src.suse.de` listed in its specification
+(Connection and Topology); there is no routing-key environment variable.
 It requires `DATABASE_URL` for authoritative domain work, uses `REDIS_URL` only
-for best-effort heartbeat publication, and does not read or depend on
+for best-effort heartbeat publication, reads `SUSE_GIT_TOKEN` and
+`SMELT_API_URL` for the pull request events, and does not read or depend on
 `CELERY_BROKER_URL`.
 
 ## TLS / Security
@@ -272,7 +274,7 @@ for best-effort heartbeat publication, and does not read or depend on
 
 | Env Var | Type | Default | Description | Defined in |
 |---------|------|---------|-------------|------------|
-| `SMELT_API_URL` | string | `https://smelt.suse.de/api` | SMELT API prefix for product catalog sync, maintained package name sync, and package resolution; must use HTTPS and contain no user information, query, or fragment; invalid values fail startup | `docs/features/packages/product-catalog.md` |
+| `SMELT_API_URL` | string | `https://smelt.suse.de/api` | SMELT API prefix for product catalog sync, maintained package name sync, package resolution, and the codestream locations of Git track release detection, also in the IBS RabbitMQ consumer; must use HTTPS and contain no user information, query, or fragment; invalid values fail startup | `docs/features/packages/product-catalog.md` |
 | `AIMAAS_API_URL` | string | `https://aimaas.suse.de/api` | AIMAAS HTTPS API prefix for product lifecycle and CVSS threshold sync; must use HTTPS and contain no user information, query, or fragment; invalid values fail startup | `docs/features/packages/product-catalog.md` |
 
 Both SMELT and AIMAAS use anonymous HTTPS requests (no authentication). A
@@ -284,7 +286,7 @@ be added if an approved contract requires them.
 
 | Env Var | Type | Default | Description | Defined in |
 |---------|------|---------|-------------|------------|
-| `SUSE_GIT_TOKEN` | secret string | `""` (required for `detect_git_track_releases`) | Access token of Sentinel's `src.suse.de` account, with read access to repositories and issues. Used only by the Celery worker to read package changelogs and pull requests. The fetcher refuses to execute if this is empty or unset. A non-empty value must be printable ASCII without whitespace; any other value fails startup | `docs/features/packages/git-track-release-detection.md` |
+| `SUSE_GIT_TOKEN` | secret string | `""` (required for `detect_git_track_releases`) | Access token of Sentinel's `src.suse.de` account, with read access to repositories and issues. Used by the Celery worker and the IBS RabbitMQ consumer to read package changelogs and pull requests. The fetcher refuses to execute if this is empty or unset, and the consumer then binds no pull request event (`docs/features/integrations/ibs-rabbitmq-integration.md`). A non-empty value must be printable ASCII without whitespace; any other value fails startup | `docs/features/packages/git-track-release-detection.md` |
 
 The token is sent verbatim in an HTTP request header, so it follows the
 header-value rule in `docs/conventions.md` (Secret Field Typing). The address

@@ -431,7 +431,7 @@ override configures a proxy (see "Override Safety"). These are system-level
 variables, set at the container or host level for every process role that
 makes outgoing HTTP requests: the Celery workers (fetchers, `IBSClient`,
 and the SMELT requests of package tasks), the IBS RabbitMQ consumer
-(`IBSClient`), and the API server (SMELT requests during package addition
+(`IBSClient` and the client of its pull request events), and the API server (SMELT requests during package addition
 and the Bugzilla needinfo count).
 
 **Reading**: the factory reads the variables each time it creates a
@@ -567,6 +567,19 @@ The SMELT requests of `add_package_to_ticket()`
 - A rotated CA is picked up by the next client: the next request or task
   invocation
 
+The SMELT and `src.suse.de` requests of the pull request events of the IBS
+RabbitMQ consumer (`docs/features/integrations/ibs-rabbitmq-integration.md`,
+Pull Request Events) use the factory defaults, as `detect_git_track_releases`
+does:
+
+- The consumer creates one client at startup when `SUSE_GIT_TOKEN` is
+  non-empty, shares it across every delivery and connection of its
+  single-loop process, and closes it at shutdown
+- The token is sent per request under the owning contract
+  (`docs/features/packages/git-track-release-detection.md`, External
+  Contract), never as a client default
+- A rotated CA is picked up by a process restart
+
 The Bugzilla request of `get_needinfo_count()`
 (`docs/features/integrations/bugzilla-needinfo-count.md`) uses the factory
 defaults, with `retry_non_idempotent=True`:
@@ -625,6 +638,8 @@ internal CA.
     `GET /api/v1/bugzilla/needinfo-count`
   - `IBSClient`: once per workflow invocation in Celery roles; once per
     process lifetime in the IBS RabbitMQ consumer
+  - The pull request client of the IBS RabbitMQ consumer: once per process
+    lifetime
   - `IBSEventConsumer` (AMQPS): once per connection attempt — it builds a
     fresh context for every attempt (see the rotation table below)
 - **If file is corrupt or unparseable**: `build_tls_context()` raises
@@ -690,6 +705,7 @@ outage. In local development or a custom image without the
 | `IBSEventConsumer` (AMQPS) | 2 | Next reconnection attempt, no restart |
 | `IBSClient` (httpx client, one per workflow invocation) | 2 | Next workflow invocation in Celery roles, no restart; process restart in the IBS RabbitMQ consumer |
 | SMELT package clients (API package addition, package tasks) | 2 | Next request or task invocation, no restart |
+| Pull request client of the IBS RabbitMQ consumer | 2 | Process restart |
 | Bugzilla needinfo client (API server) | 2 | Next Bugzilla read, no restart |
 | Git subprocess and other OpenSSL-default-verify clients | 1 | Image rebuild (`SUSE_CA_CERT_PATH` overrides only layer 2 — a mounted replacement file does not reach layer 1) |
 

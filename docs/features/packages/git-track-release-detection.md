@@ -405,6 +405,7 @@ creates no audit event of its own.
 | Nightly run of `detect_git_track_releases` | All tracks in [Scope](#scope). It is the permanent recovery owner |
 | Ticket convergence, automatic or through `POST /api/v1/tickets/{ticket_id}/rerun-reactivation` | The Git tracks of that Ticket, through `catch_up()` |
 | Package addition that creates at least one Git track | The Git tracks of that Ticket, through `catch_up()` |
+| Pull request event on the RabbitMQ bus | The tracks that the event selects ([RabbitMQ Pull Request Acceleration](#rabbitmq-pull-request-acceleration)) |
 
 A fix that merged before the Ticket existed is found by the first observation,
 because the current changelog names it.
@@ -422,6 +423,74 @@ is not a CVE fetcher (`docs/features/platform/fetcher-infrastructure.md`,
 Per-Ticket Catch-Up). It returns silently when the Ticket does not exist or no
 track is in scope. When every selected track fails, it raises `FetcherError`
 with the message `"All {failed} Git track release checks failed"`.
+
+### RabbitMQ Pull Request Acceleration
+
+`src.suse.de` publishes its pull request events on the RabbitMQ bus of IBS. The
+IBS RabbitMQ consumer receives those of the bound organizations and validates
+them (`../integrations/ibs-rabbitmq-integration.md`, Pull Request Events),
+which also owns acknowledgment, failure accounting, and the consumer
+lifecycle. An event is a wake-up hint, not evidence. Its validated **event
+identity** is:
+
+- the pull request: the repository `{owner}/{name}` and the number;
+- the base branch; and
+- the **named repositories**: the repositories of the package pull requests
+  that the body names on `PR: {repository}!{number}` lines.
+
+Nothing else of the event is used. In particular, its state, its merge
+fields, and its commits are never compared with stored state: the
+reconciliation reads the current state of every pull request from
+`src.suse.de`.
+
+**Selection.** A repository **matches** a package when its name, the part after
+the owner, equals the package name with every `+` replaced by `_`, without
+regard to letter case, as `src.suse.de` names package repositories
+([Package Location](#package-location)).
+In one read-only transaction, the handler selects the tracks in
+[Scope](#scope) that satisfy at least one condition, and closes the
+transaction before the first request:
+
+1. **Stored pull request**: a row of the track has the repository of the
+   event, without regard to letter case, and its number.
+2. **Package pull request**: the event repository matches the package of the
+   track.
+3. **Codestream pull request**: a named repository matches the package of the
+   track.
+
+A track that condition 1 selects is kept whatever the base branch, so a
+retargeted, closed, or merged pull request updates its rows. A track that only
+condition 2 or 3 selects is a **candidate**. For every source of every
+candidate, the handler reads the codestream location from SMELT
+([External Contract](#external-contract), Codestream lookup), at most once per
+codestream in one delivery and only when candidates exist. It keeps a
+candidate when one of its sources has an accepted location whose branch
+equals the base branch exactly, and, when only condition 3 selected the
+candidate, whose repository also equals the event repository without regard
+to letter case. A source without a location keeps no candidate. A failed
+lookup is a failure of the selection. Selection makes no request to
+`src.suse.de`.
+
+The conditions decide only which tracks are observed again. A wrong match, for
+example of a repository that is not the package's submodule, costs one
+observation and changes nothing that the current state does not prove.
+
+**Reconciliation.** An empty selection makes the event irrelevant. Otherwise
+the handler invokes the [Shared Reconciliation](#shared-reconciliation) for the
+selected tracks, inline in the consumer process:
+
+- with the consumer's process-wide HTTP client and `SUSE_GIT_TOKEN`;
+- with no request delay, no metric hook, and no fetcher name; and
+- with the HTTP 401 policy of a catch-up: the current and all remaining tracks
+  fail without further requests.
+
+The consumer never publishes a task, and it needs no restricted mode, because
+the reconciliation registers no post-commit effect ([Local
+Outcome](#local-outcome)). Every result is exactly what the nightly run would
+produce from the same upstream state, so a duplicate, late, or out-of-order
+event is an idempotent observation, and a lost or failed event leaves its
+tracks to the nightly run, which stays the permanent recovery owner
+(`package-model.md`, Acceleration and permanent recovery ownership).
 
 ## External Contract
 
@@ -560,7 +629,7 @@ before a timeout stay committed.
 | Failure | Behavior |
 |---|---|
 | `SUSE_GIT_TOKEN` is empty or unset | The run or the catch-up fails before the first request |
-| HTTP 401 from `src.suse.de` | A run ends with `FetcherError("SUSE Git rejected the access token")`, because every later request would fail too. In a catch-up, the current and all remaining tracks fail without further requests |
+| HTTP 401 from `src.suse.de` | A run ends with `FetcherError("SUSE Git rejected the access token")`, because every later request would fail too. In a catch-up and on the event path, the current and all remaining tracks fail without further requests |
 | Transport error, timeout, or another HTTP status after the shared retries, or an invalid response | Every track that needs the read fails |
 | `concurrent_update`, a local transaction that failed or was rejected at commit, or any other exception before the commit | That track fails and is rolled back |
 | Ambiguous commit, cancellation, `SoftTimeLimitExceeded`, or `MemoryError` | The exception ends the invocation, and the current track receives no result |
@@ -586,7 +655,7 @@ The work unit is one selected track.
 | Event | Level | Fields |
 |---|---|---|
 | `git_track_release_source_unobservable` | WARNING | `codestream`, `package_name`, `affected_track_count`, `reason_category` |
-| `git_track_release_track_failed` | WARNING | `ticket_id`, `track_id`, `package_name`, `codestream`, `reason_category`, `fetcher_name`; `http_status` when the reason is `http_status` |
+| `git_track_release_track_failed` | WARNING | `ticket_id`, `track_id`, `package_name`, `codestream`, `reason_category`; `fetcher_name` except on the event path; `http_status` when the reason is `http_status` |
 | `git_track_release_track_stale` | INFO | `ticket_id`, `track_id`, `package_name`, `codestream` |
 | `git_track_release_run_completed` | INFO | `selected`, `created`, `updated`, `no_op`, `failed`; `ticket_id` in a catch-up |
 | `git_track_release_catch_up_dispatch_failed` | WARNING | `ticket_id`, `fetcher_name`, `cause` (the exception class name) |
@@ -715,11 +784,24 @@ trigger the fetcher.
   only in the older codestream.
 - **Pull requests of `SUSE:ALP:Source:Standard:Core:1.0` are not recognized**,
   because its codestream pull requests name no package pull request. A fix that
-  lands there is found after its merge.
+  lands there is found after its merge, by the nightly run: the consumer binds
+  no event of its package organization.
 - **A withdrawn update is not detected.** No case was found in the examined
   codestreams, and `RELEASED` is irreversible.
-- **Observation is nightly.** Between two runs, only a package addition or a
-  Ticket convergence updates the track.
+- **Events accelerate only part of the observation.** Between two runs, a
+  track is updated only by a package addition, a Ticket convergence, or a pull
+  request event that selects it. The nightly run alone observes:
+  - every event that was lost while the consumer was stopped or disconnected,
+    or whose processing failed;
+  - a change of a codestream outside the bound organizations, or of a
+    repository that publishes its events elsewhere, such as a private one;
+  - a branch commit that moves without a pull request event, for example
+    through a direct push;
+  - a new pull request of a codestream that holds the package as a directory,
+    until a later event of that pull request finds its stored row, because the
+    event names no package; and
+  - every Git track while `SUSE_GIT_TOKEN` is empty, because the consumer then
+    binds no pull request event.
 
 ## Audit
 
@@ -741,6 +823,12 @@ Matrix). Audit history is never read as detector state.
 - Changelogs and pull requests contain names and email addresses. Sentinel
   reads them in memory only: it stores and logs no changelog text, author,
   title, body, or response content.
+- Pull request events contain the same personal data and more, such as the
+  sender and the reviewers. The event path uses only the
+  [event identity](#rabbitmq-pull-request-acceleration), as values for
+  comparison and selection; it stores none of them and logs only the
+  repository and the number
+  (`../integrations/ibs-rabbitmq-integration.md`, Correlation Scope).
 - Logs contain codestream and package names, internal identifiers, HTTP status
   codes, and bounded reason categories.
 - Pull requests are visible to every caller who can see their Ticket.
@@ -830,6 +918,19 @@ Tests MUST cover:
     a pull request of two tracks, and totals without inaccessible rows.
 17. **Privacy**: no name, email address, title, body, changelog text, or token
     in rows, responses, logs, or fetcher errors.
+18. **Event acceleration**: each selection condition alone; a repository that
+    matches only in another letter case or through `+` and `_`; a stored row
+    of another repository with the same number; a candidate kept by its own
+    and by a covering codestream, and one dropped for another base branch, for
+    another codestream repository (condition 3), or for a source without a
+    location; a track that only condition 1 selects, with another base branch;
+    no SMELT request when PostgreSQL selects no candidate, one lookup per
+    codestream for several candidates, and a failed lookup; no request to
+    `src.suse.de` before the reconciliation and none for an empty selection;
+    settled tracks, IBS tracks, and tracks of inactive or CVE-less Tickets not
+    selected; no request delay, no fetcher name, and the HTTP 401 policy; a
+    duplicate and an out-of-order event as idempotent observations; and an
+    event whose payload state contradicts the current state, which decides.
 
 Contract tests load sanitized live fixtures for every operation of
 [External Contract](#external-contract).
@@ -843,6 +944,8 @@ Contract tests load sanitized live fixtures for every operation of
 - `git-product-release-detection.md` — publication to the Products
 - `ibs-submission-tracking.md` and `ibs-track-release-detection.md` — the IBS
   equivalents
+- `../integrations/ibs-rabbitmq-integration.md` — the consumer of the pull
+  request events
 - `docs/api-spec.md` — envelopes, filtering, pagination, sorting, and derived
   responses
 - `docs/data-model.md` — `GitTrackPullRequest` and `TicketPackageTrack`
