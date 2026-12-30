@@ -270,7 +270,7 @@ completes without evidence is examined again on every run.
 - **Updates of several packages.** An advisory names the CVEs of its complete
   update. A package of that update therefore receives `advisory` evidence for
   a CVE that only another package of the update fixes, and the same advisory
-  sets the fix time of its track advisories, so a sibling Product without an
+  can set the fix time of the track, so a sibling Product without an
   advisory of its own can receive `shipped_build` evidence. When every
   actionable eligible Product of the track has such evidence, its `qa`
   milestone, and through Monotonicity every earlier one, reads as completed
