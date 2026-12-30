@@ -40,7 +40,7 @@ acquires no lock.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal, Protocol
@@ -750,16 +750,41 @@ def _search_item(body: Any) -> tuple[GitRepository, int, str]:
     return _repository(model.repository.full_name), model.number, model.body
 
 
-def _names_pull_request(body: str, repository: GitRepository, number: int) -> bool:
-    """Whether a line of `body`, without surrounding whitespace, is exactly
-    `PR: {repository}!{number}`, the repository in any letter case."""
-    wanted = repository.full_name.casefold()
+def _pull_request_lines(body: str) -> Iterator[tuple[str, str]]:
+    """The repository and number of every `PR:` line of `body`: a line,
+    separated by line feeds, that without surrounding whitespace is exactly
+    `PR: {repository}!{number}` (git-track-release-detection.md, External
+    Contract, Search)."""
     for line in body.split("\n"):
         match = _PULL_REQUEST_LINE.fullmatch(line.strip())
-        if (
-            match is not None
-            and match[1].casefold() == wanted
-            and match[2] == str(number)
-        ):
-            return True
-    return False
+        if match is not None:
+            yield match[1], match[2]
+
+
+def _names_pull_request(body: str, repository: GitRepository, number: int) -> bool:
+    """Whether a `PR:` line of `body` names `repository!number`, the
+    repository in any letter case."""
+    wanted = repository.full_name.casefold()
+    return any(
+        named.casefold() == wanted and named_number == str(number)
+        for named, named_number in _pull_request_lines(body)
+    )
+
+
+def named_pull_request_repositories(body: str) -> tuple[GitRepository, ...]:
+    """The repositories of the `PR:` lines of `body` that have the form
+    `{owner}/{name}`, both segments satisfying the segment rule of
+    `GitRepository`; in order of first occurrence, each once without regard
+    to letter case.
+
+    Pure. Every other line, including a `PR:` line whose repository has
+    another form, is ignored; the numbers of the lines are not returned.
+    """
+    named: dict[str, GitRepository] = {}
+    for full_name, _number in _pull_request_lines(body):
+        try:
+            repository = GitRepository.from_full_name(full_name)
+        except ValueError:
+            continue
+        named.setdefault(repository.full_name.casefold(), repository)
+    return tuple(named.values())

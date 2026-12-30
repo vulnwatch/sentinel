@@ -51,7 +51,12 @@ from app.services.ibs_event_consumer import (
     IBSEventConsumer,
     classify_connection_error,
 )
-from app.services.ibs_event_decoding import DeliveryOutcome, DeliveryResult
+from app.services.ibs_event_decoding import (
+    IBS_ROUTING_KEYS,
+    PULL_REQUEST_ROUTING_KEYS,
+    DeliveryOutcome,
+    DeliveryResult,
+)
 from tests.support.ibs_consumer import (
     BLOCK,
     COMMIT_BODY,
@@ -79,14 +84,28 @@ _DEADLINE = 30.0
 literal so a changed production constant fails the shutdown tests."""
 
 
-def _settings(*, initial: int = 5, maximum: int = 300) -> Settings:
+def _settings(*, initial: int = 5, maximum: int = 300, git_token: str = "") -> Settings:
     return Settings(
         _env_file=None,
         jwt_secret_key="a" * 32,
         ibs_rabbitmq_url=_URL,
         ibs_rabbitmq_reconnect_initial=initial,
         ibs_rabbitmq_reconnect_max=maximum,
+        suse_git_token=SecretStr(git_token),
     )
+
+
+_GIT_TOKEN = "fictional-git-token-not-for-production"
+
+
+@dataclass(eq=False)
+class FakeHttpClient:
+    """The pull request HTTP client: records its closure."""
+
+    closed: int = 0
+
+    async def aclose(self) -> None:
+        self.closed += 1
 
 
 @dataclass(eq=False)
@@ -134,6 +153,9 @@ class Harness:
     clock: FakeClock = field(default_factory=FakeClock)
     client_factory: Callable[[], Any] | None = None
     """Replaces the default factory, which always returns `client`."""
+    http_client: FakeHttpClient = field(default_factory=FakeHttpClient)
+    http_clients_created: int = 0
+    http_client_error: BaseException | None = None
     consumer: IBSEventConsumer | None = None
     task: asyncio.Task[int] | None = None
 
@@ -142,6 +164,7 @@ class Harness:
             settings or _settings(),
             connect=self.broker,
             client_factory=cast(Any, self.client_factory or (lambda: self.client)),
+            http_client_factory=cast(Any, self._http_client),
             session_factory=cast(Any, self.sessions),
             dispose_engine=self._dispose,
             timer=self.timer,
@@ -152,6 +175,12 @@ class Harness:
         )
         self.task = asyncio.create_task(self.consumer.run())
         return self.consumer
+
+    def _http_client(self) -> FakeHttpClient:
+        self.http_clients_created += 1
+        if self.http_client_error is not None:
+            raise self.http_client_error
+        return self.http_client
 
     async def _dispose(self) -> None:
         self.disposed.append("engine")
@@ -229,7 +258,7 @@ class TestStartup:
         harness.sessions.error = OSError("fictional refused")
 
         with capture_logs() as logs:
-            harness.start()
+            harness.start(_settings(git_token=_GIT_TOKEN))
             code = await harness.result()
 
         assert code == 1
@@ -240,6 +269,7 @@ class TestStartup:
         }
         assert harness.broker.urls == []
         assert harness.client.closed == 0
+        assert harness.http_clients_created == 0
         assert harness.disposed == ["engine"]
         assert "fictional refused" not in repr(logs)
 
@@ -1321,12 +1351,14 @@ class TestShutdown:
             await asyncio.Event().wait()
 
         monkeypatch.setattr(harness.client, "aclose", hang)
+        monkeypatch.setattr(harness.http_client, "aclose", hang)
         harness._dispose = hang  # type: ignore[method-assign]
 
-        harness.start()
+        harness.start(_settings(git_token=_GIT_TOKEN))
         await harness.broker.wait_connected()
 
         assert await harness.stop() == 0
+        assert harness.http_clients_created == 1
 
     async def test_idle_shutdown_cancels_the_consumer_and_closes(
         self, harness: Harness
@@ -2109,3 +2141,137 @@ class TestHeartbeatShutdownAndFatal:
             "track_failed",
         ):
             assert forbidden not in written
+
+
+# ---------------------------------------------------------------------------
+# The pull request family
+# ---------------------------------------------------------------------------
+
+_PR_KEY = "suse.src.products.pull_request.opened"
+
+
+class TestPullRequestFamily:
+    """Connection and Topology (bound only with a non-empty
+    `SUSE_GIT_TOKEN`), Startup step 4 (the process-wide pull request
+    client), Structured Logs (`pull_request_events`), Graceful Shutdown
+    (the client is closed)."""
+
+    async def test_without_token_only_the_ibs_family_is_bound(
+        self, harness: Harness
+    ) -> None:
+        with capture_logs() as logs:
+            harness.start()
+            epoch = await harness.broker.wait_connected()
+            harness.broker.deliver()
+            await _until(lambda: len(epoch.acks) == 1)
+            code = await harness.stop()
+
+        assert code == 0
+        assert harness.broker.routing_keys == [IBS_ROUTING_KEYS]
+        assert _entry(logs, "ibs_consumer_started")["pull_request_events"] is False
+        assert harness.http_clients_created == 0
+        assert harness.handled.calls[0]["pull_requests"] is None
+
+    async def test_with_token_both_families_share_one_client_across_connections(
+        self, harness: Harness
+    ) -> None:
+        with capture_logs() as logs:
+            harness.start(_settings(git_token=_GIT_TOKEN))
+            first = await harness.broker.wait_connected()
+            harness.broker.deliver(FakeDelivery(routing_key=_PR_KEY))
+            await _until(lambda: len(first.acks) == 1)
+            first.lose("connection_lost")
+            second = await harness.broker.wait_connected(2)
+            harness.broker.deliver()
+            await _until(lambda: len(second.acks) == 1)
+            assert harness.http_client.closed == 0
+            code = await harness.stop()
+
+        assert code == 0
+        assert (
+            harness.broker.routing_keys
+            == [IBS_ROUTING_KEYS + PULL_REQUEST_ROUTING_KEYS] * 2
+        )
+        assert _entry(logs, "ibs_consumer_started")["pull_request_events"] is True
+        assert harness.http_clients_created == 1
+        clients = [call["pull_requests"] for call in harness.handled.calls]
+        assert clients[0] is clients[1]
+        assert clients[0].http is harness.http_client
+        assert clients[0].token == _GIT_TOKEN
+        assert _GIT_TOKEN not in repr(clients[0])
+        assert harness.http_client.closed == 1
+        assert harness.client.closed == 1
+        assert _GIT_TOKEN not in repr(logs)
+
+    async def test_invalid_ca_for_the_pull_request_client_is_fatal(
+        self, harness: Harness
+    ) -> None:
+        harness.http_client_error = TLSConfigurationError(
+            path="certs/example.crt", detail="bad"
+        )
+
+        with capture_logs() as logs:
+            harness.start(_settings(git_token=_GIT_TOKEN))
+            code = await harness.result()
+
+        assert code == 1
+        assert _entry(logs, "ibs_consumer_fatal")["reason_category"] == (
+            "tls_configuration_invalid"
+        )
+        assert "ibs_consumer_started" not in _events(logs)
+        assert harness.broker.urls == []
+        assert harness.client.closed == 1
+        assert harness.disposed == ["engine"]
+
+    @pytest.mark.parametrize(("token", "logged"), [("", False), (_GIT_TOKEN, True)])
+    async def test_routing_key_is_logged_only_when_the_connection_binds_it(
+        self, harness: Harness, token: str, logged: bool
+    ) -> None:
+        harness.handled.result = DeliveryResult(
+            DeliveryOutcome.MALFORMED, "unsupported_routing_key"
+        )
+
+        with capture_logs() as logs:
+            harness.start(_settings(git_token=token))
+            epoch = await harness.broker.wait_connected()
+            harness.broker.deliver(FakeDelivery(routing_key=_PR_KEY))
+            await _until(lambda: len(epoch.acks) == 1)
+            assert await harness.stop() == 0
+
+        entry = _entry(logs, "ibs_consumer_delivery_malformed")
+        assert ("routing_key" in entry) is logged
+        if logged:
+            assert entry["routing_key"] == _PR_KEY
+
+    async def test_git_failure_sets_git_reconciliation_failed(
+        self, harness: Harness
+    ) -> None:
+        harness.handled.result = DeliveryResult(
+            DeliveryOutcome.FAILED,
+            "track_failed",
+            {
+                "repository": "products/ExampleProducts",
+                "pull_request_number": 64,
+                "track_count": 2,
+                "failed_track_count": 1,
+            },
+            IBSConsumerErrorCategory.GIT_RECONCILIATION_FAILED,
+        )
+
+        with capture_logs() as logs:
+            harness.start(_settings(git_token=_GIT_TOKEN))
+            epoch = await harness.broker.wait_connected()
+            harness.broker.deliver(FakeDelivery(routing_key=_PR_KEY))
+            await _until(lambda: len(epoch.acks) == 1)
+            status = harness.consumer.status if harness.consumer else None
+            assert status is not None
+            assert (
+                status.last_error is IBSConsumerErrorCategory.GIT_RECONCILIATION_FAILED
+            )
+            assert (status.events_relevant, status.processing_failed) == (1, 1)
+            assert await harness.stop() == 0
+
+        entry = _entry(logs, "ibs_consumer_delivery_failed")
+        assert entry["routing_key"] == _PR_KEY
+        assert entry["repository"] == "products/ExampleProducts"
+        assert entry["pull_request_number"] == 64

@@ -6,7 +6,8 @@ Independence and Startup). Importing `app.config` loads and validates the
 settings, so an invalid value fails startup before anything else; the
 structured logging pipeline is then configured before the enabled check.
 With `IBS_RABBITMQ_ENABLED=false` the process logs one INFO event and exits
-0 without connecting to PostgreSQL, Redis, IBS, or RabbitMQ. Otherwise it
+0 without connecting to PostgreSQL, Redis, IBS, `src.suse.de`, SMELT, or
+RabbitMQ, which disables both event families. Otherwise it
 runs `IBSEventConsumer` in one `asyncio.run()` for the process lifetime and
 exits with its code (0 after a graceful shutdown, 1 after a fatal
 condition).

@@ -14,6 +14,13 @@ Event Bus):
 - `hostile_deliveries.json`: synthetic malformed and edge-case deliveries,
   each with its expected outcome: a package-commit identity or a request
   `number` when valid.
+- `pull_request_deliveries.json`: one sanitized `src.suse.de` pull request
+  delivery per observed routing key and variant (merged and unmerged
+  close, an empty body, a CRLF body, a codestream body with a `PR:` line),
+  with the observed AMQP properties. A delivery body is the payload
+  serialized as `pull_request_body()` does, the serialization the captures
+  recorded. Synthetic pull request cases are built in the tests from
+  `pull_request_payload()`.
 
 `Delivery` carries the parts of one delivery the consumer reads: routing
 key, content type, content encoding, and the exact body bytes.
@@ -21,6 +28,7 @@ key, content type, content encoding, and the exact body bytes.
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from functools import cache
@@ -141,3 +149,56 @@ def hostile_cases() -> tuple[HostileCase, ...]:
             )
         )
     return tuple(cases)
+
+
+PULL_REQUEST_FIXTURE_FILE: Final = "pull_request_deliveries.json"
+
+PULL_REQUEST_FIXTURES: Final = (
+    "pool_opened",
+    "pool_edited",
+    "pool_closed_merged",
+    "pool_closed_unmerged",
+    "pool_sync",
+    "products_opened",
+    "products_opened_empty_body",
+    "products_edited",
+    "products_closed_merged",
+    "products_closed_unmerged",
+    "products_sync",
+)
+"""Every sanitized pull request delivery, by name."""
+
+
+def pull_request_properties() -> dict[str, Any]:
+    """The AMQP properties observed on every pull request delivery."""
+    properties: dict[str, Any] = _document(PULL_REQUEST_FIXTURE_FILE)["properties"]
+    return properties
+
+
+def pull_request_fixture(name: str) -> dict[str, Any]:
+    """The fixture entry `name`: `routing_key`, `body_class`, `payload`."""
+    entry: dict[str, Any] = _document(PULL_REQUEST_FIXTURE_FILE)["deliveries"][name]
+    return entry
+
+
+def pull_request_payload(name: str) -> dict[str, Any]:
+    """A deep copy of the sanitized payload `name`, free to modify."""
+    payload: dict[str, Any] = copy.deepcopy(pull_request_fixture(name)["payload"])
+    return payload
+
+
+def pull_request_body(payload: Any) -> bytes:
+    """The observed serialization of a pull request delivery body."""
+    return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def load_pull_request_delivery(name: str) -> Delivery:
+    """One sanitized pull request delivery with the observed properties."""
+    entry = pull_request_fixture(name)
+    properties = pull_request_properties()
+    return Delivery(
+        routing_key=entry["routing_key"],
+        content_type=properties["content_type"],
+        content_encoding=properties["content_encoding"],
+        body=pull_request_body(entry["payload"]),
+    )

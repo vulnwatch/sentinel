@@ -947,9 +947,17 @@ Gitea API and SMELT, and from PostgreSQL, and periodic polling owns recovery.
   `pubsub` with the same AMQP properties. For each, the pull request that the
   Gitea API returned seconds later had the state, base branch, head commit,
   and merge base of the event, and the codestream pull request search found
-  the new codestream pull request at the first attempt.
-  Documentation-only (from the forwarder's source): the `pull_request.reopened`
-  key, the `pubsub-private` exchange, and the completeness of the action list
+  the new codestream pull request at the first attempt. On the same day, a
+  70-minute local run of the consumer with the ten pull request bindings
+  received 15 pull request deliveries of the `opened` and `closed` keys of
+  both organizations and decoded, parsed, and ran the selection for each
+  without a malformed outcome; none selected a represented track. The
+  contract tests load one sanitized delivery per observed key and variant
+  from the September inventories; a JSON serialization with a two-space
+  indentation reproduced the recorded body size of all 67 deliveries.
+  Documentation-only (from the forwarder's source): the
+  `pull_request.reopened` key, the `pubsub-private` exchange, and the
+  completeness of the action list
 - **Documentation**: https://rabbit.opensuse.org (OBS),
   https://github.com/openSUSE/suse_msg/blob/master/amqp_infra.md,
   https://src.opensuse.org/git-workflow/autogits (`src.suse.de` event

@@ -6,16 +6,18 @@ State Change; Per-Delivery Processing > Correlation Scope (log identity),
 One-Attempt Rule, Settlement Policy outcomes; Fatal and Transient Failures,
 delivery exception boundary),
 docs/features/packages/ibs-track-release-detection.md (RabbitMQ
-Package-Commit Acceleration), and
+Package-Commit Acceleration),
 docs/features/packages/ibs-submission-tracking.md (Accelerators > RabbitMQ
-Request Wake-Ups):
+Request Wake-Ups), and docs/features/packages/git-track-release-detection.md
+(RabbitMQ Pull Request Acceleration):
 
 - `handle_delivery()` decodes one delivery
-  (`app.services.ibs_event_decoding`), dispatches it by routing key, and
-  returns its bounded `DeliveryResult`, with the heartbeat `last_error`
-  category of its routing key on a failure (`FAILURE_CATEGORIES`). It never
-  settles, logs the delivery events, counts, or binds the correlation ID;
-  the consumer lifecycle owns those.
+  (`app.services.ibs_event_decoding`) against the bindings of the current
+  connection (the pull request family only with a `PullRequestEventClient`),
+  dispatches it by routing key, and returns its bounded `DeliveryResult`,
+  with the heartbeat `last_error` category of its routing key on a failure
+  (`FAILURE_CATEGORIES`). It never settles, logs the delivery events,
+  counts, or binds the correlation ID; the consumer lifecycle owns those.
 - `parse_package_commit()` consumes only `project` and `package`: each a
   non-empty JSON string, not whitespace-only, without an inadmissible
   character (docs/conventions.md, External String Admissibility), and not
@@ -43,6 +45,20 @@ Request Wake-Ups):
   `reconcile_ibs_requests()` inline with no hook, no delay, and no fetcher
   name; the delivery is processed only when every outcome is `created`,
   `updated`, or `no_op`. Event state and actions are never consulted.
+- `parse_pull_request_event()` consumes only `number`, `repository.full_name`
+  (segment rule, at most 255 characters, owner equal to the owner segment
+  of the routing key), `pull_request.base.ref` (non-empty, never trimmed),
+  and the repositories of the `PR:` lines of `pull_request.body`; a
+  consumed member repeated in its object is invalid. Every other member,
+  including the pull request state, merge fields, commits, and every
+  person, is ignored without validation.
+- `handle_pull_request_event()` selects the tracks of the event identity
+  with `select_pull_request_event_tracks()` (SMELT lookups only, no request
+  to `src.suse.de`). An empty selection is irrelevant. Otherwise it invokes
+  `reconcile_git_track_releases()` inline with the process-wide HTTP client
+  and `SUSE_GIT_TOKEN`, no hook, no delay, no fetcher name, and the HTTP
+  401 policy of a catch-up (`fail_remaining`); the delivery is processed
+  only when every returned outcome is `created`, `updated`, or `no_op`.
 
 One application attempt: no retry beyond the shared HTTP transport's.
 Every non-cancellation exception other than `MemoryError` raised by the
@@ -55,9 +71,11 @@ failure remain committed.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
-from typing import Final
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any, Final
+
+import httpx
 
 from app.core.enums import IBSConsumerErrorCategory, IBSRequestState
 from app.core.external_strings import contains_inadmissible_character
@@ -65,14 +83,22 @@ from app.database import async_session_factory
 from app.services.ibs_client import IBSClient, IBSRequestDetail, is_valid_ibs_name
 from app.services.ibs_event_decoding import (
     PACKAGE_COMMIT_ROUTING_KEY,
+    PULL_REQUEST_ROUTING_KEYS,
     REQUEST_CREATE_ROUTING_KEY,
     REQUEST_STATE_CHANGE_ROUTING_KEY,
     DeliveryOutcome,
     DeliveryResult,
     EventObject,
+    JSONObject,
     MalformedDeliveryError,
     MalformedReason,
+    bound_routing_keys,
     decode_delivery,
+    routing_key_owner,
+)
+from app.services.packages.git_track_release import (
+    reconcile_git_track_releases,
+    select_pull_request_event_tracks,
 )
 from app.services.packages.ibs_request_identity import action_identity
 from app.services.packages.ibs_request_observation import (
@@ -88,6 +114,10 @@ from app.services.packages.ibs_request_reconciliation import (
 from app.services.packages.ibs_track_release import (
     load_track_release_candidates,
     reconcile_ibs_track_releases,
+)
+from app.services.packages.suse_git_client import (
+    GitRepository,
+    named_pull_request_repositories,
 )
 
 TRACK_FAILED_CATEGORY: Final = "track_failed"
@@ -209,6 +239,12 @@ def parse_request_number(event: EventObject) -> int:
     occur once in the root object. Raises `MalformedDeliveryError` with
     `invalid_number` otherwise; no other member is read.
     """
+    return _number_member(event)
+
+
+def _number_member(event: EventObject) -> int:
+    """`number` of the root object: an `int` decoded from a JSON integer
+    token from 1 to 2,147,483,647, not repeated (`invalid_number`)."""
     value = event.members.get("number")
     if (
         "number" in event.duplicated
@@ -294,6 +330,165 @@ async def handle_request_event(event: EventObject, client: IBSClient) -> Deliver
     return DeliveryResult(DeliveryOutcome.PROCESSED, fields=selected)
 
 
+@dataclass(frozen=True, slots=True)
+class PullRequestEventClient:
+    """The process-wide resources of the pull request path.
+
+    `http` is the consumer's shared HTTP client, used for SMELT and
+    `src.suse.de`; `token` is the non-empty `SUSE_GIT_TOKEN`, which no
+    representation renders. Raises `ValueError` for an empty token.
+    """
+
+    http: httpx.AsyncClient
+    token: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.token:
+            msg = "SUSE_GIT_TOKEN is empty"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class PullRequestEvent:
+    """The validated event identity of one pull request event.
+
+    `base_branch` is never rendered, because branch names are not logged.
+    """
+
+    repository: GitRepository
+    number: int
+    base_branch: str = field(repr=False)
+    named: tuple[GitRepository, ...]
+
+
+def _object_member(
+    members: Mapping[str, Any],
+    duplicated: frozenset[str],
+    name: str,
+    reason: MalformedReason,
+) -> JSONObject:
+    value = members.get(name)
+    if name in duplicated or not isinstance(value, JSONObject):
+        raise MalformedDeliveryError(reason)
+    return value
+
+
+def parse_pull_request_event(event: EventObject) -> PullRequestEvent:
+    """The validated event identity of a pull request event.
+
+    Pure validation (ibs-rabbitmq-integration.md, Pull Request Events).
+    Raises `MalformedDeliveryError`, checked in this order, with
+    `invalid_number`; `invalid_repository` for a `repository` that is not
+    an object or whose `full_name` is not a string `{owner}/{name}` of
+    valid segments and at most 255 characters with the owner of the routing
+    key; `invalid_pull_request` for a `pull_request` that is not an object;
+    `invalid_base_branch` for a `base` that is not an object or a `ref`
+    that is not a non-empty string; and `invalid_pull_request` for a
+    `body` that is neither a string nor `null`. A consumed member repeated
+    in its object is invalid. `ref` is never trimmed. Of the body, only the
+    repositories of its `PR:` lines with valid segments are kept; every
+    other line, and every other member, is ignored without validation.
+    """
+    number = _number_member(event)
+    repository_object = _object_member(
+        event.members,
+        event.duplicated,
+        "repository",
+        MalformedReason.INVALID_REPOSITORY,
+    )
+    full_name = repository_object.get("full_name")
+    if "full_name" in repository_object.duplicated or not isinstance(full_name, str):
+        raise MalformedDeliveryError(MalformedReason.INVALID_REPOSITORY)
+    try:
+        repository = GitRepository.from_full_name(full_name)
+    except ValueError:
+        raise MalformedDeliveryError(MalformedReason.INVALID_REPOSITORY) from None
+    if repository.owner != routing_key_owner(event.routing_key):
+        raise MalformedDeliveryError(MalformedReason.INVALID_REPOSITORY)
+    pull_request = _object_member(
+        event.members,
+        event.duplicated,
+        "pull_request",
+        MalformedReason.INVALID_PULL_REQUEST,
+    )
+    base = _object_member(
+        pull_request,
+        pull_request.duplicated,
+        "base",
+        MalformedReason.INVALID_BASE_BRANCH,
+    )
+    base_branch = base.get("ref")
+    if "ref" in base.duplicated or not isinstance(base_branch, str) or not base_branch:
+        raise MalformedDeliveryError(MalformedReason.INVALID_BASE_BRANCH)
+    body = pull_request.get("body")
+    if "body" in pull_request.duplicated or not (body is None or isinstance(body, str)):
+        raise MalformedDeliveryError(MalformedReason.INVALID_PULL_REQUEST)
+    return PullRequestEvent(
+        repository=repository,
+        number=number,
+        base_branch=base_branch,
+        named=named_pull_request_repositories(body) if body else (),
+    )
+
+
+async def handle_pull_request_event(
+    event: EventObject, client: PullRequestEventClient
+) -> DeliveryResult:
+    """Accelerate the Git track release reconciliation of the tracks that
+    one pull request event selects.
+
+    Category A workflow: the selection owns one read-only session, closed
+    before its SMELT lookups, and every write happens in the
+    reconciliation's own per-track transactions. Raises
+    `MalformedDeliveryError` for an invalid event identity; converts every
+    other `Exception` except `MemoryError` into a `failed` result. The
+    event is a wake-up only: its state, merge fields, and commits are never
+    consulted, and the reconciliation reads the current state.
+    """
+    identity = parse_pull_request_event(event)
+    fields: dict[str, str | int] = {
+        "repository": identity.repository.full_name,
+        "pull_request_number": identity.number,
+    }
+    try:
+        track_ids = await select_pull_request_event_tracks(
+            client.http,
+            repository=identity.repository,
+            number=identity.number,
+            base_branch=identity.base_branch,
+            named=identity.named,
+        )
+    except MemoryError:
+        raise
+    except Exception:
+        return DeliveryResult(DeliveryOutcome.FAILED, SELECTION_FAILED_CATEGORY, fields)
+    if not track_ids:
+        return DeliveryResult(DeliveryOutcome.IRRELEVANT, fields=fields)
+
+    selected = {**fields, "track_count": len(track_ids)}
+    try:
+        outcomes = await reconcile_git_track_releases(
+            track_ids,
+            http_client=client.http,
+            token=client.token,
+            unauthorized="fail_remaining",
+        )
+    except MemoryError:
+        raise
+    except Exception:
+        return DeliveryResult(
+            DeliveryOutcome.FAILED, RECONCILIATION_FAILED_CATEGORY, selected
+        )
+    failed = sum(1 for outcome in outcomes if outcome.kind == "failed")
+    if failed:
+        return DeliveryResult(
+            DeliveryOutcome.FAILED,
+            TRACK_FAILED_CATEGORY,
+            {**selected, "failed_track_count": failed},
+        )
+    return DeliveryResult(DeliveryOutcome.PROCESSED, fields=selected)
+
+
 HANDLERS: Final[frozendict[str, Handler]] = frozendict(
     {
         PACKAGE_COMMIT_ROUTING_KEY: handle_package_commit,
@@ -301,7 +496,8 @@ HANDLERS: Final[frozendict[str, Handler]] = frozendict(
         REQUEST_STATE_CHANGE_ROUTING_KEY: handle_request_event,
     }
 )
-"""The application handler of every bound routing key."""
+"""The application handler of every routing key of the IBS family; the
+pull request family is handled by `handle_pull_request_event()`."""
 
 FAILURE_CATEGORIES: Final[frozendict[str, IBSConsumerErrorCategory]] = frozendict(
     {
@@ -315,6 +511,9 @@ FAILURE_CATEGORIES: Final[frozendict[str, IBSConsumerErrorCategory]] = frozendic
             IBSConsumerErrorCategory.REQUEST_RECONCILIATION_FAILED
         ),
     }
+    | dict.fromkeys(
+        PULL_REQUEST_ROUTING_KEYS, IBSConsumerErrorCategory.GIT_RECONCILIATION_FAILED
+    )
 )
 """The heartbeat `last_error` category of a failed delivery of every bound
 routing key (Heartbeat Storage)."""
@@ -326,23 +525,32 @@ async def handle_delivery(
     body: bytes,
     *,
     client: IBSClient,
+    pull_requests: PullRequestEventClient | None = None,
 ) -> DeliveryResult:
     """Decode, validate, and handle one delivery in one application attempt.
 
-    Returns `malformed` with its reason for an unbound routing key or an
-    encoding or schema violation (no database or IBS work), otherwise the
+    `pull_requests` is the process-wide pull request client, present
+    exactly when the connection binds the pull request family; without it,
+    a pull request routing key is unsupported. Returns `malformed` with its
+    reason for an unbound routing key or an encoding or schema violation
+    (no database, IBS, SMELT, or `src.suse.de` work), otherwise the
     handler's result; an unclassified `Exception` other than `MemoryError`
     becomes `failed` with `unexpected_error`. Every `failed` result carries
     the `last_error` category of its routing key (`FAILURE_CATEGORIES`).
     `MemoryError`, cancellation, and other `BaseException` propagate.
     """
-    if routing_key is None or routing_key not in HANDLERS:
+    bound = bound_routing_keys(pull_request_events=pull_requests is not None)
+    if routing_key is None or routing_key not in bound:
         return DeliveryResult(
             DeliveryOutcome.MALFORMED, MalformedReason.UNSUPPORTED_ROUTING_KEY.value
         )
     try:
-        event = decode_delivery(routing_key, content_type, body)
-        result = await HANDLERS[routing_key](event, client)
+        event = decode_delivery(routing_key, content_type, body, bound=bound)
+        if routing_key in HANDLERS:
+            result = await HANDLERS[routing_key](event, client)
+        else:
+            assert pull_requests is not None  # Bound only with the client.
+            result = await handle_pull_request_event(event, pull_requests)
     except MalformedDeliveryError as malformed:
         return DeliveryResult(DeliveryOutcome.MALFORMED, malformed.reason.value)
     except MemoryError:

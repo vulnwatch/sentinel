@@ -114,6 +114,7 @@ def test_discovery_lists_concrete_fetcher_modules() -> None:
 
     assert "app.services.packages.detect_ibs_track_releases" in concrete
     assert "app.services.packages.sync_ibs_requests" in concrete
+    assert "app.services.packages.detect_git_track_releases" in concrete
 
 
 def test_entry_module_loads_no_celery_application_or_fetcher(tmp_path: Path) -> None:
@@ -123,6 +124,10 @@ def test_entry_module_loads_no_celery_application_or_fetcher(tmp_path: Path) -> 
     assert report["registry"] == []
     assert "app.services.ibs_event_consumer" in report["modules"]
     assert "app.services.packages.ibs_event_handlers" in report["modules"]
+    # The Git track release reconciliation is a service boundary of the pull
+    # request path; its fetcher module is not loaded.
+    assert "app.services.packages.git_track_release" in report["modules"]
+    assert "app.services.packages.detect_git_track_releases" not in report["modules"]
     assert not [m for m in report["modules"] if m == "tests" or m.startswith("tests.")]
 
 
@@ -136,6 +141,10 @@ def test_entry_module_loads_no_celery_application_or_fetcher(tmp_path: Path) -> 
         (
             "import app.services.packages.detect_ibs_track_releases",
             "app.services.packages.detect_ibs_track_releases",
+        ),
+        (
+            "import app.services.packages.detect_git_track_releases",
+            "app.services.packages.detect_git_track_releases",
         ),
     ],
 )

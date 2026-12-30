@@ -283,6 +283,16 @@ def _invalid_values() -> list[Any]:
 
 @pytest.mark.unit
 class TestParseHeartbeat:
+    @pytest.mark.parametrize("category", list(IBSConsumerErrorCategory))
+    def test_every_last_error_category_is_accepted(
+        self, category: IBSConsumerErrorCategory
+    ) -> None:
+        """Including `git_reconciliation_failed` of a pull request delivery."""
+        document = parse_heartbeat(_encode(_with(last_error=category.value)))
+
+        assert document is not None
+        assert document.last_error is category
+
     def test_parse_connected_example_round_trips_every_field(self) -> None:
         document = parse_heartbeat(_encode(_CONNECTED))
 

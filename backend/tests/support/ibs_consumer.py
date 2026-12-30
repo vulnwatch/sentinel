@@ -4,7 +4,7 @@
 - `FakeBroker` is the `Connector`: each connection attempt pops the next
   scripted outcome (an exception to raise, `BLOCK` to wait until
   cancelled, or `CONNECT`, the default once the script is exhausted) and
-  records the URL, the TLS context, and the delivery sink.
+  records the URL, the TLS context, the delivery sink, and the bindings.
 - `FakeEpoch` is one established connection: it records ACKs, the
   consumer cancellation, and the closure, and `lose()` simulates a lost
   connection, channel, or broker consumer.
@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -109,13 +109,19 @@ class FakeBroker:
     contexts: list[ssl.SSLContext] = field(default_factory=list)
     sinks: list[DeliverySink] = field(default_factory=list)
     epochs: list[FakeEpoch] = field(default_factory=list)
+    routing_keys: list[tuple[str, ...]] = field(default_factory=list)
     connected: asyncio.Event = field(default_factory=asyncio.Event)
     attempted: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def __call__(
-        self, url: str, ssl_context: ssl.SSLContext, sink: DeliverySink
+        self,
+        url: str,
+        ssl_context: ssl.SSLContext,
+        sink: DeliverySink,
+        routing_keys: Sequence[str],
     ) -> FakeEpoch:
         self.urls.append(url)
+        self.routing_keys.append(tuple(routing_keys))
         self.contexts.append(ssl_context)
         self.events.append("attempt")
         self.attempted.set()
@@ -308,6 +314,7 @@ class Handled:
         body: bytes,
         *,
         client: Any,
+        pull_requests: Any = None,
     ) -> DeliveryResult:
         context = structlog.contextvars.get_contextvars()
         self.calls.append(
@@ -316,6 +323,7 @@ class Handled:
                 "body": body,
                 "ibs_event_id": context.get("ibs_event_id"),
                 "client": client,
+                "pull_requests": pull_requests,
             }
         )
         if self.events is not None:

@@ -555,4 +555,5 @@ class TestOpenApiContract:
             "rabbitmq_connection_lost",
             "package_reconciliation_failed",
             "request_reconciliation_failed",
+            "git_reconciliation_failed",
         }
