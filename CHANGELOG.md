@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.36.0](https://github.com/vulnwatch/sentinel/compare/v0.35.1...v0.36.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* observe the qa milestone of Git tracks ([#1573](https://github.com/vulnwatch/sentinel/issues/1573))
+* expose the pull requests and milestones of Git tracks ([#1560](https://github.com/vulnwatch/sentinel/issues/1560))
+
+### Features
+
+* accelerate Git track release detection with pull request events ([#1578](https://github.com/vulnwatch/sentinel/issues/1578)) ([03dccef](https://github.com/vulnwatch/sentinel/commit/03dccef08703fde11b09ae2dd1399d21fee077ba))
+* detect Product releases of Git tracks ([#1572](https://github.com/vulnwatch/sentinel/issues/1572)) ([d55d501](https://github.com/vulnwatch/sentinel/commit/d55d501b2f885ab9bd7f187018a96c83ed174e93)), refs [#1567](https://github.com/vulnwatch/sentinel/issues/1567)
+* detect submissions, delivery, and fixes of Git tracks ([#1557](https://github.com/vulnwatch/sentinel/issues/1557)) ([4d711e0](https://github.com/vulnwatch/sentinel/commit/4d711e04c4b39ebd15bb7ccf16a16ebdb2083007)), refs [#1554](https://github.com/vulnwatch/sentinel/issues/1554)
+* expose the pull requests and milestones of Git tracks ([#1560](https://github.com/vulnwatch/sentinel/issues/1560)) ([c8f6886](https://github.com/vulnwatch/sentinel/commit/c8f6886f76db0e87d92719190dfda1b40bf19f4e))
+* observe the qa milestone of Git tracks ([#1573](https://github.com/vulnwatch/sentinel/issues/1573)) ([36f9062](https://github.com/vulnwatch/sentinel/commit/36f90623b3d2c2c455d68477bc2cbe1e1e79afb0)), refs [#1568](https://github.com/vulnwatch/sentinel/issues/1568)
+* read package changelogs and pull requests from src.suse.de ([#1556](https://github.com/vulnwatch/sentinel/issues/1556)) ([1211eff](https://github.com/vulnwatch/sentinel/commit/1211eff708e7d4c200505aa7202f2dc82c22b049)), refs [#1553](https://github.com/vulnwatch/sentinel/issues/1553)
+* read zstd and SHA-512 Product repositories ([#1571](https://github.com/vulnwatch/sentinel/issues/1571)) ([6b18f34](https://github.com/vulnwatch/sentinel/commit/6b18f34c3cc741d3bbb64431c8f6032e7cd48077)), refs [#1566](https://github.com/vulnwatch/sentinel/issues/1566)
+* record Git shipped builds of the flavors of a package ([#1583](https://github.com/vulnwatch/sentinel/issues/1583)) ([2a3d997](https://github.com/vulnwatch/sentinel/commit/2a3d9975868527fc889ac3b130fd8bb2eb7f0ad6))
+
+
+### Bug Fixes
+
+* recover workers from a silent broker connection loss ([#1534](https://github.com/vulnwatch/sentinel/issues/1534)) ([c2173a3](https://github.com/vulnwatch/sentinel/commit/c2173a333e7111436ade41c7be89fc6af270887e))
+
+
+### Dependencies
+
+* **deps:** Update dependency fastapi to v0.168.3 ([#1536](https://github.com/vulnwatch/sentinel/issues/1536)) ([f5d57e8](https://github.com/vulnwatch/sentinel/commit/f5d57e8a88a3c2ef0cf8f31801ae1408246c34b9))
+* **deps:** Update python:3.15-slim Docker digest to 0f67aa5 ([#1528](https://github.com/vulnwatch/sentinel/issues/1528)) ([994534a](https://github.com/vulnwatch/sentinel/commit/994534a70d236129cbcbd6c27dbdc5afe27414d9))
+
 ## [0.35.1](https://github.com/vulnwatch/sentinel/compare/v0.35.0...v0.35.1) (2026-12-23)
 
 
