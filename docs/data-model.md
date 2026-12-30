@@ -1520,7 +1520,10 @@ each of them, so a row is written only under the lock of its own Ticket. See
 
 **Unique constraint**: `(ticket_package_track_id, repository, number)`. Its
 leading column serves every documented lookup: the rows of a track in the
-reconciliation, the milestones, and the Ticket-scoped list.
+reconciliation, the milestones, the Ticket-scoped list, and the rows of the
+selected tracks in the pull request event selection, which starts from the
+tracks in scope (`docs/features/packages/git-track-release-detection.md`,
+RabbitMQ Pull Request Acceleration).
 
 **CHECK constraints**:
 

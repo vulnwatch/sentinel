@@ -926,7 +926,8 @@ These transitions are derived by the shared authoritative reconciliation of
 each workflow: for IBS tracks, invoked by IBS RabbitMQ wake-ups and the
 `SyncIbsRequests` scheduled or targeted catch-up paths
 (`docs/features/packages/ibs-submission-tracking.md`); for Git tracks, invoked
-by the scheduled or targeted catch-up paths of `DetectGitTrackReleases`
+by RabbitMQ pull request wake-ups and the scheduled or targeted catch-up paths
+of `DetectGitTrackReleases`
 (`docs/features/packages/git-track-release-detection.md`).
 
 ### Manual Transitions
@@ -1776,7 +1777,7 @@ The following concerns are workflow-specific (service layer only):
 | Track + product resolution | SMELT v2 `maintained` (same endpoint) | SMELT v2 `maintained` (same endpoint) |
 | Release detection (track) | IBS expanded source-state diff with a per-track checkpoint | Package changelog at the commit of the codestream branch |
 | Release detection (product) | updateinfo.xml advisories, track releases, Product pool builds, and GA projects | Advisories and shipped builds of the published Product repositories |
-| Real-time events | IBS RabbitMQ | None; the detectors run daily |
+| Real-time events | IBS RabbitMQ | Pull request events of `src.suse.de` on the same bus, for pull requests, delivery, and track release; Product release has none |
 | Submission tracking | SRs and RRs, IBS submission tracking | Package and codestream pull requests, in the same detector as track release |
 
 On a Ticket with a CVE, a `FIXED` Git track satisfies clause (b) of the
@@ -1807,12 +1808,13 @@ rule that names only one workflow applies only to that workflow.
 
 The persisted `TicketPackageTrack.workflow_type` is the sole workflow
 discriminator after track creation. Every IBS REST source operation, source
-checksum or diff operation, SR/RR operation, and IBS RabbitMQ mutation MUST
-operate only on tracks with `workflow_type = ibs`. A Git track's `reference`
-MUST NOT be interpreted as an IBS project and a Git track MUST NOT receive an
-IBS checksum, SR/RR correlation, RabbitMQ-driven mutation, or IBS release
-mutation. Conversely, Git track release detection MUST operate only on tracks
-with `workflow_type = git`.
+checksum or diff operation, SR/RR operation, and mutation driven by an IBS
+RabbitMQ event MUST operate only on tracks with `workflow_type = ibs`. A Git
+track's `reference` MUST NOT be interpreted as an IBS project and a Git track
+MUST NOT receive an IBS checksum, SR/RR correlation, mutation driven by an IBS
+event, or IBS release mutation. Conversely, Git track release detection,
+including its pull request events on the same RabbitMQ bus, MUST operate only
+on tracks with `workflow_type = git`.
 
 Product-level processing is scoped to a `TicketPackageProduct` occurrence
 through its parent `TicketPackageTrack.workflow_type`. A catalog Product may
@@ -1851,7 +1853,7 @@ mechanisms. The permanent ownership boundary is:
 | SR/RR discovery and correlation | New-IBS-track generic per-Ticket catch-up; IBS RabbitMQ request events | Complete daily `sync_ibs_requests` reconciliation | IBS tracks of active Tickets |
 | Track release observation | IBS RabbitMQ `package.commit` | `detect_ibs_track_releases` | IBS tracks of active Tickets |
 | Product release observation | None | `detect_ibs_product_releases` | Product occurrences below IBS tracks of active Tickets |
-| Git pull requests, delivery, and track release | New-Git-track generic per-Ticket catch-up | `detect_git_track_releases` | Git tracks of active Tickets |
+| Git pull requests, delivery, and track release | New-Git-track generic per-Ticket catch-up; RabbitMQ pull request events of `src.suse.de` | `detect_git_track_releases` | Git tracks of active Tickets |
 | Git Product release observation | None | `detect_git_product_releases` | Product occurrences below Git tracks of active Tickets |
 
 The first normal run after a feature is first enabled or re-enabled uses the
@@ -2876,7 +2878,10 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   Tickets.
 - `detect_git_track_releases`: periodic task (daily at 03:30 UTC) that
   reconciles the pull requests, the delivery, and the fix of the Git tracks of
-  active Tickets. See `docs/features/packages/git-track-release-detection.md`.
+  active Tickets. It is the permanent recovery owner; package-add,
+  convergence, and the pull request events of the `IBSEventConsumer` invoke
+  the same reconciliation only to reduce latency. See
+  `docs/features/packages/git-track-release-detection.md`.
 - `detect_git_product_releases`: periodic task (daily at 04:30 UTC) that
   records release evidence for the Product occurrences below Git tracks of
   active Tickets, from validated advisories and shipped builds of the
@@ -2919,8 +2924,6 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   openSUSE Tumbleweed and Leap will be addressed in a separate spec.
 - **Channel file parsing**: direct parsing of channel files from
   `SUSE:Channels` may be added if SMELT data is insufficient.
-- **Git workflow specifics**: real-time events are not specified for the Git
-  workflow. Maintainership remains package-wide and does not depend on them.
 - **Review Queue**: anomalous combinations of affectedness and delivery
   status will be integrated into a ticket review queue. See
   [Anomaly Detection](#anomaly-detection-future-review-queue).
@@ -2933,7 +2936,11 @@ maintained package name sync (`sync_smelt_packages`) is specified in
       `git-track-release-detection.md`
 - [x] Product-level release detection for the git workflow —
       `git-product-release-detection.md`
-- [ ] Real-time event source for the git workflow
+- [x] Real-time event source for the git workflow — the pull request events
+      of `src.suse.de` on the IBS RabbitMQ bus
+      (`docs/features/integrations/ibs-rabbitmq-integration.md`, Pull Request
+      Events; `git-track-release-detection.md`, RabbitMQ Pull Request
+      Acceleration)
 - [x] SMELT API evolution — the v2 `maintained` endpoint exposes
       `codestream.type` as the authoritative workflow discriminator
 - [x] Workflow type mapping — `SLFO` maps to `git`, `IBS` maps to `ibs`,
@@ -2975,7 +2982,7 @@ maintained package name sync (`sync_smelt_packages`) is specified in
 - `docs/features/packages/git-product-release-detection.md` — Product-level
   release detection of Git tracks
 - `docs/features/integrations/ibs-rabbitmq-integration.md` — real-time
-  IBS event consumption
+  consumption of IBS events and of the pull request events of `src.suse.de`
 - `docs/features/packages/product-lifecycle-transitions.md` — EOL and
   Reactive Support handling
 - `docs/features/packages/package-maintainership.md` — package-wide maintainer

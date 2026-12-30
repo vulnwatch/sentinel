@@ -26,8 +26,9 @@ bugzilla-needinfo-count.md        Count of open Bugzilla needinfo requests to th
   and `primary` documents. Its consumers, Product release detection in
   `packages/`, decide which repositories they read and what a result means.
 - `ibs-rabbitmq-integration.md` defines the standalone event consumer that uses
-  package and request events only to accelerate the polling-owned track release
-  and submission reconciliation workflows. It also owns the ephemeral
+  package and request events of IBS, and pull request events of `src.suse.de`,
+  only to accelerate the polling-owned IBS track release, IBS submission, and
+  Git track release reconciliation workflows. It also owns the ephemeral
   heartbeat and consumer-status API.
 - `bugzilla-needinfo-count.md` reads, on request, the number of open SUSE
   Bugzilla bugs that ask the security team for information, and caches it

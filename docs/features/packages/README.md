@@ -51,7 +51,9 @@ maintainer.md                            Maintainer operations (pending fixes, i
   events accelerate the same reconciliation.
 - `git-track-release-detection.md` owns the `GitTrackPullRequest` entity, its
   endpoint, and the only detector of Git tracks: it reconciles pull requests,
-  delivery, and affectedness from one source.
+  delivery, and affectedness from one source. Its daily fetcher is the
+  correctness owner; package-add and Ticket-convergence catch-up and RabbitMQ
+  pull request events accelerate the same reconciliation.
 - `ibs-product-release-detection.md` reads the Product repositories under
   `../integrations/product-repository-downloads.md`, which owns their
   download, integrity, and document rules.

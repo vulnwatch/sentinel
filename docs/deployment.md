@@ -122,8 +122,8 @@ Sentinel requires outbound access to:
 | IBS Product repositories | `download.suse.de` | 443 | Anonymous Product repository metadata for the Product release detection of IBS and Git tracks (`IBS_DOWNLOAD_BASE_URL`) |
 | IBS Product repository redirect target | `dist.suse.de` | 443 | Permitted same-path redirect target of the updateinfo and primary artifacts |
 | IBS RabbitMQ | `rabbit.suse.de` | 5671 | Real-time event consumption |
-| SUSE Git (Gitea API) | `src.suse.de` | 443 | Package changelogs and pull requests of Git codestreams (`detect_git_track_releases`) |
-| SMELT | `smelt.suse.de` | 443 | Product/package data |
+| SUSE Git (Gitea API) | `src.suse.de` | 443 | Package changelogs and pull requests of Git codestreams (`detect_git_track_releases`, Celery worker; pull request events, IBS RabbitMQ consumer) |
+| SMELT | `smelt.suse.de` | 443 | Product/package data; codestream locations of Git tracks, also from the IBS RabbitMQ consumer |
 | AIMAAS | `aimaas.suse.de` | 443 | Product lifecycle, CVSS thresholds |
 | NVD | `services.nvd.nist.gov` | 443 | CVE data |
 | Red Hat Security Data API | `access.redhat.com` | 443 | CVE enrichment (CVSS, CWE, references, package names) |
@@ -359,7 +359,7 @@ database that holds data, including a partially loaded dataset.
 | `IBS_API_URL` | `https://api.suse.de` | |
 | `IBS_USERNAME` / `IBS_SSH_PRIVATE_KEY` | Dedicated non-personal IBS account and the one-line base64 encoding of its unencrypted Ed25519 private-key file | Supply the key through the environment or secret store; never log it |
 | `IBS_RABBITMQ_URL` | Credential-bearing AMQPS URL | Supply through the environment or secret store; never log it |
-| `SUSE_GIT_TOKEN` | Read-only access token of Sentinel's service account on `src.suse.de` | Supply to the Celery worker through the environment or secret store; never log it. Without it, every run of `detect_git_track_releases` fails at its token guard (`docs/features/packages/git-track-release-detection.md`) |
+| `SUSE_GIT_TOKEN` | Read-only access token of Sentinel's service account on `src.suse.de` | Supply to the Celery worker and the IBS RabbitMQ consumer through the environment or secret store; never log it. Without it, every run of `detect_git_track_releases` fails at its token guard (`docs/features/packages/git-track-release-detection.md`), and the consumer binds no pull request event (`docs/features/integrations/ibs-rabbitmq-integration.md`) |
 | `SLACK_BOT_TOKEN` | Bot token of SUSE's internal Slack app | Supply to the Celery worker through the environment or secret store; never log it. Empty or unset disables user pictures; the next run of `sync_slack_avatars` clears the stored ones (`docs/features/identity/user-avatars.md`) |
 | `BUGZILLA_API_KEY` | API key of Sentinel's SUSE Bugzilla account | Supply to the API server through the environment or secret store; never log it. Empty or unset makes the needinfo count anonymous, so it counts only public bugs (`docs/features/integrations/bugzilla-needinfo-count.md`) |
 | `UVICORN_TIMEOUT_LAME_DUCK` | `5` | API server only (see [Kubernetes Workloads](#kubernetes-workloads), API server restarts) |
@@ -410,7 +410,9 @@ database that holds data, including a partially loaded dataset.
   dataset user has a public password
 - Run the IBS RabbitMQ consumer as its own singleton process. It requires
   PostgreSQL, uses Redis only for best-effort status heartbeat publication,
-  and has no Celery app or broker dependency
+  and has no Celery app or broker dependency. It reaches `src.suse.de` and
+  `smelt.suse.de` for the pull request events of `src.suse.de` when it has
+  `SUSE_GIT_TOKEN`
 
 ### Production Deployment
 
@@ -476,7 +478,8 @@ Before the first production deployment:
       guard (`docs/features/tickets/cve-sync-ghsa.md`)
 - [ ] Dedicated, non-personal service account created on `src.suse.de`, with
       read access to the package and codestream repositories, and its
-      `SUSE_GIT_TOKEN` supplied to the Celery worker; or the
+      `SUSE_GIT_TOKEN` supplied to the Celery worker and the IBS RabbitMQ
+      consumer; or the
       `detect_git_track_releases` fetcher disabled through
       `FetcherConfig.enabled`, which leaves every Git track without observed
       submissions and fixes, so their submissions become overdue. The token has
@@ -2035,9 +2038,10 @@ two consumers overlap from the new pod's start until the old one completes
 its graceful shutdown. Deploy it with the `Recreate` strategy, or an
 equivalent that stops the old instance before starting the new one. The
 overlap corrupts no data, because event processing is idempotent, but it
-duplicates IBS requests and makes the status reported by
-`GET /api/v1/ibs-consumer/status` alternate between the two processes; the
-short gap that `Recreate` introduces is covered by the periodic fetchers.
+duplicates IBS, SMELT, and `src.suse.de` requests and makes the status
+reported by `GET /api/v1/ibs-consumer/status` alternate between the two
+processes; the short gap that `Recreate` introduces is covered by the periodic
+fetchers.
 
 The IBS RabbitMQ consumer is a standalone process, not a Celery worker. It
 does not import the Celery application or fetcher discovery and never
@@ -2057,9 +2061,9 @@ restart. On SIGTERM or SIGINT, the consumer stops new deliveries, gives its one
 in-flight handler at most 30 seconds to finish, then cancels incomplete work and
 closes AMQP resources best-effort; a completed graceful shutdown exits with
 code 0. `IBS_RABBITMQ_ENABLED=false` exits cleanly with code 0 without
-connecting to PostgreSQL, Redis, IBS, or RabbitMQ, so a deployment that
-disables the consumer either does not deploy it or runs it with a restart
-policy that does not restart a successful exit.
+connecting to PostgreSQL, Redis, IBS, `src.suse.de`, SMELT, or RabbitMQ, so
+a deployment that disables the consumer either does not deploy it or runs it
+with a restart policy that does not restart a successful exit.
 
 The consumer's stop grace period — the time the orchestrator waits between
 SIGTERM and SIGKILL — must exceed the 30-second handler deadline plus

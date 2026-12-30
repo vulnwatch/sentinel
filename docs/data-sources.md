@@ -23,7 +23,7 @@ relevant feature specifications in `docs/features/`.
 | SUSE CSAF VEX | Public | SUSE CVSS assessments per CVE | Not integrated |
 | IBS | Internal | Source packages, builds, repos, declarative product channels | Active |
 | OBS | Public | Source packages, builds, repos (openSUSE) | Not planned |
-| IBS RabbitMQ | Internal | Package and request wake-up events | Active |
+| IBS RabbitMQ | Internal | Package and request wake-up events of IBS; pull request wake-up events of `src.suse.de` | Active |
 | OBS RabbitMQ | Public | Real-time build and publish events | Not planned |
 | SMELT | Internal | Aggregated Product catalog, maintained package names, package-target resolution, and maintainership | Active |
 | SCC | Internal | Product registration catalog, architectures, extensions, migrations | Reference only |
@@ -701,12 +701,12 @@ notifications of events occurring in the build service, including package
 commits, build completions, request activity, and repository activity. For
 Sentinel, the bus is a transient wake-up transport that reduces latency; it is
 not an alternative source of authoritative or durable domain state. Current
-state comes from the IBS REST API and PostgreSQL, and periodic polling owns
-recovery.
+state comes from the IBS REST API, for the events of `src.suse.de` from its
+Gitea API and SMELT, and from PostgreSQL, and periodic polling owns recovery.
 
 - **Relevant data**: Events published to a `pubsub` topic exchange. The three
-  Sentinel bindings carry UTF-8 JSON bodies with AMQP content type
-  `application/octet-stream`. Topics follow the format
+  Sentinel bindings of IBS events carry UTF-8 JSON bodies with AMQP content
+  type `application/octet-stream`. Topics follow the format
   `SCOPE.APPLICATION.OBJECT.ACTION`. The IBS scope prefix is `suse`
   (e.g., `suse.obs.package.commit`); the OBS scope prefix is `opensuse`.
   The deployed event catalog includes:
@@ -807,6 +807,22 @@ recovery.
 
   **Telemetry events:**
   - `*.obs.metrics` — upstream telemetry in Influx line protocol, not JSON
+
+  **`src.suse.de` events:** the event forwarder of `src.suse.de`
+  (`gitea-events-rabbitmq-publisher` of the autogits project, AMQP `app_id`
+  `rabbitmq-forwarder`) publishes the Gitea webhook events of the instance on
+  the same `pubsub` exchange, and those of private repositories on
+  `pubsub-private`. Routing keys are `suse.src.<owner>.<type>` or
+  `suse.src.<owner>.<type>.<action>`, where `<owner>` is the organization or
+  user that owns the repository; a `suse.src-test.` family also exists. The
+  body is the unchanged Gitea webhook payload as UTF-8 JSON with AMQP content
+  type and content encoding `application/json`. Event types include
+  `pull_request` (actions `opened`, `edited`, `reopened`, `closed`, the last
+  also for a merge), `pull_request_sync` (new commits, no action), `push`,
+  `create`, `delete`, `fork`, `repository`, `status`, comment, review,
+  review-request, label, milestone, assignment, issue, release, and wiki
+  events. Sentinel binds only the `pull_request` and `pull_request_sync`
+  events of `pool` and `products`
 - **Access**:
   - IBS: credential-bearing AMQPS URL configured by `IBS_RABBITMQ_URL`
     (default host `rabbit.suse.de`, port 5671). The user information of the
@@ -817,9 +833,12 @@ recovery.
     `passive=True` and the expected type `topic` and `durable=True`, creates
     one server-named exclusive non-durable auto-delete queue per connection,
     requests a 60-second AMQP heartbeat, applies per-consumer prefetch 1, and
-    creates exactly three fixed, non-wildcard bindings:
-    `suse.obs.package.commit`, `suse.obs.request.create`, and
-    `suse.obs.request.state_change`. Sentinel never creates or modifies the
+    creates fixed, non-wildcard bindings: always `suse.obs.package.commit`,
+    `suse.obs.request.create`, and `suse.obs.request.state_change`, and,
+    when `SUSE_GIT_TOKEN` is non-empty, the ten pull request keys
+    `suse.src.{pool,products}.pull_request.{opened,edited,reopened,closed}`
+    and `suse.src.{pool,products}.pull_request_sync`. Sentinel never creates
+    or modifies the
     exchange and never publishes to it. A passive declaration verifies only
     that the exchange exists and is accessible, not its type or durability; a
     fanout or argument-less-headers `pubsub` would stop the routing-key
@@ -830,11 +849,16 @@ recovery.
   `suse.obs.request.state_change` events from IBS for near-real-time track and
   request reconciliation. Package events carry only the package wake-up
   identity; request events carry only the request-number wake-up identity.
-  Current IBS REST and PostgreSQL state determine every domain outcome. The
-  periodic `detect_ibs_track_releases` and `sync_ibs_requests` fetchers recover
-  missed or terminally failed deliveries while sufficient upstream evidence
-  remains available. Product-level release detection does not consume RabbitMQ
-  events and remains polling-only. See
+  Current IBS REST and PostgreSQL state determine the outcome of every IBS
+  event. The periodic `detect_ibs_track_releases` and `sync_ibs_requests`
+  fetchers recover missed or terminally failed deliveries while sufficient
+  upstream evidence remains available. The same consumer uses the pull
+  request events of `src.suse.de` as wake-ups for Git track release
+  reconciliation: it consumes only the repository, number, base branch, and
+  `PR:` lines of the body, reads
+  the current state from `src.suse.de` and SMELT, and leaves recovery to
+  `detect_git_track_releases`. Product-level release detection does not
+  consume RabbitMQ events and remains polling-only. See
   `docs/features/integrations/ibs-rabbitmq-integration.md` for the full specification
 - **Contract verification**: sanitized, read-only, structure-only
   verification against `rabbit.suse.de` (RabbitMQ 4.1.5) through the default
@@ -895,8 +919,41 @@ recovery.
   request reopen events, the `deleted` request state, the semantics of
   `suse.obs.request.change`, REST visibility of a request beyond the sampled
   lookups, and the stability of the publisher's content type
+
+  The `src.suse.de` events were verified, sanitized, read-only, and
+  structure-only, from the same wildcard inventories of September 2026 (two
+  sessions of 6.1 and 7.0 days, the complete count of every routing key, and
+  at most 5 payloads per key; 594 `suse.src.` payloads, 67 of them pull
+  request events of `pool` and `products`), against the Gitea API
+  of `src.suse.de` (Gitea 28.5.0), and against the public source of the
+  forwarder (branch `main`, last changed on 2026-11-17). Verified: AMQP
+  content type and content encoding `application/json`, `app_id`
+  `rabbitmq-forwarder`, persistent delivery, and empty headers on every
+  delivery; strict UTF-8 JSON object bodies of 13 to 32 KB for pull request
+  events; in every pull request event, a JSON integer `number` equal to
+  `pull_request.number`, a `repository.full_name` equal to
+  `pull_request.base.repo.full_name` and owned by the routing-key owner, a
+  string `pull_request.base.ref`, a string `pull_request.body`, 64-character
+  head and merge-base commits for SHA-256 repositories, and a merge published
+  as `pull_request.closed` with `merged = true`; `pull_request_sync`
+  additionally carrying `before` and `after`. Volumes of the pull request
+  events of `pool` and `products`: 75 in 7.0 days and 241 in 6.1 days, against
+  935 and 1,915 IBS deliveries of the three IBS bindings per day; `push` of the
+  same organizations: 62 and 345. `pool` (19,432 repositories) and `products`
+  (34) are public organizations without a private repository. On 2026-12-30,
+  a 51-minute capture of `suse.src.{pool,products}.pull_request.*` and
+  `suse.src.{pool,products}.pull_request_sync`, in a holiday period with low
+  traffic, received three `suse.src.products.pull_request.opened` events on
+  `pubsub` with the same AMQP properties. For each, the pull request that the
+  Gitea API returned seconds later had the state, base branch, head commit,
+  and merge base of the event, and the codestream pull request search found
+  the new codestream pull request at the first attempt.
+  Documentation-only (from the forwarder's source): the `pull_request.reopened`
+  key, the `pubsub-private` exchange, and the completeness of the action list
 - **Documentation**: https://rabbit.opensuse.org (OBS),
   https://github.com/openSUSE/suse_msg/blob/master/amqp_infra.md,
+  https://src.opensuse.org/git-workflow/autogits (`src.suse.de` event
+  forwarder, `gitea-events-rabbitmq-publisher`),
   OBS event types: https://github.com/openSUSE/open-build-service/tree/master/src/api/app/models/event
 
 ### embedded-code-wg-data (Embedded Code Tracking)
@@ -1056,7 +1113,10 @@ in Git repositories, organized by product and source pool.
 - **Integration status**: **Active**. The `detect_git_track_releases` fetcher
   reads the package changelogs and the pull requests of the Git codestreams
   through the REST API, with a read-only access token (`SUSE_GIT_TOKEN`). It
-  reads the repository and branch of each codestream from SMELT. Sentinel does
+  reads the repository and branch of each codestream from SMELT. The IBS
+  RabbitMQ consumer runs the same reconciliation when a pull request event of
+  `pool` or `products` arrives on the IBS RabbitMQ bus (see IBS/OBS RabbitMQ
+  Event Bus). Sentinel does
   not call Gitea for package resolution: SMELT already imports Git Product
   definitions and resolves current package-to-Product relationships from
   released Product SBOM snapshots
@@ -1107,8 +1167,9 @@ attribute it exposes.
     `include_reactive_ltss=true`, only to synchronize the names of the
     maintained source packages (`sync_smelt_packages`, see
     `docs/features/packages/maintained-package-names.md`); it consumes only
-    `results[].package`. `detect_git_track_releases` reads the location of
-    one Git codestream with `codestream_name`, `include_reactive_ltss=true`,
+    `results[].package`. `detect_git_track_releases`, and the IBS RabbitMQ
+    consumer for pull request events, read the location of one Git
+    codestream with `codestream_name`, `include_reactive_ltss=true`,
     `include_eol=true`, and a page size of 1; it consumes `name`, `type`, and
     `url` of `results[].codestream`. The filter matches the complete name with
     its letter case (verified live on 2026-12-28)
@@ -1126,7 +1187,8 @@ attribute it exposes.
 - **Integration status**: **Active**. Sentinel periodically syncs the product
   catalog (`sync_smelt_products` fetcher) and the names of the maintained
   source packages (`sync_smelt_packages` fetcher), reads the location of
-  each Git codestream (`detect_git_track_releases` fetcher), and queries package
+  each Git codestream (`detect_git_track_releases` fetcher and the pull
+  request events of the IBS RabbitMQ consumer), and queries package
   maintenance information on demand when adding packages to tickets. CPE
   identifiers from SMELT are the primary join key between Sentinel's product
   records and AIMAAS lifecycle data
@@ -1513,7 +1575,7 @@ feature documentation (not its implementation status):
 | `detect_ibs_product_releases` | IBS Product repositories and IBS | Daily at 04:00 UTC | None for repository downloads; SSH signature (dedicated IBS account) for the IBS API | N/A (internal) | Records release evidence for occurrences below active-Ticket IBS tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from track releases that reached the Product, the release builds that Product pools ship, and codestream GA projects | [ibs-product-release-detection.md](features/packages/ibs-product-release-detection.md#fetcher-detect_ibs_product_releases) | Complete |
 | `evaluate_lifecycle_transitions` | Local (no external source) | Daily at 04:15 UTC | N/A | N/A | Reconciles automatic eligibility and Ticket gate state from derived Product lifecycle and package-tree actionability | [product-lifecycle-transitions.md](features/packages/product-lifecycle-transitions.md#fetcher-evaluate_lifecycle_transitions) | Complete |
 | `sync_ibs_requests` | IBS | Daily at 02:30 UTC | SSH signature (dedicated IBS account) | N/A (internal) | Cursorless complete state scan of active-Ticket IBS tracks; reconciles normalized request actions, exact track correlations, provenance, and delivery, with generic package-add/Ticket-convergence catch-up and RabbitMQ request-number acceleration using the same boundary | [ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md#fetcher-sync_ibs_requests) | Complete |
-| `detect_git_track_releases` | git.suse.de (Gitea API at `src.suse.de`); SMELT for codestream locations | Daily at 03:30 UTC (`30 3 * * *`) | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous | None documented (internal) | Pull requests that carry the fix, delivery status, and `FIXED` of the Git tracks of active Tickets, from package changelogs and pull requests, with generic package-add and Ticket-convergence catch-up | [git-track-release-detection.md](features/packages/git-track-release-detection.md#fetcher-detect_git_track_releases) | Complete |
+| `detect_git_track_releases` | git.suse.de (Gitea API at `src.suse.de`); SMELT for codestream locations | Daily at 03:30 UTC (`30 3 * * *`) | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous | None documented (internal) | Pull requests that carry the fix, delivery status, and `FIXED` of the Git tracks of active Tickets, from package changelogs and pull requests, with generic package-add and Ticket-convergence catch-up and RabbitMQ pull request acceleration using the same reconciliation | [git-track-release-detection.md](features/packages/git-track-release-detection.md#fetcher-detect_git_track_releases) | Complete |
 | `detect_git_product_releases` | IBS Product repositories | Daily at 04:30 UTC (`30 4 * * *`) | None | None documented (internal) | Records release evidence for occurrences below active-Ticket Git tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from the builds that the Product's repositories ship and that an advisory of the track published no earlier than the first advisory of the fix, with Ticket-convergence catch-up | [git-product-release-detection.md](features/packages/git-product-release-detection.md#fetcher-detect_git_product_releases) | Complete |
 | `sync_cisa_kev` | CISA KEV | 4x daily (`0 4,10,18,22 * * *`) | None | None (single JSON file) | KEV date_added, reference_url, CWE classifications | [cve-sync-kev.md](features/tickets/cve-sync-kev.md#fetcher-definition) | Complete |
 | `sync_epss_scores` | FIRST.org EPSS | Daily at 14:00 UTC | None | 1000 req/min (public) | EPSS score + percentile per CVE | [cve-sync-epss.md](features/tickets/cve-sync-epss.md#fetcher-definition) | Complete |
@@ -1524,8 +1586,9 @@ feature documentation (not its implementation status):
 | `evaluate_failed_cve_sources` | Local (no external source) | Daily at 06:00 UTC (`0 6 * * *`) | N/A | N/A | Dispatches retry for CVESource failure records with active tickets (within 30-day window) | [cve-source-failure-retry.md](features/platform/cve-source-failure-retry.md#fetcher-evaluate_failed_cve_sources) | Complete |
 | `sync_slack_avatars` | Slack Web API | Daily at 06:30 UTC (`30 6 * * *`) | Slack bot token (`SLACK_BOT_TOKEN`); without it, the run clears every stored URL | Tier 3 (at least 50 req/min); Sentinel uses a 1.2s delay between requests | Picture URL of each active user who is not a bot account, looked up by email (`users.lookupByEmail`); pictures uploaded to Slack only | [user-avatars.md](features/identity/user-avatars.md#fetcher-sync_slack_avatars) | Complete |
 
-Note: `IBSEventConsumer` provides IBS RabbitMQ acceleration for both track
-release reconciliation and IBS request/submission reconciliation. It is a
+Note: `IBSEventConsumer` provides IBS RabbitMQ acceleration for IBS track
+release reconciliation, IBS request/submission reconciliation, and, from the
+pull request events of `src.suse.de`, Git track release reconciliation. It is a
 continuous service, not a `BaseFetcher` subclass. See
 `docs/features/integrations/ibs-rabbitmq-integration.md`.
 

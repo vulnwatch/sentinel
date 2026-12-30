@@ -83,6 +83,8 @@ flowchart TB
 
     CONSUMER -->|"AMQP"| RABBIT
     CONSUMER -->|"current request/source state"| IBS
+    CONSUMER -->|"current pull request/source state"| SUSEGIT
+    CONSUMER -->|"codestream locations"| SMELT
     CONSUMER -->|"best-effort heartbeat"| RD
 
     style backend fill:#fef3c7,stroke:#d97706
@@ -645,6 +647,7 @@ flowchart LR
         direction TB
         GIT_PERIODIC["detect_git_track_releases<br/>(daily 03:30 UTC)"]
         GIT_CATCHUP["Package-add / Ticket convergence<br/>catch-up"]
+        GIT_EVENT["IBS RabbitMQ consumer:<br/>pull request wake-up"]
         GIT_READ["Read codestream branch,<br/>package changelog,<br/>and pull requests"]
         subgraph git_tx["One atomic track PostgreSQL transaction"]
             GIT_PR["Reconcile<br/>GitTrackPullRequest"]
@@ -654,6 +657,7 @@ flowchart LR
 
         GIT_PERIODIC --> GIT_READ
         GIT_CATCHUP --> GIT_READ
+        GIT_EVENT --> GIT_READ
         GIT_READ --> GIT_PR --> GIT_DELIVERY
         GIT_READ -->|"codestream state"| GIT_DELIVERY
         GIT_READ --> GIT_FIXED
@@ -927,6 +931,7 @@ flowchart TD
     SUBMISSION --> PKG
     TRACK_RELEASE --> OBS
     RABBIT --> TRACK_RELEASE
+    RABBIT --> GIT_TRACK
     TRACK_RELEASE --> PKG
     GIT_TRACK --> PKG
     PRODUCT_RELEASE --> OBS
@@ -985,7 +990,7 @@ other feature:
 | [references](features/tickets/ticket-references.md) | Ingestion | External links on tickets (auto and manual) |
 | [cpe-package-mapping](features/packages/cpe-package-mapping.md) | Ingestion | CPE-to-package resolution via static mapping file |
 | [ibs-integration](features/integrations/ibs-integration.md) | Integration | IBS API client for source info, diffs, requests, and project metadata |
-| [ibs-rabbitmq-integration](features/integrations/ibs-rabbitmq-integration.md) | Integration | Real-time IBS track-release and request/submission acceleration via RabbitMQ |
+| [ibs-rabbitmq-integration](features/integrations/ibs-rabbitmq-integration.md) | Integration | Real-time IBS track-release and request/submission acceleration, and Git track-release acceleration from `src.suse.de` pull request events, via RabbitMQ |
 | [ibs-submission-tracking](features/packages/ibs-submission-tracking.md) | Integration | Current IBS request actions, exact track correlation, and delivery reconciliation |
 | [ibs-track-release-detection](features/packages/ibs-track-release-detection.md) | Integration | Existing-track reconciliation via expanded IBS source state and per-track checkpoints |
 | [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases, Product pool builds, and codestream GA projects |

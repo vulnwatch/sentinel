@@ -2,17 +2,21 @@
 
 ## Purpose
 
-The IBS RabbitMQ consumer reduces the latency of two polling-owned workflows:
+The IBS RabbitMQ consumer reduces the latency of three polling-owned
+workflows:
 
-- package-commit events accelerate IBS track-level release reconciliation; and
-- request events accelerate IBS submission and release-request reconciliation.
+- package-commit events accelerate IBS track-level release reconciliation;
+- request events accelerate IBS submission and release-request
+  reconciliation; and
+- pull request events of `src.suse.de`, which its event forwarder publishes on
+  the same message bus, accelerate Git track release reconciliation.
 
 RabbitMQ is a wake-up transport, not a source of durable or ordered domain
-state. The consumer obtains current authoritative state from the IBS REST API
-and PostgreSQL before applying an outcome. The periodic fetchers remain the
-correctness and recovery owners for messages lost while the transient queue is
-absent, deliveries that fail processing, request reopens, and other missed
-observations.
+state. The consumer obtains current authoritative state from the IBS REST API,
+from SMELT and the Gitea API of `src.suse.de`, and from PostgreSQL before
+applying an outcome. The periodic fetchers remain the correctness and recovery
+owners for messages lost while the transient queue is absent, deliveries that
+fail processing, request reopens, and other missed observations.
 
 The consumer is a continuous event-driven integration, not a `BaseFetcher` and
 not a Celery worker.
@@ -22,6 +26,8 @@ not a Celery worker.
 - Reconcile represented IBS package tracks within seconds of a package commit.
 - Reconcile relevant IBS requests within seconds of request creation or a
   conclusive state change.
+- Reconcile represented Git tracks within seconds of a change of a pull
+  request of their package or codestream.
 - Preserve the same idempotency, transaction, and authority boundaries used by
   polling.
 - Keep delivery failure bounded and observable without an unbounded AMQP
@@ -36,8 +42,9 @@ not a Celery worker.
   metadata as authoritative domain state.
 - Product-level release detection. Product repository reconciliation remains
   polling-only under
-  `docs/features/packages/ibs-product-release-detection.md`.
-- Replacing either periodic recovery fetcher.
+  `docs/features/packages/ibs-product-release-detection.md` and
+  `docs/features/packages/git-product-release-detection.md`.
+- Replacing any periodic recovery fetcher.
 - Durable message storage, replay, dead-lettering, or an event inbox.
 - Publishing Celery tasks or messages.
 
@@ -53,8 +60,15 @@ authoritative request reconciliation in
 `docs/features/packages/ibs-submission-tracking.md`. They do not infer request
 state or action identity from the RabbitMQ event.
 
-The periodic `detect_ibs_track_releases` and `sync_ibs_requests` fetchers use
-the same respective reconciliation boundaries. Successful event processing is
+The pull request path selects existing represented Git tracks and delegates to
+the shared reconciliation in
+`docs/features/packages/git-track-release-detection.md` (RabbitMQ Pull Request
+Acceleration), which owns the selection. It does not infer pull request state,
+delivery, or affectedness from the event, and it changes no IBS track.
+
+The periodic `detect_ibs_track_releases`, `sync_ibs_requests`, and
+`detect_git_track_releases` fetchers use the same respective reconciliation
+boundaries. Successful event processing is
 therefore an idempotent no-op when polling has already accepted the current
 state, and the next complete polling run can recover a missed or failed event
 while sufficient upstream evidence remains available.
@@ -88,39 +102,85 @@ The connection announces the fixed client connection name
 `sentinel-ibs-consumer` so that broker operators can identify it. It is a
 constant, not a setting.
 
-The consumer creates exactly three bindings, with no wildcards:
+The consumer creates these bindings, with no wildcards. The **IBS family**
+is always bound:
 
 1. `suse.obs.package.commit`
 2. `suse.obs.request.create`
 3. `suse.obs.request.state_change`
 
+The **pull request family** is bound only when `SUSE_GIT_TOKEN` is non-empty,
+because its handler reads `src.suse.de` with that token
+([Pull Request Events](#pull-request-events)):
+
+4. `suse.src.pool.pull_request.opened`
+5. `suse.src.pool.pull_request.edited`
+6. `suse.src.pool.pull_request.reopened`
+7. `suse.src.pool.pull_request.closed`
+8. `suse.src.pool.pull_request_sync`
+9. `suse.src.products.pull_request.opened`
+10. `suse.src.products.pull_request.edited`
+11. `suse.src.products.pull_request.reopened`
+12. `suse.src.products.pull_request.closed`
+13. `suse.src.products.pull_request_sync`
+
+Without a token, the consumer creates only the IBS family, because a pull
+request delivery would fail at every attempt and `last_error` would hide IBS
+failures. A token missing everywhere is reported by the nightly
+`detect_git_track_releases` run, which fails at its own token guard; a token
+missing only from the consumer is reported by its startup event
+([Structured Logs](#structured-logs)).
+
 The bindings are fixed production constants. They are not configurable. This
 prevents accidental intake of unrelated, high-volume, personal-data-bearing,
-or non-JSON event families.
+or non-JSON event families. The pull request family names the two
+organizations whose repositories the Git tracks read: SMELT places the
+repository of every Git codestream in `products`, and its package submodules
+in `pool`. The only other submodule organization, `ALP-pool`, belongs to a
+codestream whose pull requests are not recognized
+(`docs/features/packages/git-track-release-detection.md`, Known Limitations).
+A codestream or package outside the two organizations receives no
+acceleration and is observed by the nightly run. The pull request family does
+not include `push`, reviews, comments, labels, status checks, or any other
+event of the organizations, the events of personal namespaces, or the
+`suse.src-test` family. The forwarder publishes the events of a private
+repository to another exchange, `pubsub-private`, which Sentinel does not
+bind; `pool` and `products` are public organizations.
 
-`prefetch_count=1` and a single handler provide sequential processing. While a
-handler performs IBS or PostgreSQL I/O, later deliveries remain queued by the
-broker as long as the AMQP session and exclusive queue remain alive. No second
+`prefetch_count=1` and a single handler provide sequential processing for
+both families. While a handler performs IBS, `src.suse.de`, SMELT, or
+PostgreSQL I/O, later deliveries of either family remain queued by the broker
+as long as the AMQP session and exclusive queue remain alive. No second
 delivery is processed concurrently in the same consumer process.
 
 ### Message Encoding
 
-All three routing keys use AMQP content type `application/octet-stream`; the
-body is UTF-8 encoded JSON. The consumer:
+Each family has one AMQP content type; the body of both is UTF-8 encoded
+JSON:
 
-1. verifies the routing key is one of the three fixed bindings;
-2. requires the content type to equal `application/octet-stream` exactly:
-   case-sensitive and without parameters;
+| Family | Content type |
+|---|---|
+| IBS | `application/octet-stream` |
+| Pull request | `application/json` |
+
+The consumer:
+
+1. verifies the routing key is one of the bindings that the current
+   connection created;
+2. requires the content type to equal the content type of the routing key's
+   family exactly: case-sensitive and without parameters;
 3. decodes the complete body as strict UTF-8;
 4. parses exactly one complete JSON text under RFC 8259; and
 5. requires the root value to be a JSON object.
 
 An unsupported routing key, an absent or different content type, invalid
-UTF-8, malformed JSON, or a non-object root is a malformed delivery. The
-content type is the IBS publisher's default for every event family rather than
-an explicit upstream contract; a different, differently cased, or
-parameterized value therefore identifies a different publisher, and the
-consumer does not guess the encoding. AMQP `content_encoding` is ignored.
+UTF-8, malformed JSON, or a non-object root is a malformed delivery. Neither
+content type is an explicit upstream contract: `application/octet-stream` is
+the IBS publisher's default for every event family, and `application/json` is
+the constant of the `src.suse.de` event forwarder. A different, differently
+cased, or parameterized value therefore identifies a different publisher, and
+the consumer does not guess the encoding. AMQP `content_encoding` is ignored;
+the forwarder sets it to `application/json` as well.
 
 Malformed JSON includes an empty body, a byte order mark, trailing content
 after the value, more than one value, the non-standard literals `NaN`,
@@ -128,10 +188,11 @@ after the value, more than one value, the non-standard literals `NaN`,
 cannot represent, such as nesting deeper than its limit or an integer with too
 many digits (`docs/conventions.md`, External JSON Decoding). JSON whitespace
 around the value is permitted. A duplicated
-member name in the root object makes the delivery malformed only when the
-handler of its routing key consumes that member; duplicated unconsumed members
-are accepted. No size limit applies beyond the broker's own limits. Raw
-message bytes and parsed payloads are never logged or persisted.
+member name makes the delivery malformed only when the handler of its routing
+key consumes that member, or an object that contains a consumed member, in the
+object where it is duplicated; duplicated unconsumed members are accepted. No
+size limit applies beyond the broker's own limits. Raw message bytes and
+parsed payloads are never logged or persisted.
 
 AMQP `message_id`, `correlation_id`, and timestamp are not required and are not
 used. Delivery tags and `redelivered` are transport metadata only. They are not
@@ -238,6 +299,74 @@ One request can select multiple track scopes. Any failed selected scope makes
 the delivery a terminal application failure even when sibling scope
 transactions committed successfully; committed siblings remain committed.
 
+### Pull Request Events
+
+Routing keys: the ten bindings of the pull request family
+([Connection and Topology](#connection-and-topology)). `src.suse.de` publishes
+a pull request event when a pull request is opened, edited, reopened, closed
+(also by a merge), or receives new commits (`pull_request_sync`). The handler
+treats all ten keys alike: the action in the routing key is not consumed.
+
+The consumer validates and consumes only these payload fields:
+
+| Field | Required value |
+|---|---|
+| `number` | JSON integer from 1 to 2,147,483,647, written without a fraction or exponent, as for a request event |
+| `repository` | JSON object |
+| `repository.full_name` | JSON string `{owner}/{name}` of at most 255 characters, whose two segments satisfy the segment rule of `src.suse.de` names (`docs/features/packages/git-track-release-detection.md`, Codestream Location) and whose owner equals the owner segment of the routing key exactly |
+| `pull_request` | JSON object |
+| `pull_request.base` | JSON object |
+| `pull_request.base.ref` | Non-empty JSON string |
+| `pull_request.body` | JSON string or `null`; an absent member counts as `null` |
+
+A consumed member that appears more than once in its object is invalid, and
+an invalid value makes the delivery malformed. The segment rule admits only
+ASCII characters, so `repository.full_name`, which is a query parameter,
+cannot contain an inadmissible character (`docs/conventions.md`, External
+String Admissibility). `pull_request.base.ref` is compared only in memory and
+is not trimmed: a value with surrounding whitespace is valid and matches no
+branch.
+
+Of the body, only the `PR:` lines (`git-track-release-detection.md`, External
+Contract, Search) whose repository has the form `{owner}/{name}`, with both
+segments satisfying the segment rule, are consumed; the segment rule makes
+their repositories admissible as query parameters. Their repositories are the
+named repositories of the event identity (`git-track-release-detection.md`,
+RabbitMQ Pull Request Acceleration); their numbers are not used. Every other
+line is ignored and makes nothing malformed, because the body is free text.
+
+Every other payload field is ignored without validation, including its type,
+size, and characters. In particular, the pull request `state`, `merged`,
+`merged_at`, `merge_commit_sha`, `merge_base`, `head`, `closed_at`, `draft`,
+and `title`, the top-level `action`, `commit_id`, `before`, and `after`, the
+`sender`, every person, review, and label, and every other repository
+attribute are neither consumed nor persisted.
+
+For a valid event, the handler performs one inline application-level
+attempt:
+
+1. select the tracks of the event identity as
+   `git-track-release-detection.md` (RabbitMQ Pull Request Acceleration)
+   defines, with SMELT codestream lookups through the process-wide HTTP client
+   and no request to `src.suse.de`;
+2. treat an empty selection as irrelevant, with no further request;
+3. pass the selected track IDs to `reconcile_git_track_releases()` with the
+   process-wide HTTP client, `SUSE_GIT_TOKEN`, no metric hook, no request
+   delay, no fetcher name, and the HTTP 401 policy of a catch-up; and
+4. consider the delivery successful only when every outcome that the
+   reconciliation returns is `created`, `updated`, or `no_op`. A selected
+   track that has left the reconciliation's Scope receives no outcome and
+   counts as neither.
+
+A failed SMELT lookup or read-only selection, a `failed` track outcome, and an
+`Exception` other than `MemoryError` that the reconciliation propagates make
+the delivery a terminal application failure
+([Fatal and Transient Failures](#fatal-and-transient-failures)). A failed
+selection runs no reconciliation and uses the selection-failure reason
+category without `http_status`. Committed sibling tracks remain committed.
+The Git reconciliation registers no post-commit effect, so this path needs no
+consumer mode. Its recovery owner is `detect_git_track_releases`.
+
 ## Per-Delivery Processing
 
 ### Correlation Scope
@@ -255,11 +384,14 @@ connection-lifecycle logs.
 
 Application log records produced while handling a delivery include
 `ibs_event_id` in addition to the standard logging fields. Logs may contain a
-validated request number, sanitized project/package identity, internal track
-UUID, routing key, and bounded reason category. They must not contain raw
-payloads, credentials, actor fields, comments, descriptions, file lists,
-upstream exception text that can contain response data, or another personal
-identifier.
+validated request number, sanitized project/package identity, the validated
+repository and number of a pull request event, internal track UUID, routing
+key, and bounded reason category. They must not contain raw payloads,
+credentials, actor fields, comments, descriptions, file lists, pull request
+titles, bodies, or branch names, upstream exception text that can contain
+response data, or another personal identifier. The repository of a pull
+request event belongs to `pool` or `products`, whose owner the routing key
+fixes, so it names a package or a codestream and not a person.
 
 A package-commit `project` and `package` are a sanitized identity only when
 `project` starts with `SUSE:`. A project outside the `SUSE:` namespace, such
@@ -276,8 +408,8 @@ the AMQP handler adds no further attempt after those retries are exhausted.
 
 Database work follows the owning reconciliation transaction contract. An
 exception rolls back the incomplete local transaction. Independently committed
-per-track outcomes remain committed. No IBS, Redis, or AMQP operation occurs
-while a pessimistic PostgreSQL row lock is held.
+per-track outcomes remain committed. No IBS, `src.suse.de`, SMELT, Redis, or
+AMQP operation occurs while a pessimistic PostgreSQL row lock is held.
 
 ### Settlement Policy
 
@@ -299,13 +431,16 @@ terminal outcomes:
 relevance rules govern successful outcomes: a request event is counted as
 relevant only when its wake-up selects at least one represented track scope
 from current REST detail and retained evidence
-(`ibs-submission-tracking.md`, RabbitMQ Request Wake-Ups), and a package event
+(`ibs-submission-tracking.md`, RabbitMQ Request Wake-Ups), a package event
 is relevant only when its exact project/package identity selects at least one
-eligible represented track. Every terminal application failure
+eligible represented track, and a pull request event is relevant only when its
+selection (`git-track-release-detection.md`, RabbitMQ Pull Request
+Acceleration) selects at least one track. Every terminal application failure
 ([Fatal and Transient Failures](#fatal-and-transient-failures)) counts as
 relevant and failed and sets `last_error`, including a lookup or selection
-failure before any track scope is selected, so an IBS or PostgreSQL outage
-stays visible and `processing_failed` never exceeds `events_relevant`.
+failure before any track scope is selected, so an IBS, `src.suse.de`, SMELT,
+or PostgreSQL outage stays visible and `processing_failed` never exceeds
+`events_relevant`.
 The outcome counters are updated as soon as the application attempt ends,
 before settlement.
 
@@ -351,8 +486,10 @@ lifetime and disposes the database engine before exiting. It is not a
 `sentinel` CLI command: the CLI's minimal logging, signal handling, and exit
 codes serve short-lived commands
 (`docs/features/platform/cli-infrastructure.md`). The entrypoint imports only
-the configuration, logging, database, Redis-heartbeat, AMQP, IBS-client, and
-owning service boundaries it needs.
+the configuration, logging, database, Redis-heartbeat, AMQP, IBS-client,
+shared HTTP client, and owning service boundaries it needs; the Git track
+release reconciliation is such a service boundary, while the
+`detect_git_track_releases` fetcher module is not.
 
 The process must not import the Celery application, fetcher discovery for its
 side effects, any concrete fetcher module, or any Celery task module, and it
@@ -369,27 +506,34 @@ publication through `REDIS_URL`.
 
 The process performs these steps in order:
 
-1. Load and validate the consumer, TLS, database, Redis, and logging settings,
-   then configure logging, so every later lifecycle event uses the structured
-   pipeline. The CA file itself is read only when a TLS context is built (step
-   4 and every connection attempt); a corrupt or unparseable one is the fatal
-   TLS configuration condition of
+1. Load and validate the consumer, TLS, database, Redis, `SUSE_GIT_TOKEN`,
+   `SMELT_API_URL`, and logging settings, then configure logging, so every
+   later lifecycle event uses the structured pipeline. The CA file itself is
+   read only when a TLS context is built (step 4 and every connection
+   attempt); a corrupt or unparseable one is the fatal TLS configuration
+   condition of
    [Fatal and Transient Failures](#fatal-and-transient-failures).
 2. If `IBS_RABBITMQ_ENABLED=false`, log an INFO lifecycle event and exit with
-   code 0. Do not connect to PostgreSQL, Redis, IBS, or RabbitMQ.
+   code 0. Do not connect to PostgreSQL, Redis, IBS, `src.suse.de`, SMELT, or
+   RabbitMQ. This disables both families.
 3. Initialize process-scoped heartbeat state and counters.
 4. Verify PostgreSQL connectivity with a bounded `SELECT 1`. Failure is
    CRITICAL and terminates with a non-zero exit; the consumer cannot perform
    domain reconciliation without PostgreSQL. After a successful check, create
-   the process-wide IBS client (`ibs-integration.md`, IBSClient), shared by
-   every connection and closed at shutdown, and log the INFO startup event.
+   the process-wide IBS client (`ibs-integration.md`, IBSClient) and, when
+   `SUSE_GIT_TOKEN` is non-empty, the process-wide shared HTTP client of the
+   pull request path (`docs/features/platform/networking.md`, Non-Fetcher
+   Components). Both are shared by every connection and closed at shutdown.
+   Then log the INFO startup event, which states whether the pull request
+   family is bound.
 5. Start the best-effort heartbeat loop. Initial RabbitMQ connection attempts
    are represented as `reconnecting`, so an unavailable broker is
    distinguishable from a dead consumer process.
 6. Build a fresh TLS context and connect to RabbitMQ with the 60-second
    heartbeat.
 7. Passively declare `pubsub`, declare the server-named queue, apply QoS, create
-   the three exact bindings, and begin sequential consumption.
+   the exact bindings of the IBS family and, with a token, of the pull request
+   family, and begin sequential consumption.
 
 Startup does not require a successful Redis `PING`. A Redis connection or write
 failure logs a WARNING and leaves event processing enabled.
@@ -436,7 +580,7 @@ Failure classification is explicit:
 | During topology setup, a queue, QoS, or binding precondition failure (`PRECONDITION_FAILED`) | Fatal topology error; exit non-zero |
 | DNS, TCP, timeout, broker-unavailable, heartbeat-timeout, connection-reset, channel-loss (including a broker channel close after consumption started), broker cancellation, or a connection refusal the broker can lift by itself (`NOT_ALLOWED`, for example a reached connection limit or a virtual host that is down; `NOT_ALLOWED` does not distinguish a missing or refused virtual host, which therefore also retries at the cap) | Transient; clean up and reconnect with backoff |
 | PostgreSQL unavailable during startup | Fatal startup failure; exit non-zero |
-| PostgreSQL, IBS REST, validation, or local reconciliation failure for one live-channel delivery | Terminal application failure for that delivery; roll back incomplete work, ACK, and continue |
+| PostgreSQL, IBS REST, `src.suse.de`, SMELT, validation, or local reconciliation failure for one live-channel delivery | Terminal application failure for that delivery; roll back incomplete work, ACK, and continue |
 | Redis heartbeat write failure | Monitoring degradation; log WARNING and continue without pausing consumption |
 
 A missing `SUSE_CA_CERT_PATH` retains the shared networking behavior: build a
@@ -481,19 +625,18 @@ If the in-flight handler finishes within the deadline, it applies the ordinary
 ACK policy. If the channel dies during shutdown, the dead-channel rule applies:
 no settlement is attempted. Shutdown does not wait for queued deliveries in the
 exclusive queue and must complete after the fixed handler deadline plus
-best-effort resource closure, which also closes the process-wide IBS client
-and disposes the database engine. A graceful shutdown exits with code 0, also
-when the deadline cancelled the handler. A signal received during a connection
-attempt or topology setup interrupts it immediately; one received during the
-bounded startup PostgreSQL check takes effect when the check ends. A repeated
-signal during shutdown is ignored. Every connection handshake, channel open,
-topology operation, and closure step is bounded by a fixed integration
+best-effort resource closure, which also closes the process-wide IBS and HTTP
+clients and disposes the database engine. A graceful shutdown exits with code
+0, also when the deadline cancelled the handler. A signal received during a
+connection attempt or topology setup interrupts it immediately; one received
+during the bounded startup PostgreSQL check takes effect when the check ends. A
+repeated signal during shutdown is ignored. Every connection handshake, channel
+open, topology operation, and closure step is bounded by a fixed integration
 constant, so the orchestrator's stop grace period can exceed the handler
 deadline plus that closure (`docs/deployment.md`, Singleton Processes). The
 cleanup of a handler cancelled at the deadline (step 4) is best-effort and not
 covered by these bounds: if it hangs, the orchestrator ends the process after
-its stop grace period, committed work remains, and polling recovers the
-rest.
+its stop grace period, committed work remains, and polling recovers the rest.
 
 ## Configuration
 
@@ -525,7 +668,14 @@ account in its place.
 contracts. `REDIS_URL` is the only Redis URL used by the heartbeat. The
 consumer does not read `CELERY_BROKER_URL`.
 
-The exchange name, exchange type, queue properties, three routing keys,
+The pull request path reads `SUSE_GIT_TOKEN` and `SMELT_API_URL` under their
+contracts in `docs/configuration.md`. An empty or unset `SUSE_GIT_TOKEN`
+leaves the pull request family unbound
+([Connection and Topology](#connection-and-topology)); no separate setting
+enables or disables a family.
+
+The exchange name, exchange type, queue properties, routing keys of both
+families,
 60-second AMQP heartbeat, prefetch count, client connection name, and
 30-second shutdown deadline are fixed integration constants, not environment
 variables.
@@ -574,16 +724,19 @@ Allowed `last_error` categories are:
 - `rabbitmq_connection_lost`: the loss of an established connection, its
   channel, or its broker consumer;
 - `package_reconciliation_failed`: a terminal application failure of a
-  package-commit delivery; and
+  package-commit delivery;
 - `request_reconciliation_failed`: a terminal application failure of a
-  request-event delivery.
+  request-event delivery; and
+- `git_reconciliation_failed`: a terminal application failure of a pull
+  request delivery.
 
 The category and timestamp retain the latest process-lifetime failure until a
 later failure replaces them or the process restarts. They are not cleared by a
 successful message or reconnect. Raw exception text is never stored in Redis.
-PostgreSQL failures during delivery processing use the package or request
-reconciliation category for the path that failed; the heartbeat does not expose
-a second overlapping database-specific category.
+PostgreSQL failures during delivery processing use the package, request, or
+Git reconciliation category for the path that failed; the heartbeat does not
+expose a second overlapping database-specific category. The counters include
+the deliveries of both families; they are not split by family.
 Fatal startup failures may terminate before a heartbeat can report them and
 remain observable through process exit and CRITICAL logs.
 
@@ -742,6 +895,9 @@ The `unreachable` response has the same null field values as `disabled`, with
 | PostgreSQL failure during delivery | Roll back, count failure, ACK | Corresponding periodic fetcher or later event |
 | Partial per-track package reconciliation | Keep committed siblings, count delivery failure, ACK | Track fetcher or later event for failed tracks; for a consumer-mode convergence failure, the owner in `ibs-track-release-detection.md` (Shared Reconciliation Boundary) |
 | Partial per-track request reconciliation | Keep committed siblings, count delivery failure, ACK | Request fetcher or later event for failed tracks |
+| SMELT or `src.suse.de` failure after shared retries, including HTTP 401 for `SUSE_GIT_TOKEN`, during a pull request delivery | Roll back incomplete work, count failure, ACK | `detect_git_track_releases` or later event |
+| Partial per-track Git reconciliation | Keep committed siblings, count delivery failure, ACK | `detect_git_track_releases` or later event for failed tracks |
+| `SUSE_GIT_TOKEN` empty or unset | Pull request family not bound | `detect_git_track_releases`, which fails at its token guard until the token is supplied |
 | Connection loss or broker cancellation | Cancel handler, no dead-channel settlement, reconnect with a new queue | Corresponding periodic fetcher for lost messages |
 | Redis unavailable | Continue consumption; heartbeat/status degrades | Next heartbeat write after Redis recovers |
 | Fatal TLS, RabbitMQ authentication, exchange, or topology condition | Exit non-zero | Operator correction and orchestrator restart |
@@ -757,7 +913,7 @@ events carry `ibs_event_id`, lifecycle events never do.
 | Event | Level | Required fields | Optional fields |
 |---|---|---|---|
 | `ibs_consumer_disabled` | INFO | — | — |
-| `ibs_consumer_started` | INFO | — | — |
+| `ibs_consumer_started` | INFO | `pull_request_events` | — |
 | `ibs_consumer_startup_failed` | CRITICAL | `reason_category` | — |
 | `ibs_consumer_connected` | INFO | — | — |
 | `ibs_consumer_connection_failed` | WARNING | `reason_category` | — |
@@ -765,25 +921,29 @@ events carry `ibs_event_id`, lifecycle events never do.
 | `ibs_consumer_reconnect_scheduled` | INFO | `delay_seconds` | — |
 | `ibs_consumer_fatal` | CRITICAL | `reason_category` | — |
 | `ibs_consumer_delivery_malformed` | WARNING | `reason_category` | `routing_key` |
-| `ibs_consumer_delivery_irrelevant` | DEBUG | `routing_key` | `project`, `package`, `request_number` |
-| `ibs_consumer_delivery_processed` | INFO | `routing_key`, `track_count` | `project`, `package`, `request_number` |
-| `ibs_consumer_delivery_failed` | ERROR | `routing_key`, `reason_category` | `project`, `package`, `request_number`, `http_status`, `track_count`, `failed_track_count` |
+| `ibs_consumer_delivery_irrelevant` | DEBUG | `routing_key` | `project`, `package`, `request_number`, `repository`, `pull_request_number` |
+| `ibs_consumer_delivery_processed` | INFO | `routing_key`, `track_count` | `project`, `package`, `request_number`, `repository`, `pull_request_number` |
+| `ibs_consumer_delivery_failed` | ERROR | `routing_key`, `reason_category` | `project`, `package`, `request_number`, `repository`, `pull_request_number`, `http_status`, `track_count`, `failed_track_count` |
 | `ibs_consumer_delivery_cancelled` | WARNING | — | `routing_key` |
 | `ibs_consumer_heartbeat_write_failed` | WARNING | `error_type` | — |
 | `ibs_consumer_shutdown_started` | INFO | — | — |
 | `ibs_consumer_shutdown_deadline_exceeded` | WARNING | — | — |
 | `ibs_consumer_stopped` | INFO | — | — |
 
-`ibs_consumer_started` follows the PostgreSQL verification and the IBS client
+`ibs_consumer_started` follows the PostgreSQL verification and the client
 creation and precedes the first connection attempt; it is the process's
 readiness evidence (`docs/features/platform/testing-strategy.md`, Process
-Readiness). `routing_key` appears only when it is one of the fixed bindings,
-and `project` and `package` only under the `SUSE:` rule of
+Readiness). Its boolean `pull_request_events` states whether the pull request
+family is bound, so an operator can tell a missing `SUSE_GIT_TOKEN` from an
+absence of events. `routing_key` appears only when it is one of the fixed
+bindings, and `project` and `package` only under the `SUSE:` rule of
 [Correlation Scope](#correlation-scope). `request_number` is the validated
-`number` of a request event. `track_count` counts the selected tracks, which
-for a request event are its selected track scopes, and `failed_track_count`
-those with a `failed` outcome. `http_status` accompanies a failed point lookup
-whose `reason_category` is `http_status`. `error_type` is the exception class
+`number` of a request event; `repository` and `pull_request_number` are the
+validated `repository.full_name` and `number` of a pull request event.
+`track_count` counts the selected tracks, which for a request event are its
+selected track scopes, and `failed_track_count` those with a `failed` outcome.
+`http_status` accompanies a failed point lookup whose `reason_category` is
+`http_status`. `error_type` is the exception class
 name only. `reason_category` is a bounded internal classification, never
 upstream or exception text. At minimum it distinguishes:
 
@@ -797,9 +957,11 @@ upstream or exception text. At minimum it distinguishes:
   memory exhaustion, and an unexpected exception;
 - malformed delivery: unsupported routing key, unsupported content type,
   invalid UTF-8, invalid JSON, non-object root, invalid `project` or
-  `package`, and invalid `number`; and
-- failed delivery: a failed track outcome, a selection failure, a failure
-  propagated by the reconciliation boundary, and an unexpected exception; for
+  `package`, invalid `number`, and an invalid `repository`, `pull_request`, or
+  base branch of a pull request event; and
+- failed delivery: a failed track outcome, a selection failure (for a pull
+  request event, also a failed SMELT codestream lookup), a failure propagated
+  by the reconciliation boundary, and an unexpected exception; for
   a request event, a failed or incomplete point lookup also uses the bounded
   category of the IBS request operation that caused it
   (`ibs-submission-tracking.md`, Structured Logs), such as `http_status`,
@@ -813,14 +975,25 @@ upstream or exception text. At minimum it distinguishes:
 - Sentinel has consume-only behavior: it never publishes to `pubsub` or any
   other AMQP exchange.
 - Fixed exact bindings minimize intake of unrelated payloads and personal data.
-- Only the minimal event identity fields are parsed. Current domain state is
-  obtained through authenticated IBS REST operations under their owning
-  contract.
-- Raw payloads, actor identities, comments, descriptions, file lists, and raw
-  upstream errors are neither persisted nor logged.
+  Pull request payloads carry the names, usernames, email addresses, and
+  avatars of their author, sender, assignees, reviewers, and merger, and free
+  text in their title and body; no other event type of `src.suse.de` is
+  bound.
+- Only the minimal event identity fields are parsed; of a pull request body,
+  only the exact `PR:` lines. Current domain state is obtained through
+  authenticated IBS REST and `src.suse.de` operations and anonymous SMELT
+  requests under their owning contracts.
+- `SUSE_GIT_TOKEN` is a secret (`docs/conventions.md`, Secret Field Typing),
+  sent only to `https://src.suse.de` under
+  `docs/features/packages/git-track-release-detection.md` (Security and
+  Privacy), and never emitted in logs, heartbeat data, or API responses.
+- Raw payloads, actor identities, comments, descriptions, file lists, pull
+  request titles, bodies, and branch names, and raw upstream errors are
+  neither persisted nor logged.
 - The status endpoint exposes only process state, timestamps, bounded
   categories, and aggregate process-scoped counters. It exposes no broker URL,
-  credential, payload identity, request content, project, or package.
+  credential, payload identity, request content, project, package, or
+  repository.
 
 ## Testing Requirements
 
@@ -829,8 +1002,25 @@ Implementation tests must cover:
 - passive `pubsub` declaration with the expected `topic` and durable
   arguments, server-named exclusive non-durable auto-delete queue, exact
   bindings, heartbeat 60, and prefetch 1;
+- the thirteen bindings with a non-empty `SUSE_GIT_TOKEN`, only the three IBS
+  bindings without one, and `pull_request_events` of `ibs_consumer_started`
+  in both cases;
 - rejection and ACK of unsupported routing keys, wrong content type, invalid
   UTF-8, malformed JSON, non-object JSON, and invalid required field types;
+- the content type of each family: `application/json` rejected for an IBS key
+  and `application/octet-stream` for a pull request key, a parameterized or
+  differently cased value for both, and an ignored content encoding;
+- pull request parsing that consumes only `number`, `repository.full_name`,
+  `pull_request.base.ref`, and the exact `PR:` lines of `pull_request.body`:
+  each invalid type, a repository that violates the segment rule, exceeds 255
+  characters, or has another owner than the routing key, a repeated consumed
+  member at each level, an absent and a `null` body, `PR:` lines with
+  surrounding whitespace, another prefix, and invalid segments, and payload
+  state that is never consulted;
+- the pull request handler: selection before any `src.suse.de` request, an
+  irrelevant event, a failed SMELT lookup, a failed track outcome, HTTP 401 of
+  `SUSE_GIT_TOKEN`, `git_reconciliation_failed` as `last_error`, and no fetcher
+  module imported;
 - package parsing that consumes only non-empty `project` and `package` and
   ignores all other fields;
 - consumer-mode package reconciliation: a unit that would register a Ticket
@@ -875,10 +1065,27 @@ Implementation tests must cover:
 
 - The exclusive queue is intentionally transient. Deliveries queued during a
   connection failure can be lost when the queue disappears.
-- A slow IBS or PostgreSQL operation can build a broker-side backlog because
-  processing is sequential. Bounded HTTP timeouts and retries prevent an HTTP
-  operation from waiting indefinitely; the design intentionally avoids
-  concurrent handlers.
+- A slow IBS, `src.suse.de`, SMELT, or PostgreSQL operation can build a
+  broker-side backlog because processing is sequential, and a delivery of one
+  family delays the deliveries of the other. Bounded HTTP timeouts and retries
+  prevent an HTTP operation from waiting indefinitely; the design
+  intentionally avoids concurrent handlers. A pull request delivery usually
+  takes seconds, but one of a package with a very long changelog, such as
+  `kernel-source`, can take tens of seconds, and the shutdown deadline can
+  cancel it; its committed tracks remain.
+- The number of `PR:` lines that a pull request body may name is not limited.
+  A body that names many packages, written by anyone who can open or edit a
+  pull request in `products`, makes one delivery reconcile inline at most the
+  Git tracks that a nightly run reconciles, and delays every later delivery of
+  both families meanwhile. Every outcome still comes from the current state,
+  and a repeated edit finds fewer tracks in scope. Real codestream pull
+  requests name up to a few dozen package pull requests.
+- The pull request family covers only `pool` and `products`. The routing key of
+  a reopen, `pull_request.reopened`, and the exchange of private repositories
+  are known from the forwarder's source and were not observed live
+  (`docs/data-sources.md`, IBS/OBS RabbitMQ Event Bus). If the forwarder
+  changed its keys, the bindings would silently receive nothing and the
+  nightly run would observe every Git track alone.
 - RabbitMQ does not emit a complete request transition history, including
   request reopens. Request polling remains mandatory for automatic convergence.
 - Recovery is available only while the corresponding polling owner is enabled
@@ -913,6 +1120,9 @@ Implementation tests must cover:
   selection and shared track reconciliation
 - `docs/features/packages/ibs-product-release-detection.md` — independent
   polling-only Product release detection
+- `docs/features/packages/git-track-release-detection.md` — pull request event
+  selection and the shared Git track reconciliation
+- `docs/configuration.md` — `SUSE_GIT_TOKEN` and `SMELT_API_URL`
 - `docs/features/platform/logging.md` — structured logs and correlation context
 - `docs/features/platform/networking.md` — shared HTTP retries, timeouts, and
   TLS trust store

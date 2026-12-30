@@ -45,7 +45,7 @@ only where necessary to explain an architectural decision.
 | Fetcher infrastructure | `docs/features/platform/fetcher-infrastructure.md` |
 | CVE fetcher infrastructure | `docs/features/platform/cve-fetcher-infrastructure.md` |
 | Git-based fetcher infrastructure | `docs/features/platform/git-fetcher-infrastructure.md` |
-| IBS event-driven integration | `docs/features/integrations/ibs-rabbitmq-integration.md` |
+| Event-driven integration (IBS RabbitMQ bus) | `docs/features/integrations/ibs-rabbitmq-integration.md` |
 | Operational logging | `docs/features/platform/logging.md` |
 
 ---
@@ -321,9 +321,11 @@ contracts without changing that classification:
 
 **Event-driven integrations.** The IBS integration additionally uses a
 continuous AMQP consumer connected to the IBS RabbitMQ message bus for
-near-real-time package commit and submission-state events. Two periodic
-fetchers remain the correctness and recovery owners for events missed during
-consumer downtime or failed processing: `detect_ibs_track_releases` (track
-release reconciliation) and `sync_ibs_requests` (submission and
-release-request reconciliation). See
-`docs/features/integrations/ibs-rabbitmq-integration.md`.
+near-real-time package commit and submission-state events. The same consumer
+also receives the pull request events that `src.suse.de` publishes on that bus,
+for Git track release reconciliation. Three periodic fetchers remain the
+correctness and recovery owners for events missed during consumer downtime or
+failed processing: `detect_ibs_track_releases` (track release
+reconciliation), `sync_ibs_requests` (submission and release-request
+reconciliation), and `detect_git_track_releases` (Git track release
+reconciliation). See `docs/features/integrations/ibs-rabbitmq-integration.md`.
