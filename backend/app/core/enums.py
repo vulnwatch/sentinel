@@ -142,6 +142,7 @@ class IBSConsumerErrorCategory(StrEnum):
     RABBITMQ_CONNECTION_LOST = "rabbitmq_connection_lost"
     PACKAGE_RECONCILIATION_FAILED = "package_reconciliation_failed"
     REQUEST_RECONCILIATION_FAILED = "request_reconciliation_failed"
+    GIT_RECONCILIATION_FAILED = "git_reconciliation_failed"
 
 
 class IdentityAuditEventType(StrEnum):

@@ -8,16 +8,19 @@ Reconnection, Fatal and Transient Failures, Graceful Shutdown; Structured
 Logs) for the standalone process started by `app/ibs_consumer.py`:
 
 - Startup verifies PostgreSQL with a bounded `SELECT 1` (failure is
-  CRITICAL, exit 1), creates the one process-wide `IBSClient`, and logs
-  `ibs_consumer_started` before the first connection attempt.
+  CRITICAL, exit 1), creates the one process-wide `IBSClient` and, when
+  `SUSE_GIT_TOKEN` is non-empty, the one process-wide shared HTTP client of
+  the pull request path, and logs `ibs_consumer_started` with
+  `pull_request_events` before the first connection attempt.
 - Each connection epoch builds a fresh TLS context (`build_tls_context()`),
   connects with the fixed 60-second heartbeat, passively declares `pubsub`,
   declares a server-named exclusive non-durable auto-delete queue, applies
-  per-consumer `prefetch_count=1`, binds the fixed routing keys, and
-  consumes. Deliveries are handled one at a time in a task of their own,
-  each with a fresh UUIDv7 `ibs_event_id` reset in `finally`, in one
-  application attempt, and ACKed exactly once on a live channel after the
-  outcome; never NACKed, rejected, or requeued.
+  per-consumer `prefetch_count=1`, binds the fixed routing keys of the IBS
+  family and, with a token, of the pull request family, and consumes.
+  Deliveries are handled one at a time in a task of their own, each with a
+  fresh UUIDv7 `ibs_event_id` reset in `finally`, in one application
+  attempt, and ACKed exactly once on a live channel after the outcome;
+  never NACKed, rejected, or requeued.
 - Connection loss, channel loss, or a broker `basic.cancel` (observed
   through aiormq's public `on_consumer_cancel_callbacks`) is a dead channel:
   the in-flight handler is cancelled and awaited, nothing is settled, the
@@ -47,9 +50,9 @@ Logs) for the standalone process started by `app/ibs_consumer.py`:
   writer that fails with anything but a Redis write failure ends the
   process like an unexpected exception.
 
-Every exit closes the `IBSClient` and disposes the database engine
-best-effort. The module imports no Celery application, task module, fetcher
-discovery, or concrete fetcher.
+Every exit closes the `IBSClient` and the pull request HTTP client and
+disposes the database engine best-effort. The module imports no Celery
+application, task module, fetcher discovery, or concrete fetcher.
 """
 
 from __future__ import annotations
@@ -59,13 +62,14 @@ import contextlib
 import signal
 import ssl
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Protocol
 
 import aio_pika
 import aiormq
+import httpx
 import pamqp.exceptions
 import structlog
 from aio_pika.abc import (
@@ -80,7 +84,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import Settings
 from app.core.exceptions import TLSConfigurationError
 from app.database import async_session_factory, engine
-from app.services.http_client import build_tls_context
+from app.services.http_client import build_tls_context, create_http_client
 from app.services.ibs_client import IBSClient
 from app.services.ibs_consumer_status import (
     ConsumerStatusState,
@@ -90,11 +94,15 @@ from app.services.ibs_consumer_status import (
     write_heartbeat_value,
 )
 from app.services.ibs_event_decoding import (
-    BOUND_ROUTING_KEYS,
+    IBS_ROUTING_KEYS,
     DeliveryOutcome,
     DeliveryResult,
+    bound_routing_keys,
 )
-from app.services.packages.ibs_event_handlers import handle_delivery
+from app.services.packages.ibs_event_handlers import (
+    PullRequestEventClient,
+    handle_delivery,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -102,6 +110,8 @@ EXCHANGE_NAME: Final = "pubsub"
 HEARTBEAT_SECONDS: Final = 60
 PREFETCH_COUNT: Final = 1
 CONNECTION_NAME: Final = "sentinel-ibs-consumer"
+HTTP_CLIENT_NAME: Final = "ibs_consumer"
+"""The `create_http_client()` name of the pull request HTTP client."""
 SHUTDOWN_DEADLINE_SECONDS: Final = 30.0
 """The longest the in-flight handler may run after SIGTERM/SIGINT."""
 
@@ -208,8 +218,11 @@ class Epoch(Protocol):
     async def close(self) -> None: ...
 
 
-Connector = Callable[[str, ssl.SSLContext, DeliverySink], Awaitable[Epoch]]
-"""Connect, establish the topology, and start consuming into the sink."""
+Connector = Callable[
+    [str, ssl.SSLContext, DeliverySink, Sequence[str]], Awaitable[Epoch]
+]
+"""Connect, establish the topology with the given exact bindings, and
+start consuming into the sink."""
 
 Timer = Callable[[float], Awaitable[None]]
 
@@ -260,9 +273,13 @@ class _AioPikaEpoch:
 
 
 async def connect_amqp(
-    url: str, ssl_context: ssl.SSLContext, sink: DeliverySink
+    url: str,
+    ssl_context: ssl.SSLContext,
+    sink: DeliverySink,
+    routing_keys: Sequence[str] = IBS_ROUTING_KEYS,
 ) -> Epoch:
-    """Connect to `url` and establish the fixed topology and consumer.
+    """Connect to `url` and establish the fixed topology and consumer, with
+    exactly the bindings `routing_keys`, in order.
 
     Category C (AMQP I/O only). Raises the library's exception for any
     failure, after closing the partial connection best-effort.
@@ -305,7 +322,7 @@ async def connect_amqp(
             global_=False,
             timeout=OPERATION_TIMEOUT_SECONDS,
         )
-        for routing_key in BOUND_ROUTING_KEYS:
+        for routing_key in routing_keys:
             await queue.bind(
                 exchange, routing_key=routing_key, timeout=OPERATION_TIMEOUT_SECONDS
             )
@@ -406,10 +423,11 @@ def classify_connection_error(error: BaseException) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 
-def _bound_routing_key(delivery: Delivery) -> dict[str, str]:
-    """The routing key as a log field, only when it is a fixed binding."""
+def _bound_routing_key(delivery: Delivery, bound: Sequence[str]) -> dict[str, str]:
+    """The routing key as a log field, only when it is one of the bindings
+    of the connection."""
     key = delivery.routing_key
-    return {"routing_key": key} if key in BOUND_ROUTING_KEYS and key else {}
+    return {"routing_key": key} if key in bound and key else {}
 
 
 async def _sleep(seconds: float) -> None:
@@ -438,7 +456,8 @@ async def _cancel_and_wait(task: asyncio.Future[Any]) -> None:
 class IBSEventConsumer:
     """The standalone IBS RabbitMQ consumer process (see module docstring).
 
-    `connect`, `client_factory`, `session_factory`, `dispose_engine`,
+    `connect`, `client_factory`, `http_client_factory` (the pull request
+    HTTP client), `session_factory`, `dispose_engine`,
     `timer` (backoff and shutdown deadline), `heartbeat_store`,
     `heartbeat_timer` (heartbeat refresh), `clock`, and `handle_signals`
     are replaceable for tests; production uses the defaults. Constructing
@@ -451,6 +470,7 @@ class IBSEventConsumer:
         *,
         connect: Connector = connect_amqp,
         client_factory: Callable[[], IBSClient] = IBSClient,
+        http_client_factory: Callable[[], httpx.AsyncClient] | None = None,
         session_factory: async_sessionmaker[AsyncSession] = async_session_factory,
         dispose_engine: Callable[[], Awaitable[None]] = engine.dispose,
         timer: Timer = _sleep,
@@ -462,12 +482,19 @@ class IBSEventConsumer:
         self._settings = settings
         self._connect = connect
         self._client_factory = client_factory
+        self._http_client_factory = http_client_factory or (
+            lambda: create_http_client(HTTP_CLIENT_NAME)
+        )
         self._session_factory = session_factory
         self._dispose_engine = dispose_engine
         self._timer = timer
         self._handle_signals = handle_signals
         self._shutdown = asyncio.Event()
         self._client: IBSClient | None = None
+        self._pull_requests: PullRequestEventClient | None = None
+        self._routing_keys: tuple[str, ...] = bound_routing_keys(
+            pull_request_events=False
+        )
         self._status = ConsumerStatusState(clock)
         self._writer = HeartbeatWriter(
             self._status, store=heartbeat_store, timer=heartbeat_timer
@@ -515,10 +542,20 @@ class IBSEventConsumer:
                 return 1
             try:
                 self._client = self._client_factory()
+                token = self._settings.suse_git_token.get_secret_value()
+                if token:
+                    self._pull_requests = PullRequestEventClient(
+                        self._http_client_factory(), token
+                    )
             except TLSConfigurationError:
-                # The client builds its TLS context from SUSE_CA_CERT_PATH.
+                # Each client builds its TLS context from SUSE_CA_CERT_PATH.
                 raise FatalConsumerError(TLS_CONFIGURATION_INVALID) from None
-            logger.info(STARTED_EVENT)
+            self._routing_keys = bound_routing_keys(
+                pull_request_events=self._pull_requests is not None
+            )
+            logger.info(
+                STARTED_EVENT, pull_request_events=self._pull_requests is not None
+            )
             await self._consume_with_heartbeat()
             code = 0
         except FatalConsumerError as fatal:
@@ -539,14 +576,19 @@ class IBSEventConsumer:
                 await session.execute(text("SELECT 1"))
 
     async def _release(self) -> None:
-        """Stop the heartbeat writer, close the IBS client, and dispose the
-        engine, best-effort."""
+        """Stop the heartbeat writer, close the IBS and pull request clients,
+        and dispose the engine, best-effort."""
         await self._writer.stop()
         client, self._client = self._client, None
         if client is not None:
             with contextlib.suppress(Exception):
                 async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
                     await client.aclose()
+        pull_requests, self._pull_requests = self._pull_requests, None
+        if pull_requests is not None:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
+                    await pull_requests.http.aclose()
         with contextlib.suppress(Exception):
             async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
                 await self._dispose_engine()
@@ -637,7 +679,9 @@ class IBSEventConsumer:
                 inbox.put_nowait(delivery)
 
         attempt = await self._until_shutdown(
-            self._connect(self._settings.ibs_rabbitmq_url, ssl_context, sink)
+            self._connect(
+                self._settings.ibs_rabbitmq_url, ssl_context, sink, self._routing_keys
+            )
         )
         if attempt is None:
             return None
@@ -751,6 +795,7 @@ class IBSEventConsumer:
                     delivery.content_type,
                     delivery.body,
                     client=self._client,
+                    pull_requests=self._pull_requests,
                 )
                 self._record_result(delivery, result)
                 if epoch.lost.is_set():
@@ -760,7 +805,10 @@ class IBSEventConsumer:
                 except _SETTLEMENT_ERRORS:
                     return  # The channel died after the check: unsettled.
             except asyncio.CancelledError:
-                logger.warning(DELIVERY_CANCELLED_EVENT, **_bound_routing_key(delivery))
+                logger.warning(
+                    DELIVERY_CANCELLED_EVENT,
+                    **_bound_routing_key(delivery, self._routing_keys),
+                )
                 raise
         finally:
             structlog.contextvars.reset_contextvars(**tokens)
@@ -771,7 +819,7 @@ class IBSEventConsumer:
         Processed: relevant and processed. Failed: relevant and failed, with
         its `last_error` category. Irrelevant and malformed: no counter.
         """
-        routing = _bound_routing_key(delivery)
+        routing = _bound_routing_key(delivery, self._routing_keys)
         match result.outcome:
             case DeliveryOutcome.MALFORMED:
                 logger.warning(

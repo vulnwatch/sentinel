@@ -61,7 +61,7 @@ from app.models.ibs_request_action import IBSRequestAction
 from app.models.ibs_request_action_track import IBSRequestActionTrack
 from app.services import package_service, task_publication
 from app.services.ibs_event_decoding import (
-    CONTENT_TYPE,
+    IBS_CONTENT_TYPE,
     REQUEST_CREATE_ROUTING_KEY,
     REQUEST_STATE_CHANGE_ROUTING_KEY,
     DeliveryOutcome,
@@ -262,7 +262,7 @@ async def wake(
     async with fake.client(configured=configured) as client:
         return await handle_delivery(
             routing_key,
-            CONTENT_TYPE,
+            IBS_CONTENT_TYPE,
             body if body is not None else event_body(number, routing_key=routing_key),
             client=client,
         )
@@ -473,7 +473,7 @@ class TestSelection:
 
         async with fake.client() as client:
             await handle_delivery(
-                CREATE, CONTENT_TYPE, event_body(number), client=client
+                CREATE, IBS_CONTENT_TYPE, event_body(number), client=client
             )
 
             ((scopes, kwargs),) = reconciliations.calls

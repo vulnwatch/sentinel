@@ -35,7 +35,7 @@ import gc
 import ipaddress
 import socket
 import ssl
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -65,6 +65,7 @@ from app.services.ibs_event_decoding import (
     PACKAGE_COMMIT_ROUTING_KEY,
     DeliveryOutcome,
     DeliveryResult,
+    bound_routing_keys,
 )
 from tests.support.amqp_server import (
     WAIT_SECONDS,
@@ -128,15 +129,22 @@ class Client:
     sink: Sink = field(default_factory=Sink)
     epochs: list[Epoch] = field(default_factory=list)
 
-    async def connect(self) -> _AioPikaEpoch:
+    async def connect(self, routing_keys: Sequence[str] | None = None) -> _AioPikaEpoch:
         async with asyncio.timeout(WAIT_SECONDS):
-            epoch = await connect_amqp(self.broker.url, _tls_context(), self.sink)
+            if routing_keys is None:
+                epoch = await connect_amqp(self.broker.url, _tls_context(), self.sink)
+            else:
+                epoch = await connect_amqp(
+                    self.broker.url, _tls_context(), self.sink, routing_keys
+                )
         self.epochs.append(epoch)
         assert isinstance(epoch, _AioPikaEpoch)
         return epoch
 
-    async def connected(self) -> tuple[_AioPikaEpoch, ServerConnection]:
-        epoch = await self.connect()
+    async def connected(
+        self, routing_keys: Sequence[str] | None = None
+    ) -> tuple[_AioPikaEpoch, ServerConnection]:
+        epoch = await self.connect(routing_keys)
         return epoch, await self.broker.connection()
 
 
@@ -274,6 +282,35 @@ class TestTopology:
             assert bind.exchange == "pubsub"
             assert bind.nowait is False
             assert bind.arguments == {}
+
+    async def test_queue_is_bound_to_the_thirteen_keys_of_both_families(
+        self, client: Client
+    ) -> None:
+        """With `SUSE_GIT_TOKEN`, the consumer passes both families."""
+        _, server = await client.connected(bound_routing_keys(pull_request_events=True))
+
+        binds = server.methods(commands.Queue.Bind)
+        assert [bind.routing_key for bind in binds] == [
+            "suse.obs.package.commit",
+            "suse.obs.request.create",
+            "suse.obs.request.state_change",
+            "suse.src.pool.pull_request.opened",
+            "suse.src.pool.pull_request.edited",
+            "suse.src.pool.pull_request.reopened",
+            "suse.src.pool.pull_request.closed",
+            "suse.src.pool.pull_request_sync",
+            "suse.src.products.pull_request.opened",
+            "suse.src.products.pull_request.edited",
+            "suse.src.products.pull_request.reopened",
+            "suse.src.products.pull_request.closed",
+            "suse.src.products.pull_request_sync",
+        ]
+        for bind in binds:
+            assert bind.queue == server.queue_name
+            assert bind.exchange == "pubsub"
+            assert bind.arguments == {}
+            assert "*" not in bind.routing_key
+            assert "#" not in bind.routing_key
 
     async def test_consumer_reads_the_server_named_queue_with_manual_ack(
         self, client: Client
@@ -802,6 +839,7 @@ async def test_consumer_acks_reconnects_after_broker_cancel_and_shuts_down(
         body: bytes,
         *,
         client: Any,
+        pull_requests: Any,
     ) -> DeliveryResult:
         handled.append((routing_key, content_type, body))
         return DeliveryResult(DeliveryOutcome.PROCESSED)
@@ -811,11 +849,14 @@ async def test_consumer_acks_reconnects_after_broker_cancel_and_shuts_down(
     urls: list[str] = []
 
     def connect(
-        url: str, ssl_context: ssl.SSLContext, sink: DeliverySink
+        url: str,
+        ssl_context: ssl.SSLContext,
+        sink: DeliverySink,
+        routing_keys: Sequence[str],
     ) -> Awaitable[Epoch]:
         # Settings accept only amqps://; the fake broker speaks plain TCP.
         urls.append(url)
-        return connect_amqp(broker.url, ssl_context, sink)
+        return connect_amqp(broker.url, ssl_context, sink, routing_keys)
 
     async def dispose() -> None:
         return None

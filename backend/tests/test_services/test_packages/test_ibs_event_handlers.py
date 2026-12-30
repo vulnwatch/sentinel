@@ -54,9 +54,10 @@ from app.models.track_release_checkpoint import TrackReleaseCheckpoint
 from app.services import package_service, task_publication
 from app.services.ibs_client import IBSClient, IBSRequestDetail
 from app.services.ibs_event_decoding import (
-    BOUND_ROUTING_KEYS,
-    CONTENT_TYPE,
+    IBS_CONTENT_TYPE,
+    IBS_ROUTING_KEYS,
     PACKAGE_COMMIT_ROUTING_KEY,
+    PULL_REQUEST_ROUTING_KEYS,
     REQUEST_CREATE_ROUTING_KEY,
     REQUEST_STATE_CHANGE_ROUTING_KEY,
     DeliveryOutcome,
@@ -216,7 +217,7 @@ class TestParsePackageCommit:
 
     def test_project_is_checked_before_package(self) -> None:
         event = decode_delivery(
-            PACKAGE_COMMIT_ROUTING_KEY, CONTENT_TYPE, b'{"project":"","package":1}'
+            PACKAGE_COMMIT_ROUTING_KEY, IBS_CONTENT_TYPE, b'{"project":"","package":1}'
         )
 
         with pytest.raises(MalformedDeliveryError) as raised:
@@ -398,16 +399,21 @@ class TestRequestIdentities:
 
 @pytest.mark.unit
 class TestDispatch:
-    def test_every_bound_routing_key_has_one_handler(self) -> None:
-        assert set(HANDLERS) == set(BOUND_ROUTING_KEYS)
+    def test_every_ibs_routing_key_has_one_handler(self) -> None:
+        assert set(HANDLERS) == set(IBS_ROUTING_KEYS)
 
     def test_every_bound_routing_key_has_one_failure_category(self) -> None:
-        assert FAILURE_CATEGORIES == {
+        assert {
             PACKAGE_COMMIT_ROUTING_KEY: _PACKAGE_FAILED,
             REQUEST_CREATE_ROUTING_KEY: _REQUEST_FAILED,
             REQUEST_STATE_CHANGE_ROUTING_KEY: _REQUEST_FAILED,
-        }
-        assert set(FAILURE_CATEGORIES) == set(BOUND_ROUTING_KEYS)
+        } | dict.fromkeys(
+            PULL_REQUEST_ROUTING_KEYS,
+            IBSConsumerErrorCategory.GIT_RECONCILIATION_FAILED,
+        ) == FAILURE_CATEGORIES
+        assert set(FAILURE_CATEGORIES) == set(IBS_ROUTING_KEYS) | set(
+            PULL_REQUEST_ROUTING_KEYS
+        )
 
     @pytest.mark.parametrize("routing_key", [None, "suse.obs.metrics"])
     async def test_unbound_routing_key_is_malformed_before_decoding(
@@ -419,7 +425,10 @@ class TestDispatch:
         monkeypatch.setattr(ibs_event_handlers, "decode_delivery", no_decoding)
 
         result = await handle_delivery(
-            routing_key, CONTENT_TYPE, _commit_body(), client=cast(IBSClient, object())
+            routing_key,
+            IBS_CONTENT_TYPE,
+            _commit_body(),
+            client=cast(IBSClient, object()),
         )
 
         assert result == DeliveryResult(
@@ -436,7 +445,7 @@ class TestDispatch:
 
         result = await handle_delivery(
             PACKAGE_COMMIT_ROUTING_KEY,
-            CONTENT_TYPE,
+            IBS_CONTENT_TYPE,
             _commit_body(),
             client=cast(IBSClient, object()),
         )
@@ -478,7 +487,7 @@ class TestDispatch:
 
         result = await handle_delivery(
             PACKAGE_COMMIT_ROUTING_KEY,
-            CONTENT_TYPE,
+            IBS_CONTENT_TYPE,
             _commit_body(),
             client=cast(IBSClient, object()),
         )
@@ -500,7 +509,7 @@ class TestDispatch:
 
         result = await handle_delivery(
             routing_key,
-            CONTENT_TYPE,
+            IBS_CONTENT_TYPE,
             b'{"number":400001}',
             client=cast(IBSClient, object()),
         )
@@ -527,7 +536,7 @@ class TestDispatch:
         with pytest.raises(type(error)):
             await handle_delivery(
                 PACKAGE_COMMIT_ROUTING_KEY,
-                CONTENT_TYPE,
+                IBS_CONTENT_TYPE,
                 _commit_body(),
                 client=cast(IBSClient, object()),
             )
@@ -576,7 +585,7 @@ async def world(
 async def _handle(ibs: FakeIBS, body: bytes) -> DeliveryResult:
     async with ibs.client() as client:
         return await handle_delivery(
-            PACKAGE_COMMIT_ROUTING_KEY, CONTENT_TYPE, body, client=client
+            PACKAGE_COMMIT_ROUTING_KEY, IBS_CONTENT_TYPE, body, client=client
         )
 
 
@@ -809,7 +818,10 @@ class TestReconciliation:
 
         async with ibs.client() as client:
             result = await handle_delivery(
-                PACKAGE_COMMIT_ROUTING_KEY, CONTENT_TYPE, _commit_body(), client=client
+                PACKAGE_COMMIT_ROUTING_KEY,
+                IBS_CONTENT_TYPE,
+                _commit_body(),
+                client=client,
             )
 
             ((candidates, kwargs),) = calls
@@ -825,7 +837,10 @@ class TestReconciliation:
 
         async with ibs.client(configured=False) as client:
             result = await handle_delivery(
-                PACKAGE_COMMIT_ROUTING_KEY, CONTENT_TYPE, _commit_body(), client=client
+                PACKAGE_COMMIT_ROUTING_KEY,
+                IBS_CONTENT_TYPE,
+                _commit_body(),
+                client=client,
             )
 
         assert result.outcome is DeliveryOutcome.FAILED

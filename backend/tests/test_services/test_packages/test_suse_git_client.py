@@ -3,7 +3,10 @@
 docs/features/packages/git-track-release-detection.md: External Contract
 (values, lists, search, HTTP 404, invalid responses), Security and Privacy,
 and Testing Requirements 7 (lists), 14 (the token), and 17 (no personal
-data or token in errors); docs/conventions.md (External String
+data or token in errors); the named repositories of the `PR:` lines of a
+pull request event (RabbitMQ Pull Request Acceleration;
+docs/features/integrations/ibs-rabbitmq-integration.md, Pull Request
+Events); docs/conventions.md (External String
 Admissibility, External JSON Decoding).
 """
 
@@ -28,6 +31,7 @@ from app.services.packages.suse_git_client import (
     SuseGitNotFoundError,
     SuseGitUnauthorizedError,
     is_object_id,
+    named_pull_request_repositories,
 )
 from tests.support.inadmissible import INADMISSIBLE_CHARACTERS, json_bytes
 from tests.support.json_decoding import (
@@ -1208,6 +1212,84 @@ class TestSearch:
             package_number=12,
         )
         assert error.category == "invalid_response"
+
+
+@pytest.mark.unit
+class TestNamedRepositories:
+    """The repositories of the `PR:` lines of a pull request body, which
+    the event path consumes; the grammar is the one of the search."""
+
+    def test_each_pr_line_names_its_repository_in_order(self) -> None:
+        body = (
+            "Fictional update.\n\nPR: pool/example-package!27\n"
+            "PR: pool/example-library!3"
+        )
+
+        assert named_pull_request_repositories(body) == (
+            GitRepository("pool", "example-package"),
+            GitRepository("pool", "example-library"),
+        )
+
+    def test_surrounding_whitespace_and_crlf_line_ends_are_accepted(self) -> None:
+        body = "first line\r\n  PR: pool/example-package!27\t \r\nlast"
+
+        assert named_pull_request_repositories(body) == (
+            GitRepository("pool", "example-package"),
+        )
+
+    def test_repeated_repository_is_named_once_in_its_first_letter_case(
+        self,
+    ) -> None:
+        body = "PR: pool/Example-Package!1\nPR: pool/example-package!2"
+
+        assert named_pull_request_repositories(body) == (
+            GitRepository("pool", "Example-Package"),
+        )
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Fixes: PR: pool/example-package!27",
+            "PR:pool/example-package!27",
+            "PR:  pool/example-package!27",
+            "pr: pool/example-package!27",
+            "PR: pool/example-package!027",
+            "PR: pool/example-package!0",
+            "PR: pool/example-package!",
+            "PR: pool/example-package!27 trailing",
+            "PR: pool/example-package#27",
+        ],
+    )
+    def test_line_that_is_not_exactly_a_pr_line_names_nothing(self, line: str) -> None:
+        assert named_pull_request_repositories(line) == ()
+
+    @pytest.mark.parametrize(
+        "repository",
+        [
+            "example-package",
+            "pool/sub/example-package",
+            "/example-package",
+            "pool/",
+            "pool/..",
+            "./example-package",
+            "pool/example package",
+            "pool/exämple",
+            "pool/example\x00package",
+            "pool/example\ud800package",
+            f"pool/{'a' * 251}",
+        ],
+    )
+    def test_pr_line_with_an_invalid_repository_is_ignored(
+        self, repository: str
+    ) -> None:
+        body = f"PR: {repository}!27\nPR: pool/example-package!27"
+
+        assert named_pull_request_repositories(body) == (
+            GitRepository("pool", "example-package"),
+        )
+
+    def test_empty_body_names_nothing(self) -> None:
+        assert named_pull_request_repositories("") == ()
 
 
 @pytest.mark.unit

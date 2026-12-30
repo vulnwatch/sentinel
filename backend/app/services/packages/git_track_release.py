@@ -2,9 +2,10 @@
 
 Implements docs/features/packages/git-track-release-detection.md (Scope;
 Sources of a Track; Evidence; Derivation; Shared Reconciliation; Trusted
-Observation Application; Error Handling; Metrics; Structured Logs) for the
-periodic fetcher and the per-Ticket catch-up of `detect_git_track_releases`,
-and for the example dataset loader:
+Observation Application; RabbitMQ Pull Request Acceleration; Error
+Handling; Metrics; Structured Logs) for the periodic fetcher and the
+per-Ticket catch-up of `detect_git_track_releases`, for the pull request
+events of the IBS RabbitMQ consumer, and for the example dataset loader:
 
 - `select_git_track_ids()` is the read-only selection of the tracks in
   Scope: Git tracks of active Tickets with a CVE that are not settled.
@@ -17,6 +18,12 @@ and for the example dataset loader:
   outside every transaction, then applies each complete observation in one
   transaction of its own (`_apply_locally()`). No request, wait, or
   publication occurs while the Ticket row lock is held.
+- `select_pull_request_event_tracks()` is the read-only selection of a
+  RabbitMQ pull request event: the tracks in Scope of a stored row of the
+  pull request, of a package that the event repository matches, or of a
+  package that a named repository matches; a candidate of the last two
+  conditions is kept only when a source's SMELT location has the event
+  base branch. It makes no request to `src.suse.de`.
 - `apply_git_track_observation()` applies one complete observation that
   its only caller, the example dataset loader, supplies, in that caller's
   transaction and without a network request.
@@ -48,7 +55,7 @@ from typing import Final, Literal
 import httpx
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
@@ -1083,7 +1090,7 @@ class _Run:
 
     reads: _Reads
     session_factory: async_sessionmaker[AsyncSession]
-    fetcher_name: str
+    fetcher_name: str | None
     hook: GitTrackReleaseOutcomeHook | None
     unauthorized: UnauthorizedPolicy
     outcomes: list[GitTrackReleaseOutcome] = field(default_factory=list)
@@ -1227,6 +1234,8 @@ class _Run:
         self, snapshot: GitTrackSnapshot, category: str, http_status: int | None
     ) -> None:
         fields: dict[str, object] = {}
+        if self.fetcher_name is not None:
+            fields["fetcher_name"] = self.fetcher_name
         if category == HTTP_STATUS_CATEGORY and http_status is not None:
             fields["http_status"] = http_status
         logger.warning(
@@ -1236,7 +1245,6 @@ class _Run:
             package_name=snapshot.package_name,
             codestream=snapshot.reference,
             reason_category=category,
-            fetcher_name=self.fetcher_name,
             **fields,
         )
 
@@ -1264,7 +1272,7 @@ async def reconcile_git_track_releases(
     *,
     http_client: httpx.AsyncClient,
     token: str,
-    fetcher_name: str,
+    fetcher_name: str | None = None,
     request_delay: float = 0.0,
     on_outcome: GitTrackReleaseOutcomeHook | None = None,
     unauthorized: UnauthorizedPolicy = "raise",
@@ -1280,7 +1288,8 @@ async def reconcile_git_track_releases(
     Q1: `track_ids` is any set of tracks; Scope is applied to them.
     `http_client` is the caller's shared HTTP client, used for SMELT and
     `src.suse.de`; `token` is the non-empty `SUSE_GIT_TOKEN`;
-    `fetcher_name` identifies the caller in failure logs; `request_delay`
+    `fetcher_name` identifies the caller in failure logs (`None` on the
+    event path, which logs none); `request_delay`
     separates every two consecutive requests through one `RequestSpacer`;
     `on_outcome` receives each result once, after its commit or rollback;
     `unauthorized` selects the HTTP 401 policy; `ticket_id` is logged in
@@ -1339,6 +1348,113 @@ async def reconcile_git_track_releases(
     context = {} if ticket_id is None else {"ticket_id": str(ticket_id)}
     logger.info(RUN_COMPLETED_EVENT, selected=len(snapshots), **totals, **context)
     return outcomes
+
+
+# ---------------------------------------------------------------------------
+# Pull request event selection (RabbitMQ Pull Request Acceleration)
+# ---------------------------------------------------------------------------
+
+
+def _package_repository_name() -> ColumnElement[str]:
+    """The package name as `src.suse.de` names its repository, in lower
+    case: every `+` replaced by `_` (Package Location)."""
+    return func.lower(func.replace(TicketPackage.package_name, "+", "_"))
+
+
+async def select_pull_request_event_tracks(
+    http_client: httpx.AsyncClient,
+    *,
+    repository: GitRepository,
+    number: int,
+    base_branch: str,
+    named: Collection[GitRepository],
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> list[uuid.UUID]:
+    """The tracks that one pull request event selects, in ascending order.
+
+    Category B workflow: one read-only transaction (no lock, write, or
+    commit), closed before the first request, then anonymous SMELT lookups
+    only (git-track-release-detection.md, RabbitMQ Pull Request
+    Acceleration, Selection).
+
+    Q1: `repository` and `number` identify the pull request of the event,
+    `base_branch` is its base branch, compared exactly, and `named` holds
+    the named repositories of its `PR:` lines; `http_client` is the
+    consumer's shared HTTP client; `session_factory` opens the session
+    (the application factory when `None`).
+
+    Q3: selects the tracks in Scope that satisfy at least one condition:
+    (1) a stored row has the event repository, without regard to letter
+    case, and its number; (2) the event repository matches the package;
+    (3) a named repository matches the package. A repository matches a
+    package when its name equals the package name with every `+` replaced
+    by `_`, without regard to letter case. A track of condition 1 is kept
+    whatever the base branch. For the other candidates, the location of
+    every source is read from SMELT once per codestream, only when
+    candidates exist; a candidate is kept when a source has an accepted
+    location whose branch equals `base_branch` and, when only condition 3
+    selected it, whose repository equals the event repository without
+    regard to letter case. A source without a location keeps no
+    candidate. No request is sent to `src.suse.de`.
+
+    Q6: database exceptions and `CodestreamLookupError` propagate; a failed
+    lookup fails the whole selection, also for the tracks of condition 1.
+    """
+    factory = session_factory or async_session_factory
+    stored = exists().where(
+        GitTrackPullRequest.ticket_package_track_id == TicketPackageTrack.id,
+        func.lower(GitTrackPullRequest.repository) == repository.full_name.lower(),
+        GitTrackPullRequest.number == number,
+    )
+    by_package = _package_repository_name() == repository.name.lower()
+    named_names = sorted({item.name.lower() for item in named})
+    by_named = _package_repository_name().in_(named_names) if named_names else false()
+    async with factory() as db:
+        rows = (
+            await db.execute(
+                select(
+                    TicketPackageTrack.id,
+                    stored.label("stored"),
+                    by_package.label("by_package"),
+                )
+                .select_from(TicketPackageTrack)
+                .join(
+                    TicketPackage,
+                    TicketPackage.id == TicketPackageTrack.ticket_package_id,
+                )
+                .join(Ticket, Ticket.id == TicketPackage.ticket_id)
+                .where(_scope_condition(), or_(stored, by_package, by_named))
+                .order_by(TicketPackageTrack.id)
+            )
+        ).all()
+        selected = {track_id for track_id, is_stored, _ in rows if is_stored}
+        candidates = {
+            track_id: bool(package_match)
+            for track_id, is_stored, package_match in rows
+            if not is_stored
+        }
+        snapshots = await load_git_track_snapshots(db, candidates) if candidates else []
+        await db.rollback()
+
+    if snapshots:
+        locations: dict[str, CodestreamLocation | None] = {}
+        for reference in sorted({ref for item in snapshots for ref in item.sources}):
+            found = await fetch_codestream_location(
+                http_client, codestream_name=reference
+            )
+            locations[reference] = (
+                found if isinstance(found, CodestreamLocation) else None
+            )
+        for snapshot in snapshots:
+            package_match = candidates[snapshot.track_id]
+            if any(
+                (location := locations[reference]) is not None
+                and location.branch == base_branch
+                and (package_match or location.repository.same_as(repository))
+                for reference in snapshot.sources
+            ):
+                selected.add(snapshot.track_id)
+    return sorted(selected)
 
 
 # ---------------------------------------------------------------------------
