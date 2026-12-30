@@ -226,18 +226,24 @@ class ProductServer:
         updateinfo: bytes | None = None,
         primary: bytes | None = None,
         gzip: bool = False,
+        timestamp: int | None = None,
     ) -> ProductRepository:
         """Serve `repo_name` with the given decompressed documents (zstd
-        with `sha512` unless `gzip`); a `None` document has no entry."""
+        with `sha512` unless `gzip`); a `None` document has no entry.
+        `timestamp`, when given, is the repomd `timestamp` of both entries,
+        for captures issued after the default one."""
+        stamp: dict[str, Any] = {} if timestamp is None else {"timestamp": timestamp}
 
         def item(document: bytes | None, data_type: str) -> Artifact | None:
             if document is None:
                 return None
             if gzip:
                 return artifact(
-                    document, location=f"repodata/{data_type}-{uuid.uuid4().hex}.xml.gz"
+                    document,
+                    location=f"repodata/{data_type}-{uuid.uuid4().hex}.xml.gz",
+                    **stamp,
                 )
-            return zstd_artifact(document, data_type=data_type)
+            return zstd_artifact(document, data_type=data_type, **stamp)
 
         repo = ProductRepository(
             updateinfo=item(updateinfo, "updateinfo"),

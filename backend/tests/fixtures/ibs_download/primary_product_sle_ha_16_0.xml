@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="2">
+<package type="rpm">
+  <name>cluster-md-kmp-default</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="6.12.0" rel="160000.41.1" />
+  <checksum type="sha512" pkgid="YES">760ad7702c197c661beb076043f635dfe1a95eb1681113eaf866024f040cc13f31b4fe41b78227af92ce63d53ee05b7a7dfb4b13f83e6613925a2ed49fc030c0</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1794237652" build="1793709854" />
+  <size package="6753921" installed="28007" archive="28980" />
+  <location href="x86_64/cluster-md-kmp-default-6.12.0-160000.41.1.x86_64.rpm" />
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Kernel</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>kernel-default-6.12.0-160000.41.1.nosrc.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="6725125" />
+    <rpm:provides>
+      <rpm:entry name="cluster-md-kmp" flags="EQ" epoch="0" ver="6.12.0" rel="160000.41" />
+      <rpm:entry name="cluster-md-kmp-default" flags="EQ" epoch="0" ver="6.12.0" rel="160000.41.1" />
+      </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" />
+      <rpm:entry name="/bin/sh" pre="1" />
+      </rpm:requires>
+    <rpm:enhances>
+      <rpm:entry name="kernel-default" />
+    </rpm:enhances>
+    <rpm:supplements>
+      <rpm:entry name="packageand(kernel-default:cluster-md-kmp-default)" />
+    </rpm:supplements>
+  </format>
+</package>
+
+<package type="rpm">
+  <name>dlm-kmp-default</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="6.12.0" rel="160000.41.1" />
+  <checksum type="sha512" pkgid="YES">72dc625f8150e49e34e85bd9e605ac4afb4565e3ce49baa7146e091d174bedabb42bc5dec9d4a40579ca9bacd40fe11d244d66a12322bb05e580a46c0fd6a39c</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1794237652" build="1793709854" />
+  <size package="6932477" installed="205701" archive="206656" />
+  <location href="x86_64/dlm-kmp-default-6.12.0-160000.41.1.x86_64.rpm" />
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>System/Kernel</rpm:group>
+    <rpm:buildhost>reproducible</rpm:buildhost>
+    <rpm:sourcerpm>kernel-default-6.12.0-160000.41.1.nosrc.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="6725265" />
+    <rpm:provides>
+      <rpm:entry name="dlm-kmp" flags="EQ" epoch="0" ver="6.12.0" rel="160000.41" />
+      <rpm:entry name="dlm-kmp-default" flags="EQ" epoch="0" ver="6.12.0" rel="160000.41.1" />
+      </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" />
+      <rpm:entry name="/bin/sh" pre="1" />
+      </rpm:requires>
+    <rpm:enhances>
+      <rpm:entry name="kernel-default" />
+    </rpm:enhances>
+    <rpm:supplements>
+      <rpm:entry name="packageand(kernel-default:dlm-kmp-default)" />
+    </rpm:supplements>
+  </format>
+</package>
+
+</metadata>

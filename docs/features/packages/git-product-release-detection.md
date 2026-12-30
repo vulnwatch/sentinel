@@ -257,8 +257,11 @@ the repositories of each Product with an occurrence that reaches step 2. On
 compressed, and a primary at most 7.9 MB compressed and 292 MB open
 (`../integrations/product-repository-downloads.md`, External Contract
 Verification Status). The primary is parsed incrementally and only its shipped
-files are kept. An occurrence that records evidence leaves the scope; one that
-completes without evidence is examined again on every run.
+files are kept. Of a sibling advisory without a source entry of a selected
+package, only its ID, issued time, and source entries are kept: on 2026-12-30
+about 13 MiB for the 83 `updateinfo` documents of these Products. An
+occurrence that records evidence leaves the scope; one that completes without
+evidence is examined again on every run.
 
 ## Accepted Limitations
 
@@ -738,6 +741,11 @@ security track advisory names, per Product:
   track advisory gave evidence to at least 62 more pairs through builds of
   other packages of the same updates; and comparing the version and release
   across issued times matched different kernel builds that share a release.
+- **Fixtures.** Sanitized captures of the advisories of two kernel updates in
+  SUSE Linux Micro 6.1 and its Extras, of one in SUSE Linux Enterprise Server
+  16.0 and High Availability Extension 16.0, and of the flavor builds that the
+  `primary` of Extras 6.1 and of High Availability Extension 16.0 ship, are
+  retained as contract fixtures.
 
 An end-to-end run on 2026-12-30, against a throwaway database with the real
 Product catalog and read-only toward every external source, covered at least

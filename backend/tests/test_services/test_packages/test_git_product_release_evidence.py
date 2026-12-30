@@ -3,11 +3,12 @@
 
 Contract under test: docs/features/packages/git-product-release-detection.md
 (Advisory Evidence: Advisory Validation and Advisory Traversal; Shipped
-Build Evidence: Track Advisories and Decision; Testing Requirements 4 and
-5). The examinations are a fake that serves parsed snapshots and shipped
-files per repository, or a failure, and records each request in order, so
-the tests prove which examinations a decision performs; no test reaches
-the network or a database.
+Build Evidence: Track Advisories, including the builds of the flavors of
+a package, and Decision; Testing Requirements 4 and 5). The examinations
+are a fake that serves parsed snapshots and shipped files per repository,
+or a failure, and records each request in order, so the tests prove which
+examinations a decision performs; no test reaches the network or a
+database.
 """
 
 from __future__ import annotations
@@ -65,7 +66,14 @@ _BCI_CPE: Final = "cpe:/o:example:fles-bci:16.0"
 
 
 def _snapshot(*advisories: str) -> UpdateinfoResult:
-    parser = UpdateinfoParser(metadata_timestamp=2_000_000_000, types=None)
+    """A complete examination parsed as the detector parses it: every
+    `type`, the advisories of `PACKAGE`, and the builds of the others."""
+    parser = UpdateinfoParser(
+        metadata_timestamp=2_000_000_000,
+        types=None,
+        package_filter=(PACKAGE,),
+        retain_builds=True,
+    )
     parser.feed(updates(*advisories))
     return UpdateinfoResult(parser.close())
 
@@ -560,3 +568,225 @@ class TestFixTimeAndQualifyingBuilds:
         )
 
         assert await _shipped(examinations) == ShippedBuildEvidence(BCI, "SUSE-FLES-9")
+
+
+_FLAVOR: Final = "example-flavor"
+_SIDE_FLAVOR: Final = "example-flavor-extra"
+
+
+def _update(
+    advisory_id: str,
+    *sources: tuple[str, str],
+    cves: tuple[str, ...] = (_CVE,),
+    issued: int = ISSUED,
+) -> str:
+    """A stable security advisory with one source entry per `(name,
+    release)` of `sources`, all of version 1.0."""
+    return advisory(
+        advisory_id,
+        cves=cves,
+        issued=str(issued),
+        packages=[
+            *(source_package(name, release=release) for name, release in sources),
+            binary_package(f"{sources[0][0]}-tools"),
+        ],
+    )
+
+
+class TestFlavorBuilds:
+    """The builds of a track advisory include the entries of the flavors
+    of the package: the same version and release, in the track advisory or
+    in another sibling advisory with its issued time (Track Advisories,
+    Testing Requirement 5)."""
+
+    async def test_flavor_build_listed_in_the_track_advisory(self) -> None:
+        """SLE HA: the Server advisory lists the package and its flavor;
+        the Product ships only the flavor."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-1",
+                        (PACKAGE, "160000.1.1"),
+                        (_FLAVOR, "160000.1.1"),
+                    )
+                ),
+                BCI: _snapshot(_update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1"))),
+            },
+            {BCI: _ships(build(_FLAVOR))},
+        )
+
+        assert await _shipped(examinations) == ShippedBuildEvidence(BCI, "SUSE-FLES-1")
+
+    async def test_flavor_build_listed_only_by_a_sibling_advisory_of_its_time(
+        self,
+    ) -> None:
+        """SL Micro Extras 6.1: only its own advisory, with the issued time
+        of the track advisory, lists the flavor; it is the context."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
+                BCI: _snapshot(
+                    _update(
+                        "SUSE-FLES-B-1",
+                        (_FLAVOR, "160000.1.1"),
+                        (_SIDE_FLAVOR, "160000.1.1"),
+                    )
+                ),
+            },
+            {BCI: _ships(build(_SIDE_FLAVOR))},
+        )
+
+        assert await _shipped(examinations) == ShippedBuildEvidence(
+            BCI, "SUSE-FLES-B-1"
+        )
+
+    async def test_non_security_sibling_advisory_of_the_time_lists_a_build(
+        self,
+    ) -> None:
+        flavor_only = recommended(
+            "SUSE-FLES-B-1", package=_FLAVOR, release="160000.1.1", issued=ISSUED
+        )
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
+                BCI: _snapshot(flavor_only),
+            },
+            {BCI: _ships(build(_FLAVOR))},
+        )
+
+        assert await _shipped(examinations) == ShippedBuildEvidence(
+            BCI, "SUSE-FLES-B-1"
+        )
+
+    @pytest.mark.parametrize(
+        ("flavor_update", "shipped"),
+        [
+            pytest.param(
+                _update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1"), issued=ISSUED + 1),
+                build(_FLAVOR),
+                id="same-release-other-issued-time",
+            ),
+            pytest.param(
+                _update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1.160000.2.29")),
+                build(_FLAVOR, "160000.1.1.160000.2.29"),
+                id="same-issued-time-other-release",
+            ),
+            pytest.param(
+                advisory(
+                    "SUSE-FLES-B-1",
+                    cves=[_CVE],
+                    issued=str(ISSUED),
+                    packages=[
+                        source_package(_FLAVOR, version="2.0", release="160000.1.1")
+                    ],
+                ),
+                f"{_FLAVOR}-2.0-160000.1.1.src.rpm",
+                id="same-issued-time-other-version",
+            ),
+        ],
+    )
+    async def test_entry_without_the_time_and_release_does_not_qualify(
+        self, flavor_update: str, shipped: str
+    ) -> None:
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
+                BCI: _snapshot(flavor_update),
+            },
+            {BCI: _ships(shipped)},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+
+    async def test_flavor_of_a_track_advisory_before_the_fix_time(self) -> None:
+        """The flavor build of an earlier update, which does not name the
+        CVE, does not qualify; the flavor build of the fix does."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-0",
+                        (PACKAGE, "160000.0.1"),
+                        cves=(_OTHER_CVE,),
+                        issued=ISSUED - _DAY,
+                    ),
+                    _update("SUSE-FLES-1", (PACKAGE, "160000.1.1")),
+                ),
+                BCI: _snapshot(
+                    _update(
+                        "SUSE-FLES-B-0",
+                        (_FLAVOR, "160000.0.1"),
+                        cves=(_OTHER_CVE,),
+                        issued=ISSUED - _DAY,
+                    ),
+                    _update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1")),
+                ),
+            },
+            {BCI: _ships(build(_FLAVOR, "160000.0.1"))},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+
+        examinations.primary_results[BCI] = _ships(
+            build(_FLAVOR, "160000.0.1"), build(_FLAVOR, "160000.1.1")
+        )
+        assert await _shipped(examinations) == ShippedBuildEvidence(
+            BCI, "SUSE-FLES-B-1"
+        )
+
+    async def test_later_update_of_another_package_at_the_same_time(self) -> None:
+        """A sibling advisory with the issued time of a track advisory but
+        of an unrelated package and release is not a build; one with the
+        package's release is (Builds of one version and release)."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
+                MICRO: _snapshot(
+                    _update("SUSE-FLES-M-1", ("example-other", "160000.7.1"))
+                ),
+            },
+            {BCI: _ships(build("example-other", "160000.7.1"))},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+
+    async def test_context_tiebreak_among_advisories_listing_the_build(
+        self,
+    ) -> None:
+        """The same flavor build, listed by two sibling advisories of one
+        time: the lexically smallest ID is the context."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-Z", (PACKAGE, "160000.1.1"))),
+                MICRO: _snapshot(_update("SUSE-FLES-M", (_FLAVOR, "160000.1.1"))),
+                BCI: _snapshot(_update("SUSE-FLES-B", (_FLAVOR, "160000.1.1"))),
+            },
+            {BCI: _ships(build(_FLAVOR))},
+        )
+
+        assert await _shipped(examinations) == ShippedBuildEvidence(BCI, "SUSE-FLES-B")
+
+    async def test_failed_sibling_that_holds_the_only_flavor_advisory_fails(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
+                BCI: _FAILED,
+            },
+            {BCI: _ships(build(_FLAVOR))},
+        )
+
+        assert await _shipped(examinations) == EvidenceFailure(
+            BCI, "updateinfo", "http_status", 503
+        )
+
+    async def test_flavor_listing_is_no_advisory_evidence(self) -> None:
+        """The Product's own advisory names the CVE under the flavor's
+        name only: no advisory evidence, so the shipped build decides."""
+        examinations = FakeExaminations(
+            {BCI: _snapshot(_update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1")))}
+        )
+
+        assert await _advisory(examinations, BCI) == NoEvidence()

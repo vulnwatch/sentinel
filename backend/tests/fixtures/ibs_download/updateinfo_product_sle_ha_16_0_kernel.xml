@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<updates>
+  <update from="maintenance@example.invalid" status="stable" type="security" version="1">
+    <id>SUSE-SLES-HA-16.0-2069</id>
+    <title>Fictional title of SUSE-SLES-HA-16.0-2069</title>
+    <severity>important</severity>
+    <release>SUSE SLFO 1.2</release>
+    <issued date="1794237940" />
+    <references>
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1215199" id="1215199" title="Fictional reference title" type="bugzilla" />
+      <reference href="https://bugzilla.suse.com/show_bug.cgi?id=1244337" id="1244337" title="Fictional reference title" type="bugzilla" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-74690" id="CVE-2026-74690" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-38237" id="CVE-2025-38237" title="Fictional reference title" type="cve" />
+      <reference href="http://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-38576" id="CVE-2025-38576" title="Fictional reference title" type="cve" />
+    </references>
+    <description>Fictional advisory description.</description>
+    <pkglist>
+      <collection>
+        <package name="cluster-md-kmp-default" epoch="0" version="6.12.0" release="160000.41.1" arch="x86_64" src="x86_64/cluster-md-kmp-default-6.12.0-160000.41.1.x86_64.rpm">
+          <filename>cluster-md-kmp-default-6.12.0-160000.41.1.x86_64.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="cluster-md-kmp-default-debuginfo" epoch="0" version="6.12.0" release="160000.41.1" arch="x86_64" src="x86_64/cluster-md-kmp-default-debuginfo-6.12.0-160000.41.1.x86_64.rpm">
+          <filename>cluster-md-kmp-default-debuginfo-6.12.0-160000.41.1.x86_64.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+        <package name="kernel-default" epoch="0" version="6.12.0" release="160000.41.1" arch="nosrc" src="nosrc/kernel-default-6.12.0-160000.41.1.nosrc.rpm">
+          <filename>kernel-default-6.12.0-160000.41.1.nosrc.rpm</filename>
+          <reboot_suggested>True</reboot_suggested>
+        </package>
+      </collection>
+    </pkglist>
+  </update>
+</updates>

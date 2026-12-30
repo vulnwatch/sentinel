@@ -14,7 +14,9 @@ and docs/features/integrations/product-repository-downloads.md:
   `update` and `package` element counts);
 
 and docs/features/packages/git-product-release-detection.md (Advisory
-Validation; Track Advisories: the stable advisories of any `type`).
+Validation; Track Advisories: the stable advisories of any `type`, and the
+builds of a track advisory, which need the version and release of every
+source entry of the sibling advisories with its issued time).
 
 The parser receives the decompressed document in chunks and keeps only
 compact validated advisories, never the document. A document-level
@@ -36,10 +38,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Final
+from typing import Final, NamedTuple
 
 from app.services.packages.ibs_repodata import (
     CANONICAL_UNSIGNED,
@@ -80,6 +82,17 @@ SECURITY_TYPE: Final = "security"
 STABLE_STATUS: Final = "stable"
 
 
+class SourceEntry(NamedTuple):
+    """One validated `src`/`nosrc` entry of an advisory: its source package
+    name, its exact `version` and `release` attribute values, and its
+    source RPM file name, for example `example-1.2.3-150400.3.7.1.src.rpm`."""
+
+    name: str
+    version: str
+    release: str
+    file_name: str
+
+
 @dataclass(frozen=True, slots=True)
 class ValidatedAdvisory:
     """One valid stable advisory of a considered `type`.
@@ -88,7 +101,8 @@ class ValidatedAdvisory:
     that the IBS detector considers); `cve_ids` are the `id` values of
     exact `type="cve"` references; `source_rpms` maps each validated
     `src`/`nosrc` package name to the source RPM file names of its
-    entries, for example `example-1.2.3-150400.3.7.1.src.rpm`.
+    entries, for example `example-1.2.3-150400.3.7.1.src.rpm`;
+    `source_entries` are the same entries with their version and release.
     """
 
     advisory_id: str
@@ -96,6 +110,7 @@ class ValidatedAdvisory:
     cve_ids: frozenset[str]
     source_rpms: Mapping[str, frozenset[str]]
     type: str = SECURITY_TYPE
+    source_entries: frozenset[SourceEntry] = frozenset()
 
     @property
     def is_security(self) -> bool:
@@ -107,12 +122,24 @@ class ValidatedAdvisory:
         return datetime.fromtimestamp(self.issued, UTC)
 
 
+@dataclass(frozen=True, slots=True)
+class AdvisoryBuilds:
+    """The builds of one valid considered advisory: its ID, its issued
+    time, and its validated source entries."""
+
+    advisory_id: str
+    issued: int
+    source_entries: frozenset[SourceEntry]
+
+
 class UpdateinfoSnapshot:
     """The validated advisories of one updateinfo document.
 
     `malformed_advisory_count` counts the distinct considered advisory IDs
     ignored as malformed (including IDs whose variants conflict) plus
-    considered advisories without a valid ID.
+    considered advisories without a valid ID. `builds` are the builds of
+    valid considered advisories that are not in `advisories`, retained by
+    `UpdateinfoParser(retain_builds=True)`; `builds_at()` serves both.
     """
 
     def __init__(
@@ -120,19 +147,29 @@ class UpdateinfoSnapshot:
         advisories: Collection[ValidatedAdvisory],
         *,
         malformed_advisory_count: int,
+        builds: Collection[AdvisoryBuilds] = (),
     ) -> None:
         self.advisories: tuple[ValidatedAdvisory, ...] = tuple(advisories)
         self.malformed_advisory_count = malformed_advisory_count
         by_cve: dict[str, list[ValidatedAdvisory]] = {}
         by_package: dict[str, list[ValidatedAdvisory]] = {}
+        by_issued: dict[int, list[AdvisoryBuilds]] = {}
         for advisory in self.advisories:
             if advisory.is_security:
                 for cve_id in advisory.cve_ids:
                     by_cve.setdefault(cve_id, []).append(advisory)
             for name in advisory.source_rpms:
                 by_package.setdefault(name, []).append(advisory)
+            by_issued.setdefault(advisory.issued, []).append(
+                AdvisoryBuilds(
+                    advisory.advisory_id, advisory.issued, advisory.source_entries
+                )
+            )
+        for other in builds:
+            by_issued.setdefault(other.issued, []).append(other)
         self._by_cve = by_cve
         self._by_package = by_package
+        self._by_issued = by_issued
 
     def matches(self, cve_id: str, package_name: str) -> list[ValidatedAdvisory]:
         """Every matching security advisory in selection order (Issued time).
@@ -154,6 +191,11 @@ class UpdateinfoSnapshot:
         """Every retained advisory, of any considered `type`, with a source
         entry named exactly `package_name`, in selection order."""
         return sorted(self._by_package.get(package_name, ()), key=_selection_order)
+
+    def builds_at(self, issued: int) -> tuple[AdvisoryBuilds, ...]:
+        """The builds of every retained advisory, with or without a source
+        entry of a filtered package, whose issued time is `issued`."""
+        return tuple(self._by_issued.get(issued, ()))
 
 
 def _selection_order(advisory: ValidatedAdvisory) -> tuple[int, str]:
@@ -202,6 +244,7 @@ class _Variants:
     considered: bool
     malformed: bool
     advisory: ValidatedAdvisory | None
+    builds: AdvisoryBuilds | None = None
     conflicting: bool = False
 
 
@@ -216,11 +259,15 @@ class _UpdateinfoHandler:
         cve_filter: frozenset[str] | None,
         package_filter: frozenset[str] | None,
         types: frozenset[str] | None,
+        retain_builds: bool,
+        interner: MutableMapping[str, str] | None,
     ) -> None:
         self._metadata_timestamp = metadata_timestamp
         self._cve_filter = cve_filter
         self._package_filter = package_filter
         self._types = types
+        self._retain_builds = retain_builds
+        self._interner = interner
         self._depth = 0
         self._update: _Update | None = None
         self._section: str | None = None
@@ -330,7 +377,7 @@ class _UpdateinfoHandler:
                 existing.considered = existing.considered or considered
             return
         advisory = (
-            _validate(update, advisory_id, self._metadata_timestamp)
+            _validate(update, advisory_id, self._metadata_timestamp, self._interner)
             if considered
             else None
         )
@@ -345,16 +392,27 @@ class _UpdateinfoHandler:
                 or not self._package_filter.isdisjoint(advisory.source_rpms)
             )
         )
+        builds = (
+            AdvisoryBuilds(
+                advisory.advisory_id, advisory.issued, advisory.source_entries
+            )
+            if advisory is not None and not relevant and self._retain_builds
+            else None
+        )
         self.variants[advisory_id] = _Variants(
             fingerprint=fingerprint,
             considered=considered,
             malformed=considered and advisory is None,
             advisory=advisory if relevant else None,
+            builds=builds,
         )
 
 
 def _validate(
-    update: _Update, advisory_id: str, metadata_timestamp: int
+    update: _Update,
+    advisory_id: str,
+    metadata_timestamp: int,
+    interner: MutableMapping[str, str] | None = None,
 ) -> ValidatedAdvisory | None:
     """The validated advisory of a considered `update`, or `None` if it
     is invalid."""
@@ -378,20 +436,24 @@ def _validate(
         if reference_type == "cve":
             cve_ids.add(reference_id)
     source_rpms: dict[str, set[str]] = {}
+    entries: set[SourceEntry] = set()
     for package in update.packages:
         if package[4] not in _SOURCE_ARCHITECTURES:
             continue
-        source = _source_rpm(package)
-        if source is None:
+        entry = _source_entry(package)
+        if entry is None:
             return None
-        name, file_name = source
-        source_rpms.setdefault(name, set()).add(file_name)
+        if interner is not None:
+            entry = SourceEntry(*(interner.setdefault(value, value) for value in entry))
+        source_rpms.setdefault(entry.name, set()).add(entry.file_name)
+        entries.add(entry)
     return ValidatedAdvisory(
         advisory_id=advisory_id,
         issued=issued,
         cve_ids=frozenset(cve_ids),
         source_rpms={name: frozenset(files) for name, files in source_rpms.items()},
         type=update.type,
+        source_entries=frozenset(entries),
     )
 
 
@@ -414,9 +476,9 @@ def _is_safe_identity(value: str) -> bool:
     )
 
 
-def _source_rpm(package: _PackageEntry) -> tuple[str, str] | None:
-    """The validated source name and source RPM file name of a `src`/`nosrc`
-    entry, or `None`."""
+def _source_entry(package: _PackageEntry) -> SourceEntry | None:
+    """The validated source entry of a `src`/`nosrc` package entry, or
+    `None`."""
     name, epoch, version, release, arch, src = package
     if not (name and epoch and version and release and arch and src):
         return None
@@ -429,7 +491,7 @@ def _source_rpm(package: _PackageEntry) -> tuple[str, str] | None:
     file_name = f"{name}-{version}-{release}.{arch}.rpm"
     if src != f"{arch}/{file_name}":
         return None
-    return name, file_name
+    return SourceEntry(name, version, release, file_name)
 
 
 class UpdateinfoParser:
@@ -442,7 +504,11 @@ class UpdateinfoParser:
     `type`. `cve_filter`, when given, limits the retained advisories to
     those referencing at least one of these CVEs, and `package_filter` to
     those with a source entry of one of these names; validation and the
-    malformed count are unaffected by both filters.
+    malformed count are unaffected by both filters. `retain_builds` also
+    keeps the builds (`AdvisoryBuilds`) of the valid considered advisories
+    that the filters exclude, without their references. `interner`, when
+    given, shares one string object per distinct source entry value across
+    the documents that use it.
     """
 
     def __init__(
@@ -452,6 +518,8 @@ class UpdateinfoParser:
         cve_filter: Collection[str] | None = None,
         package_filter: Collection[str] | None = None,
         types: Collection[str] | None = (SECURITY_TYPE,),
+        retain_builds: bool = False,
+        interner: MutableMapping[str, str] | None = None,
     ) -> None:
         self._handler = _UpdateinfoHandler(
             metadata_timestamp=metadata_timestamp,
@@ -460,6 +528,8 @@ class UpdateinfoParser:
                 frozenset(package_filter) if package_filter is not None else None
             ),
             types=frozenset(types) if types is not None else None,
+            retain_builds=retain_builds,
+            interner=interner,
         )
         self._parser = SafeXMLParser(self._handler, limits=UPDATEINFO_LIMITS)
 
@@ -478,6 +548,7 @@ class UpdateinfoParser:
             raise _document_error(exc) from None
         handler = self._handler
         advisories: list[ValidatedAdvisory] = []
+        builds: list[AdvisoryBuilds] = []
         malformed = handler.unidentified_malformed
         for variants in handler.variants.values():
             if variants.conflicting or variants.malformed:
@@ -485,7 +556,11 @@ class UpdateinfoParser:
                     malformed += 1
             elif variants.advisory is not None:
                 advisories.append(variants.advisory)
-        return UpdateinfoSnapshot(advisories, malformed_advisory_count=malformed)
+            elif variants.builds is not None:
+                builds.append(variants.builds)
+        return UpdateinfoSnapshot(
+            advisories, malformed_advisory_count=malformed, builds=builds
+        )
 
 
 def _document_error(exc: XMLSafetyError) -> RepositoryDataError:
