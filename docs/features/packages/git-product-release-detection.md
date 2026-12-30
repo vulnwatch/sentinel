@@ -755,8 +755,12 @@ changelogs names a CVE. Every Product occurrence below a fixed track received
 `advisory` or `shipped_build` evidence, except the cases of the Accepted
 Limitations Fix before the Product's first shipment and Products without an
 advisory of the fix, and the Products that ship the kernel only through its
-flavors, which that run preceded. One more Product had not yet published the
-fix. An update of several packages recorded `advisory`
+flavors, whose builds that run did not yet count. A repeated run of the
+kernel case on 2026-12-30, with the flavor builds, recorded `shipped_build`
+for SUSE Linux Enterprise High Availability Extension 16.0 and 16.1 and SUSE
+Linux Micro Extras 6.0, 6.1, and 6.2 below each of their tracks, and the
+Ticket reached `Resolved` without an exclusion or override of a Product. One
+more Product had not yet published the fix. An update of several packages recorded `advisory`
 evidence for a package whose own changelog does not name the CVE (Updates of
 several packages). A second run recorded nothing.
 
