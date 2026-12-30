@@ -435,8 +435,9 @@ identity** is:
 
 - the pull request: the repository `{owner}/{name}` and the number;
 - the base branch; and
-- the **named repositories**: the repositories of the package pull requests
-  that the body names on `PR: {repository}!{number}` lines.
+- the **named repositories**: the repositories of the `PR:` lines of the body
+  ([External Contract](#external-contract), Search) that the consumer
+  accepts.
 
 Nothing else of the event is used. In particular, its state, its merge
 fields, and its commits are never compared with stored state: the
@@ -463,13 +464,14 @@ retargeted, closed, or merged pull request updates its rows. A track that only
 condition 2 or 3 selects is a **candidate**. For every source of every
 candidate, the handler reads the codestream location from SMELT
 ([External Contract](#external-contract), Codestream lookup), at most once per
-codestream in one delivery and only when candidates exist. It keeps a
-candidate when one of its sources has an accepted location whose branch
+codestream during the selection and only when candidates exist; the
+reconciliation then reads the locations again, like every invocation. It keeps
+a candidate when one of its sources has an accepted location whose branch
 equals the base branch exactly, and, when only condition 3 selected the
 candidate, whose repository also equals the event repository without regard
 to letter case. A source without a location keeps no candidate. A failed
-lookup is a failure of the selection. Selection makes no request to
-`src.suse.de`.
+lookup fails the selection, and no reconciliation runs, not even for the
+tracks of condition 1. Selection makes no request to `src.suse.de`.
 
 The conditions decide only which tracks are observed again. A wrong match, for
 example of a repository that is not the package's submodule, costs one
@@ -483,6 +485,10 @@ selected tracks, inline in the consumer process:
 - with no request delay, no metric hook, and no fetcher name; and
 - with the HTTP 401 policy of a catch-up: the current and all remaining tracks
   fail without further requests.
+
+A selected track that has left Scope when the reconciliation reads its
+snapshot, for example because its Ticket was resolved in the meantime,
+receives no result; it is neither a success nor a failure of the event.
 
 The consumer never publishes a task, and it needs no restricted mode, because
 the reconciliation registers no post-commit effect ([Local
@@ -502,7 +508,9 @@ and issues. The SMELT request is anonymous.
 
 Requests use the shared HTTP client with its defaults
 (`docs/features/platform/networking.md`): transport retries, no redirects, and
-the shared trust store.
+the shared trust store. The `Authorization` header is set on each
+`src.suse.de` request and never as a default of the client, because the same
+client sends the anonymous SMELT requests.
 
 | Operation | Request | Consumed |
 |---|---|---|
@@ -538,7 +546,11 @@ Rules for the responses:
   repository is the codestream repository, its body has the exact `PR:` line,
   and the pull request, read by number, has the codestream branch as base
   branch. Repository names are compared without regard to letter case, as
-  `src.suse.de` treats them.
+  `src.suse.de` treats them. A **`PR:` line** is a line of a body that,
+  without surrounding whitespace, is exactly `PR: {repository}!{number}`,
+  where `{repository}` contains no whitespace and no `!`, and `{number}` is a
+  positive decimal integer without a leading zero; lines are separated by
+  line feeds.
 - **HTTP 404.** For the package entry, it means that the codestream does not
   contain the package. For a stored pull request, it means that the pull request
   no longer exists. A redirect means the same there: the repository was renamed,
@@ -802,6 +814,12 @@ trigger the fetcher.
     event names no package; and
   - every Git track while `SUSE_GIT_TOKEN` is empty, because the consumer then
     binds no pull request event.
+- **An event can fail a track of the nightly run.** The run reads its
+  snapshot when it starts. When an event commits a newer observation of a
+  track before the run reaches it, and the run's own result differs, the run
+  fails that track with `concurrent_update` and ends `partial`; the reverse
+  order fails the event. The older observation never overwrites the newer
+  one, and the next trigger observes the track again.
 
 ## Audit
 

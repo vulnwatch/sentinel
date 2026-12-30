@@ -22,7 +22,8 @@ only for package-tree occurrences whose persisted parent
 not sufficient evidence: it may instead name a Git codestream. An IBS consumer
 MUST filter by the workflow discriminator before passing the reference as an
 IBS project. Git tracks receive no IBS source checksum, diff, request
-correlation, RabbitMQ-driven mutation, or IBS release mutation.
+correlation, mutation driven by an IBS RabbitMQ event, or IBS release
+mutation.
 
 Product-level IBS repository processing qualifies each
 `TicketPackageProduct` through its parent IBS track. The same catalog Product

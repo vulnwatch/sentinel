@@ -701,8 +701,8 @@ notifications of events occurring in the build service, including package
 commits, build completions, request activity, and repository activity. For
 Sentinel, the bus is a transient wake-up transport that reduces latency; it is
 not an alternative source of authoritative or durable domain state. Current
-state comes from the IBS REST API and PostgreSQL, and periodic polling owns
-recovery.
+state comes from the IBS REST API, for the events of `src.suse.de` from its
+Gitea API and SMELT, and from PostgreSQL, and periodic polling owns recovery.
 
 - **Relevant data**: Events published to a `pubsub` topic exchange. The three
   Sentinel bindings of IBS events carry UTF-8 JSON bodies with AMQP content
@@ -849,12 +849,13 @@ recovery.
   `suse.obs.request.state_change` events from IBS for near-real-time track and
   request reconciliation. Package events carry only the package wake-up
   identity; request events carry only the request-number wake-up identity.
-  Current IBS REST and PostgreSQL state determine every domain outcome. The
-  periodic `detect_ibs_track_releases` and `sync_ibs_requests` fetchers recover
-  missed or terminally failed deliveries while sufficient upstream evidence
-  remains available. The same consumer uses the pull request events of
-  `src.suse.de` as wake-ups for Git track release reconciliation: it consumes
-  only the repository, number, base branch, and `PR:` lines of the body, reads
+  Current IBS REST and PostgreSQL state determine the outcome of every IBS
+  event. The periodic `detect_ibs_track_releases` and `sync_ibs_requests`
+  fetchers recover missed or terminally failed deliveries while sufficient
+  upstream evidence remains available. The same consumer uses the pull
+  request events of `src.suse.de` as wake-ups for Git track release
+  reconciliation: it consumes only the repository, number, base branch, and
+  `PR:` lines of the body, reads
   the current state from `src.suse.de` and SMELT, and leaves recovery to
   `detect_git_track_releases`. Product-level release detection does not
   consume RabbitMQ events and remains polling-only. See
@@ -1159,8 +1160,9 @@ attribute it exposes.
     `include_reactive_ltss=true`, only to synchronize the names of the
     maintained source packages (`sync_smelt_packages`, see
     `docs/features/packages/maintained-package-names.md`); it consumes only
-    `results[].package`. `detect_git_track_releases` reads the location of
-    one Git codestream with `codestream_name`, `include_reactive_ltss=true`,
+    `results[].package`. `detect_git_track_releases`, and the IBS RabbitMQ
+    consumer for pull request events, read the location of one Git
+    codestream with `codestream_name`, `include_reactive_ltss=true`,
     `include_eol=true`, and a page size of 1; it consumes `name`, `type`, and
     `url` of `results[].codestream`. The filter matches the complete name with
     its letter case (verified live on 2026-12-28)
@@ -1178,7 +1180,8 @@ attribute it exposes.
 - **Integration status**: **Active**. Sentinel periodically syncs the product
   catalog (`sync_smelt_products` fetcher) and the names of the maintained
   source packages (`sync_smelt_packages` fetcher), reads the location of
-  each Git codestream (`detect_git_track_releases` fetcher), and queries package
+  each Git codestream (`detect_git_track_releases` fetcher and the pull
+  request events of the IBS RabbitMQ consumer), and queries package
   maintenance information on demand when adding packages to tickets. CPE
   identifiers from SMELT are the primary join key between Sentinel's product
   records and AIMAAS lifecycle data
@@ -1565,7 +1568,7 @@ feature documentation (not its implementation status):
 | `detect_ibs_product_releases` | IBS Product repositories and IBS | Daily at 04:00 UTC | None for repository downloads; SSH signature (dedicated IBS account) for the IBS API | N/A (internal) | Records release evidence for occurrences below active-Ticket IBS tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from track releases that reached the Product, the release builds that Product pools ship, and codestream GA projects | [ibs-product-release-detection.md](features/packages/ibs-product-release-detection.md#fetcher-detect_ibs_product_releases) | Complete |
 | `evaluate_lifecycle_transitions` | Local (no external source) | Daily at 04:15 UTC | N/A | N/A | Reconciles automatic eligibility and Ticket gate state from derived Product lifecycle and package-tree actionability | [product-lifecycle-transitions.md](features/packages/product-lifecycle-transitions.md#fetcher-evaluate_lifecycle_transitions) | Complete |
 | `sync_ibs_requests` | IBS | Daily at 02:30 UTC | SSH signature (dedicated IBS account) | N/A (internal) | Cursorless complete state scan of active-Ticket IBS tracks; reconciles normalized request actions, exact track correlations, provenance, and delivery, with generic package-add/Ticket-convergence catch-up and RabbitMQ request-number acceleration using the same boundary | [ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md#fetcher-sync_ibs_requests) | Complete |
-| `detect_git_track_releases` | git.suse.de (Gitea API at `src.suse.de`); SMELT for codestream locations | Daily at 03:30 UTC (`30 3 * * *`) | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous | None documented (internal) | Pull requests that carry the fix, delivery status, and `FIXED` of the Git tracks of active Tickets, from package changelogs and pull requests, with generic package-add and Ticket-convergence catch-up | [git-track-release-detection.md](features/packages/git-track-release-detection.md#fetcher-detect_git_track_releases) | Complete |
+| `detect_git_track_releases` | git.suse.de (Gitea API at `src.suse.de`); SMELT for codestream locations | Daily at 03:30 UTC (`30 3 * * *`) | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous | None documented (internal) | Pull requests that carry the fix, delivery status, and `FIXED` of the Git tracks of active Tickets, from package changelogs and pull requests, with generic package-add and Ticket-convergence catch-up and RabbitMQ pull request acceleration using the same reconciliation | [git-track-release-detection.md](features/packages/git-track-release-detection.md#fetcher-detect_git_track_releases) | Complete |
 | `detect_git_product_releases` | IBS Product repositories | Daily at 04:30 UTC (`30 4 * * *`) | None | None documented (internal) | Records release evidence for occurrences below active-Ticket Git tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from the builds that the Product's repositories ship and that an advisory of the track published no earlier than the first advisory of the fix, with Ticket-convergence catch-up | [git-product-release-detection.md](features/packages/git-product-release-detection.md#fetcher-detect_git_product_releases) | Complete |
 | `sync_cisa_kev` | CISA KEV | 4x daily (`0 4,10,18,22 * * *`) | None | None (single JSON file) | KEV date_added, reference_url, CWE classifications | [cve-sync-kev.md](features/tickets/cve-sync-kev.md#fetcher-definition) | Complete |
 | `sync_epss_scores` | FIRST.org EPSS | Daily at 14:00 UTC | None | 1000 req/min (public) | EPSS score + percentile per CVE | [cve-sync-epss.md](features/tickets/cve-sync-epss.md#fetcher-definition) | Complete |

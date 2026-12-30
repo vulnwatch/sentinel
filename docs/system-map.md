@@ -647,6 +647,7 @@ flowchart LR
         direction TB
         GIT_PERIODIC["detect_git_track_releases<br/>(daily 03:30 UTC)"]
         GIT_CATCHUP["Package-add / Ticket convergence<br/>catch-up"]
+        GIT_EVENT["IBS RabbitMQ consumer:<br/>pull request wake-up"]
         GIT_READ["Read codestream branch,<br/>package changelog,<br/>and pull requests"]
         subgraph git_tx["One atomic track PostgreSQL transaction"]
             GIT_PR["Reconcile<br/>GitTrackPullRequest"]
@@ -656,6 +657,7 @@ flowchart LR
 
         GIT_PERIODIC --> GIT_READ
         GIT_CATCHUP --> GIT_READ
+        GIT_EVENT --> GIT_READ
         GIT_READ --> GIT_PR --> GIT_DELIVERY
         GIT_READ -->|"codestream state"| GIT_DELIVERY
         GIT_READ --> GIT_FIXED

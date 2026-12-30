@@ -124,10 +124,12 @@ because its handler reads `src.suse.de` with that token
 12. `suse.src.products.pull_request.closed`
 13. `suse.src.products.pull_request_sync`
 
-Without a token, the consumer creates only the IBS family: a pull request
-delivery would fail at every attempt, and the nightly
-`detect_git_track_releases` run, which fails at its own token guard, already
-reports the missing token.
+Without a token, the consumer creates only the IBS family, because a pull
+request delivery would fail at every attempt and `last_error` would hide IBS
+failures. A token missing everywhere is reported by the nightly
+`detect_git_track_releases` run, which fails at its own token guard; a token
+missing only from the consumer is reported by its startup event
+([Structured Logs](#structured-logs)).
 
 The bindings are fixed production constants. They are not configurable. This
 prevents accidental intake of unrelated, high-volume, personal-data-bearing,
@@ -188,8 +190,9 @@ many digits (`docs/conventions.md`, External JSON Decoding). JSON whitespace
 around the value is permitted. A duplicated
 member name makes the delivery malformed only when the handler of its routing
 key consumes that member, or an object that contains a consumed member, in the
-object where it is duplicated; duplicated unconsumed members are accepted. No size limit applies beyond the broker's own limits. Raw
-message bytes and parsed payloads are never logged or persisted.
+object where it is duplicated; duplicated unconsumed members are accepted. No
+size limit applies beyond the broker's own limits. Raw message bytes and
+parsed payloads are never logged or persisted.
 
 AMQP `message_id`, `correlation_id`, and timestamp are not required and are not
 used. Delivery tags and `redelivered` are transport metadata only. They are not
@@ -324,13 +327,13 @@ String Admissibility). `pull_request.base.ref` is compared only in memory and
 is not trimmed: a value with surrounding whitespace is valid and matches no
 branch.
 
-Of the body, only the lines that, without surrounding whitespace, are exactly
-`PR: {owner}/{name}!{number}` are consumed, where both segments satisfy the
-segment rule and `{number}` is a positive integer without a leading zero of
-at most 2,147,483,647. Their repositories are the named repositories of the
-event identity (`git-track-release-detection.md`, RabbitMQ Pull Request
-Acceleration). Every other line is ignored and makes nothing malformed,
-because the body is free text.
+Of the body, only the `PR:` lines (`git-track-release-detection.md`, External
+Contract, Search) whose repository has the form `{owner}/{name}`, with both
+segments satisfying the segment rule, are consumed; the segment rule makes
+their repositories admissible as query parameters. Their repositories are the
+named repositories of the event identity (`git-track-release-detection.md`,
+RabbitMQ Pull Request Acceleration); their numbers are not used. Every other
+line is ignored and makes nothing malformed, because the body is free text.
 
 Every other payload field is ignored without validation, including its type,
 size, and characters. In particular, the pull request `state`, `merged`,
@@ -350,13 +353,18 @@ attempt:
 3. pass the selected track IDs to `reconcile_git_track_releases()` with the
    process-wide HTTP client, `SUSE_GIT_TOKEN`, no metric hook, no request
    delay, no fetcher name, and the HTTP 401 policy of a catch-up; and
-4. consider the delivery successful only when every selected track has a
-   `created`, `updated`, or `no_op` outcome.
+4. consider the delivery successful only when every outcome that the
+   reconciliation returns is `created`, `updated`, or `no_op`. A selected
+   track that has left the reconciliation's Scope receives no outcome and
+   counts as neither.
 
 A failed SMELT lookup or read-only selection, a `failed` track outcome, and an
-exception that the reconciliation propagates make the delivery a terminal
-application failure. Committed sibling tracks remain committed. The Git
-reconciliation registers no post-commit effect, so this path needs no
+`Exception` other than `MemoryError` that the reconciliation propagates make
+the delivery a terminal application failure
+([Fatal and Transient Failures](#fatal-and-transient-failures)). A failed
+selection runs no reconciliation and uses the selection-failure reason
+category without `http_status`. Committed sibling tracks remain committed.
+The Git reconciliation registers no post-commit effect, so this path needs no
 consumer mode. Its recovery owner is `detect_git_track_releases`.
 
 ## Per-Delivery Processing
@@ -499,10 +507,11 @@ publication through `REDIS_URL`.
 The process performs these steps in order:
 
 1. Load and validate the consumer, TLS, database, Redis, `SUSE_GIT_TOKEN`,
-   `SMELT_API_URL`, and logging settings, then configure logging, so every later lifecycle event uses the structured
-   pipeline. The CA file itself is read only when a TLS context is built (step
-   4 and every connection attempt); a corrupt or unparseable one is the fatal
-   TLS configuration condition of
+   `SMELT_API_URL`, and logging settings, then configure logging, so every
+   later lifecycle event uses the structured pipeline. The CA file itself is
+   read only when a TLS context is built (step 4 and every connection
+   attempt); a corrupt or unparseable one is the fatal TLS configuration
+   condition of
    [Fatal and Transient Failures](#fatal-and-transient-failures).
 2. If `IBS_RABBITMQ_ENABLED=false`, log an INFO lifecycle event and exit with
    code 0. Do not connect to PostgreSQL, Redis, IBS, `src.suse.de`, SMELT, or
@@ -617,18 +626,17 @@ ACK policy. If the channel dies during shutdown, the dead-channel rule applies:
 no settlement is attempted. Shutdown does not wait for queued deliveries in the
 exclusive queue and must complete after the fixed handler deadline plus
 best-effort resource closure, which also closes the process-wide IBS and HTTP
-clients and disposes the database engine. A graceful shutdown exits with code 0, also
-when the deadline cancelled the handler. A signal received during a connection
-attempt or topology setup interrupts it immediately; one received during the
-bounded startup PostgreSQL check takes effect when the check ends. A repeated
-signal during shutdown is ignored. Every connection handshake, channel open,
-topology operation, and closure step is bounded by a fixed integration
+clients and disposes the database engine. A graceful shutdown exits with code
+0, also when the deadline cancelled the handler. A signal received during a
+connection attempt or topology setup interrupts it immediately; one received
+during the bounded startup PostgreSQL check takes effect when the check ends. A
+repeated signal during shutdown is ignored. Every connection handshake, channel
+open, topology operation, and closure step is bounded by a fixed integration
 constant, so the orchestrator's stop grace period can exceed the handler
 deadline plus that closure (`docs/deployment.md`, Singleton Processes). The
 cleanup of a handler cancelled at the deadline (step 4) is best-effort and not
 covered by these bounds: if it hangs, the orchestrator ends the process after
-its stop grace period, committed work remains, and polling recovers the
-rest.
+its stop grace period, committed work remains, and polling recovers the rest.
 
 ## Configuration
 
@@ -1007,8 +1015,8 @@ Implementation tests must cover:
   each invalid type, a repository that violates the segment rule, exceeds 255
   characters, or has another owner than the routing key, a repeated consumed
   member at each level, an absent and a `null` body, `PR:` lines with
-  surrounding whitespace, another prefix, invalid segments, a leading zero,
-  and an out-of-range number, and payload state that is never consulted;
+  surrounding whitespace, another prefix, and invalid segments, and payload
+  state that is never consulted;
 - the pull request handler: selection before any `src.suse.de` request, an
   irrelevant event, a failed SMELT lookup, a failed track outcome, HTTP 401 of
   `SUSE_GIT_TOKEN`, `git_reconciliation_failed` as `last_error`, and no fetcher

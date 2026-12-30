@@ -431,8 +431,8 @@ override configures a proxy (see "Override Safety"). These are system-level
 variables, set at the container or host level for every process role that
 makes outgoing HTTP requests: the Celery workers (fetchers, `IBSClient`,
 and the SMELT requests of package tasks), the IBS RabbitMQ consumer
-(`IBSClient` and the client of its pull request events), and the API server (SMELT requests during package addition
-and the Bugzilla needinfo count).
+(`IBSClient` and the client of its pull request events), and the API server
+(SMELT requests during package addition and the Bugzilla needinfo count).
 
 **Reading**: the factory reads the variables each time it creates a
 client, so a changed value applies to the next client. For each variable
