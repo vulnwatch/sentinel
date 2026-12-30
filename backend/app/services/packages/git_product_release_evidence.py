@@ -11,7 +11,10 @@ database, Redis, or filesystem access:
   issued time and, for a tie, the lexically smallest advisory ID;
 - Shipped Build Evidence (`evaluate_shipped_build()`): Track Advisories
   (the stable advisories of any `type` of the sibling Products that name
-  the package as a source entry), the fix time, the qualifying builds, the
+  the package as a source entry), the fix time, the builds of a track
+  advisory (its source entries, and those of every other sibling advisory
+  with its issued time, with the version and release of its entry of the
+  package: the package and its flavors), the qualifying builds, the
   examination order, and Decision steps 1-3, including the context
   advisory and its tiebreak, and the partial-data rule: a match from
   complete examinations is evidence even when another examination failed,
@@ -21,13 +24,14 @@ database, Redis, or filesystem access:
 The functions perform only the examinations that the decision needs, in
 the specified order: a `primary` is requested only when a fix time exists,
 and the traversals stop at the first match. Versions and releases are
-never parsed; file names are compared whole and case-sensitively.
+compared only by exact equality, never parsed or ordered; file names are
+compared whole and case-sensitively.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -38,7 +42,7 @@ from app.services.packages.git_product_repositories import (
     UpdateinfoExamination,
 )
 from app.services.packages.ibs_repodata import DataType, RepositoryFailureCategory
-from app.services.packages.ibs_updateinfo import ValidatedAdvisory
+from app.services.packages.ibs_updateinfo import UpdateinfoSnapshot, ValidatedAdvisory
 
 
 class Examinations(Protocol):
@@ -163,13 +167,17 @@ async def evaluate_shipped_build(
     failures: list[EvidenceFailure] = []
     # Every track advisory, one entry per repository that holds it.
     track: list[ValidatedAdvisory] = []
+    # The complete sibling snapshots, once per repository.
+    snapshots: dict[str, UpdateinfoSnapshot] = {}
     for sibling in siblings:
         for repository in sibling.repositories:
             result = await examinations.updateinfo(repository, requester=occurrence_id)
             if isinstance(result, ExaminationFailure):
                 failures.append(_failure(repository, "updateinfo", result))
                 continue
-            track.extend(result.snapshot.advisories_of(package_name))
+            if repository not in snapshots:
+                snapshots[repository] = result.snapshot
+                track.extend(result.snapshot.advisories_of(package_name))
 
     fix_times = [
         advisory.issued
@@ -181,16 +189,9 @@ async def evaluate_shipped_build(
         return failures[0] if failures else NoEvidence()
     fix_time = min(fix_times)
 
-    # File name -> (issued, advisory ID) of each track advisory, issued no
-    # earlier than the fix time, that names it.
-    qualifying: dict[str, list[tuple[int, str]]] = {}
-    for advisory in track:
-        if advisory.issued < fix_time:
-            continue
-        for name in advisory.source_rpms[package_name]:
-            qualifying.setdefault(name, []).append(
-                (advisory.issued, advisory.advisory_id)
-            )
+    qualifying = _qualifying_builds(
+        track, snapshots.values(), fix_time=fix_time, package_name=package_name
+    )
 
     # Step 2: the first complete `primary` that ships a qualifying build.
     for repository in repositories:
@@ -207,3 +208,42 @@ async def evaluate_shipped_build(
 
     # Step 3.
     return failures[0] if failures else NoEvidence()
+
+
+def _qualifying_builds(
+    track: Iterable[ValidatedAdvisory],
+    snapshots: Iterable[UpdateinfoSnapshot],
+    *,
+    fix_time: int,
+    package_name: str,
+) -> dict[str, set[tuple[int, str]]]:
+    """File name -> (issued, advisory ID) of each sibling advisory whose
+    source entry with that file name is a build of a track advisory issued
+    no earlier than the fix time (Track Advisories).
+
+    The builds of a track advisory `A` are the source entries of `A` and
+    of every other sibling advisory with `A`'s issued time whose version
+    and release equal those of an entry of `A` named `package_name`.
+    """
+    snapshots = tuple(snapshots)
+    # Issued time -> the (version, release) pairs of the package's entries
+    # of the track advisories with that time.
+    releases: dict[int, set[tuple[str, str]]] = {}
+    for advisory in track:
+        if advisory.issued < fix_time:
+            continue
+        releases.setdefault(advisory.issued, set()).update(
+            (entry.version, entry.release)
+            for entry in advisory.source_entries
+            if entry.name == package_name
+        )
+    qualifying: dict[str, set[tuple[int, str]]] = {}
+    for issued, wanted in releases.items():
+        for snapshot in snapshots:
+            for builds in snapshot.builds_at(issued):
+                for entry in builds.source_entries:
+                    if (entry.version, entry.release) in wanted:
+                        qualifying.setdefault(entry.file_name, set()).add(
+                            (builds.issued, builds.advisory_id)
+                        )
+    return qualifying

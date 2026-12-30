@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="3">
+<package type="rpm">
+  <name>kernel-obs-build</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="6.4.0" rel="159998.56.1" />
+  <checksum type="sha512" pkgid="YES">2a05b19797c6f96713dc72549a69f2746609e89e514cf1579533881fc68088cd85809442dceb5495c83b74756596099b9661dfa1b9ec3242fc7837bf3eabb718</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1795602474" build="1795602441" />
+  <size package="32978944" installed="27462246" archive="27463036" />
+  <location href="x86_64/kernel-obs-build-6.4.0-159998.56.1.x86_64.rpm" />
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>SLES</rpm:group>
+    <rpm:buildhost>h03-ch2c</rpm:buildhost>
+    <rpm:sourcerpm>kernel-obs-build-6.4.0-159998.56.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="5897349" />
+    <rpm:provides>
+      <rpm:entry name="kernel-obs-build" flags="EQ" epoch="0" ver="6.4.0" rel="159998.56.1" />
+      <rpm:entry name="kernel-obs-build(x86-64)" flags="EQ" epoch="0" ver="6.4.0" rel="159998.56.1" />
+      </rpm:provides>
+  </format>
+</package>
+
+<package type="rpm">
+  <name>kernel-syms</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="6.4.0" rel="159998.55.1" />
+  <checksum type="sha512" pkgid="YES">d5422b756cc17bf40d5b2b2badc4ea95a1b376b7e26f4623d59ecc855558bb001ee87556f3cbf21386749809265bf21257b4675a83bc842239cccad9d1ca39f1</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1793725825" build="1793725811" />
+  <size package="5839758" installed="345" archive="780" />
+  <location href="x86_64/kernel-syms-6.4.0-159998.55.1.x86_64.rpm" />
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Sources</rpm:group>
+    <rpm:buildhost>h04-ch1d</rpm:buildhost>
+    <rpm:sourcerpm>kernel-syms-6.4.0-159998.55.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="5839365" />
+    <rpm:provides>
+      <rpm:entry name="kernel-syms" flags="EQ" epoch="0" ver="6.4.0" rel="159998.55" />
+      <rpm:entry name="kernel-syms" flags="EQ" epoch="0" ver="6.4.0" rel="159998.55.1" />
+      </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="kernel-default-devel" flags="EQ" epoch="0" ver="6.4.0" rel="159998.55" />
+      <rpm:entry name="kernel-devel" flags="EQ" epoch="0" ver="6.4.0" rel="159998.55" />
+    </rpm:requires>
+  </format>
+</package>
+
+<package type="rpm">
+  <name>kernel-syms</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="6.4.0" rel="159998.56.1" />
+  <checksum type="sha512" pkgid="YES">7f43f404e38ce137f154f4257679de1424b8e49531dcfe244d2812e98820f48c37f9d86ee319339419070a3c88262bc574f382dc5aba76bf4cdea49848a40900</checksum>
+  <summary>Fictional summary</summary>
+  <description>Fictional description.</description>
+  <packager>https://packager.example.test/</packager>
+  <url>https://upstream.example.test/</url>
+  <time file="1795598759" build="1795598745" />
+  <size package="5897521" installed="345" archive="780" />
+  <location href="x86_64/kernel-syms-6.4.0-159998.56.1.x86_64.rpm" />
+  <format>
+    <rpm:license>GPL-2.0-only</rpm:license>
+    <rpm:vendor>SUSE LLC &lt;https://www.suse.com/&gt;</rpm:vendor>
+    <rpm:group>Development/Sources</rpm:group>
+    <rpm:buildhost>h03-ch2a</rpm:buildhost>
+    <rpm:sourcerpm>kernel-syms-6.4.0-159998.56.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="5897129" />
+    <rpm:provides>
+      <rpm:entry name="kernel-syms" flags="EQ" epoch="0" ver="6.4.0" rel="159998.56" />
+      <rpm:entry name="kernel-syms" flags="EQ" epoch="0" ver="6.4.0" rel="159998.56.1" />
+      </rpm:provides>
+    <rpm:requires>
+      <rpm:entry name="kernel-default-devel" flags="EQ" epoch="0" ver="6.4.0" rel="159998.56" />
+      <rpm:entry name="kernel-devel" flags="EQ" epoch="0" ver="6.4.0" rel="159998.56" />
+    </rpm:requires>
+  </format>
+</package>
+
+</metadata>

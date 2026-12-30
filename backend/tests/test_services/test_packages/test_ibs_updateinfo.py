@@ -36,6 +36,7 @@ from app.services.packages.ibs_updateinfo import (
     UPDATEINFO_MAX_ELEMENTS,
     UPDATEINFO_MAX_PACKAGES,
     UPDATEINFO_MAX_UPDATES,
+    SourceEntry,
     UpdateinfoParser,
     UpdateinfoSnapshot,
     ValidatedAdvisory,
@@ -1495,3 +1496,155 @@ class TestPackageFilter:
 
         assert _ids(snapshot) == {_SIBLING_ID}
         assert snapshot.malformed_advisory_count == 1
+
+
+# --- Source entries and retained builds (Git Product release) --------------
+
+
+def _parse_builds(*updates: str, **kwargs: object) -> UpdateinfoSnapshot:
+    """A parse as the Git detector's: every stable `type`, the advisories
+    of `example`, and the builds of every other valid one."""
+    parser = UpdateinfoParser(
+        metadata_timestamp=_TIMESTAMP,
+        types=None,
+        package_filter=["example"],
+        retain_builds=True,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    parser.feed(updateinfo_document(*updates))
+    return parser.close()
+
+
+def _flavor(
+    advisory_id: str,
+    *,
+    issued: str = "1717068854",
+    release: str = "160000.1.1",
+    status: str = "stable",
+    references: list[str] | None = None,
+) -> str:
+    """A security advisory listing only `example-flavor` (`src`) and
+    `example-kmp` (`nosrc`), both 1.0 with `release`."""
+    return advisory(
+        advisory_id,
+        cves=[_TARGET_CVE],
+        issued=issued,
+        status=status,
+        references=references,
+        packages=[
+            source_package("example-flavor", version="1.0", release=release),
+            source_package("example-kmp", version="1.0", release=release, arch="nosrc"),
+            binary_package("example-flavor-devel"),
+        ],
+    )
+
+
+class TestSourceEntriesAndRetainedBuilds:
+    """`source_entries` keep the version and release of each validated
+    source entry; `retain_builds` keeps the builds of the valid considered
+    advisories outside the filters, which `builds_at()` serves with the
+    retained advisories (git-product-release-detection.md, Track
+    Advisories)."""
+
+    def test_source_entries_keep_version_release_and_file_name(self) -> None:
+        snapshot = _parse_all_types(
+            advisory(
+                "SUSE-A",
+                cves=[_TARGET_CVE],
+                packages=[
+                    source_package("example", version="1.0", release="160000.1.1"),
+                    source_package(
+                        "example-kmp", version="1.0", release="160000.1.1", arch="nosrc"
+                    ),
+                    binary_package("example-tools"),
+                ],
+            )
+        )
+
+        (item,) = snapshot.advisories
+        assert item.source_entries == {
+            SourceEntry(
+                "example", "1.0", "160000.1.1", "example-1.0-160000.1.1.src.rpm"
+            ),
+            SourceEntry(
+                "example-kmp",
+                "1.0",
+                "160000.1.1",
+                "example-kmp-1.0-160000.1.1.nosrc.rpm",
+            ),
+        }
+
+    def test_advisory_outside_the_filter_keeps_only_its_builds(self) -> None:
+        snapshot = _parse_builds(_target(), _flavor("SUSE-FLAVOR-1"))
+
+        assert _ids(snapshot) == {_TARGET_ID}
+        assert snapshot.matches(_TARGET_CVE, "example-flavor") == []
+        builds = {item.advisory_id: item for item in snapshot.builds_at(1717068854)}
+        assert set(builds) == {_TARGET_ID, "SUSE-FLAVOR-1"}
+        assert {
+            entry.file_name for entry in builds["SUSE-FLAVOR-1"].source_entries
+        } == {
+            "example-flavor-1.0-160000.1.1.src.rpm",
+            "example-kmp-1.0-160000.1.1.nosrc.rpm",
+        }
+
+    def test_builds_are_served_by_exact_issued_time(self) -> None:
+        snapshot = _parse_builds(_flavor("SUSE-FLAVOR-1", issued="1717068855"))
+
+        assert snapshot.builds_at(1717068854) == ()
+        assert [item.advisory_id for item in snapshot.builds_at(1717068855)] == [
+            "SUSE-FLAVOR-1"
+        ]
+
+    def test_without_retain_builds_nothing_outside_the_filter_is_kept(self) -> None:
+        snapshot = _parse_all_types(
+            _target(), _flavor("SUSE-FLAVOR-1"), package_filter=["example"]
+        )
+
+        assert [item.advisory_id for item in snapshot.builds_at(1717068854)] == [
+            _TARGET_ID
+        ]
+
+    @pytest.mark.parametrize(
+        "update",
+        [
+            pytest.param(_flavor("SUSE-FLAVOR-1", references=[]), id="malformed"),
+            pytest.param(_flavor("SUSE-FLAVOR-1", status="retracted"), id="retracted"),
+            pytest.param(
+                advisory(
+                    "SUSE-FLAVOR-1",
+                    cves=[_TARGET_CVE],
+                    packages=[
+                        source_package("example-flavor", src="src/other-1.0-1.src.rpm")
+                    ],
+                ),
+                id="invalid-source-entry",
+            ),
+        ],
+    )
+    def test_invalid_or_unconsidered_advisory_keeps_no_builds(
+        self, update: str
+    ) -> None:
+        snapshot = _parse_builds(update)
+
+        assert snapshot.builds_at(1717068854) == ()
+
+    def test_conflicting_variants_keep_no_builds(self) -> None:
+        snapshot = _parse_builds(
+            _flavor("SUSE-FLAVOR-1"), _flavor("SUSE-FLAVOR-1", release="160000.2.1")
+        )
+
+        assert snapshot.builds_at(1717068854) == ()
+        assert snapshot.malformed_advisory_count == 1
+
+    def test_interner_shares_source_entry_strings_across_documents(self) -> None:
+        interner: dict[str, str] = {}
+        first = _parse_builds(_flavor("SUSE-FLAVOR-1"), interner=interner)
+        second = _parse_builds(_flavor("SUSE-FLAVOR-2"), interner=interner)
+
+        (one,) = first.builds_at(1717068854)
+        (two,) = second.builds_at(1717068854)
+        names = {entry.file_name: entry.file_name for entry in one.source_entries}
+        assert all(
+            names[entry.file_name] is entry.file_name for entry in two.source_entries
+        )

@@ -22,7 +22,10 @@ detector invocation, without any database, Redis, or filesystem access:
   never the IBS pool rule of `parse_pool_repomd()`);
 - Advisory Validation and Track Advisories: the `updateinfo` parse
   considers every stable advisory, whatever its `type`, and retains those
-  with a source entry of a selected package (`package_filter`);
+  with a source entry of a selected package (`package_filter`), and the
+  builds (ID, issued time, and source entries, without references) of
+  every other valid one, the sibling advisories that can list the flavor
+  builds of a track advisory;
 - Reconciliation Boundary: a complete or failed result is reused for the
   rest of the invocation and never repeated; nothing is retained across
   invocations;
@@ -312,6 +315,8 @@ class GitProductExaminations:
                 metadata_timestamp=identity.timestamp,
                 package_filter=self._package_filter,
                 types=None,
+                retain_builds=True,
+                interner=self._interner,
             )
             snapshot = await self._fetch(
                 root, identity, updateinfo, UPDATEINFO_MAX_COMPRESSED_BYTES

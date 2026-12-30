@@ -108,6 +108,39 @@ docs/features/packages/git-product-release-detection.md:
   sizes and `sha512` checksums, its frame header, and one frame without
   trailing bytes.
 
+The flavors of a package, captured the same way on 2026-12-30
+(docs/features/packages/git-product-release-detection.md, Shipped Build
+Evidence and External Contract Verification Status), from the `product`
+repositories of `SUSE:Products:SL-Micro:6.1:x86_64`,
+`SUSE:Products:SL-Micro-Extras:6.1:x86_64`,
+`SUSE:Products:SLE-Product-HA:16.0:x86_64`, and
+`SUSE:Products:SLE-Product-SLES:16.0:x86_64`:
+
+- `updateinfo_product_sl_micro_6_1_kernel.xml` and
+  `updateinfo_product_sl_micro_extras_6_1_kernel.xml`, the advisories of
+  two kernel updates (`kernel-759`, and `kernel-798`, which fixes
+  `CVE-2026-74690`) in SL Micro 6.1, with a `kernel-source` entry, and in
+  SL Micro Extras 6.1, with only the flavors `kernel-syms` and
+  `kernel-obs-build`, at the same issued times;
+  `updateinfo_product_sles_16_0_kernel.xml` and
+  `updateinfo_product_sle_ha_16_0_kernel.xml`, the advisory of one kernel
+  update in SLES 16.0, which lists `kernel-source` and its flavors, and in
+  SLE HA 16.0, which lists only `kernel-default`. Sanitized and trimmed
+  as the `updateinfo_<family>.xml` documents above: every CVE reference
+  kept is public, and `CVE-2026-74690` is kept wherever present.
+- `primary_product_sl_micro_extras_6_1.xml` and
+  `primary_product_sle_ha_16_0.xml`, reduced excerpts of the decompressed
+  primaries: the binary entries built from the flavor builds of those
+  updates, at most two per source RPM, sanitized and trimmed as the SLES
+  16.0 primary excerpt above.
+- `responses.json` (`products.flavors`) records the four `repomd.xml`
+  shapes and the six artifacts: each `updateinfo` behind one same-path
+  HTTP 302 to `dist.suse.de`, then `application/zstd`; each small
+  `primary` served directly as `application/x-download` with a `name`
+  parameter; and the verification that the complete downloaded bytes
+  matched the repomd sizes and `sha512` checksums, the frame header, and
+  one frame without trailing bytes.
+
 The excerpts do not match the checksums of the repomd fixtures. Tests
 compress them with the live frame parameters (`zstd_frame()`), whose
 header equals the recorded one.

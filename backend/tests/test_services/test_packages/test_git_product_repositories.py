@@ -40,6 +40,7 @@ from app.services.packages.ibs_product_download import RequestSpacer
 from tests.support.git_product_release import (
     ADVISORIES_IGNORED,
     BCI,
+    ISSUED,
     MICRO,
     SERVER,
     SERVER_UPDATES,
@@ -227,6 +228,40 @@ class TestExaminationOutcomes:
             (a.advisory_id, a.type) for a in info.snapshot.advisories_of("example")
         ] == [("SUSE-FLES-1", "security"), ("SUSE-FLES-2", "recommended")]
         assert info.snapshot.advisories_of("unselected") == []
+
+    async def test_builds_of_every_other_valid_advisory_are_retained(
+        self,
+    ) -> None:
+        """Track Advisories: a sibling advisory without a selected package
+        can list the flavor builds of a track advisory, so its builds are
+        kept, without its references; a retracted one is not."""
+        server = ProductServer()
+        server.add(
+            SERVER,
+            updateinfo=updates(
+                security("SUSE-FLES-1", _CVE),
+                security("SUSE-FLES-2", _CVE, package="unselected"),
+                recommended(
+                    "SUSE-FLES-3",
+                    package="unselected",
+                    status="retracted",
+                    issued=ISSUED,
+                ),
+            ),
+        )
+        async with server.client() as client, _examinations(client) as examinations:
+            info = await examinations.updateinfo(SERVER, requester=_REQUESTER)
+
+        assert isinstance(info, UpdateinfoResult)
+        assert info.snapshot.matches(_CVE, "unselected") == []
+        builds = {
+            item.advisory_id: {entry.file_name for entry in item.source_entries}
+            for item in info.snapshot.builds_at(ISSUED)
+        }
+        assert builds == {
+            "SUSE-FLES-1": {build()},
+            "SUSE-FLES-2": {build("unselected")},
+        }
 
     async def test_failed_examination_carries_its_category_and_status(self) -> None:
         server = ProductServer()

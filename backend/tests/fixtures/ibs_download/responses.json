@@ -694,6 +694,235 @@
           "source_entries": 0
         }
       }
+    },
+    "flavors": {
+      "captured_at": "2026-12-30",
+      "repomd": {
+        "sl_micro_6_1": {
+          "repo_name": "SUSE:Products:SL-Micro:6.1:x86_64",
+          "url_path": "/ibs/SUSE/Products/SL-Micro/6.1/x86_64/product/repodata/repomd.xml",
+          "status": 200,
+          "content_type": "application/xml;name=\"repomd.xml\"",
+          "content_length": [
+            "12968"
+          ]
+        },
+        "sl_micro_extras_6_1": {
+          "repo_name": "SUSE:Products:SL-Micro-Extras:6.1:x86_64",
+          "url_path": "/ibs/SUSE/Products/SL-Micro-Extras/6.1/x86_64/product/repodata/repomd.xml",
+          "status": 200,
+          "content_type": "application/xml;name=\"repomd.xml\"",
+          "content_length": [
+            "12929"
+          ]
+        },
+        "sle_ha_16_0": {
+          "repo_name": "SUSE:Products:SLE-Product-HA:16.0:x86_64",
+          "url_path": "/ibs/SUSE/Products/SLE-Product-HA/16.0/x86_64/product/repodata/repomd.xml",
+          "status": 200,
+          "content_type": "application/xml;name=\"repomd.xml\"",
+          "content_length": [
+            "12923"
+          ]
+        },
+        "sles_16_0": {
+          "repo_name": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+          "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/repomd.xml",
+          "status": 200,
+          "content_type": "application/xml;name=\"repomd.xml\"",
+          "content_length": [
+            "13638"
+          ]
+        }
+      },
+      "artifacts": {
+        "updateinfo_sl_micro_6_1": {
+          "repo_name": "SUSE:Products:SL-Micro:6.1:x86_64",
+          "responses": [
+            {
+              "url_path": "/ibs/SUSE/Products/SL-Micro/6.1/x86_64/product/repodata/efc4e8f0e97e75b94d87a0b540860767183cffde1ff763d89904fce0841fec85a38cb896398f4b5a3f8f7d6437baf6b2f4c73dcd084868865d532b3f529a2944-updateinfo.xml.zst",
+              "status": 302,
+              "content_type": "text/xml",
+              "content_length": [
+                "0"
+              ],
+              "location": "https://dist.suse.de/ibs/SUSE/Products/SL-Micro/6.1/x86_64/product/repodata/efc4e8f0e97e75b94d87a0b540860767183cffde1ff763d89904fce0841fec85a38cb896398f4b5a3f8f7d6437baf6b2f4c73dcd084868865d532b3f529a2944-updateinfo.xml.zst"
+            },
+            {
+              "url_path": "/ibs/SUSE/Products/SL-Micro/6.1/x86_64/product/repodata/efc4e8f0e97e75b94d87a0b540860767183cffde1ff763d89904fce0841fec85a38cb896398f4b5a3f8f7d6437baf6b2f4c73dcd084868865d532b3f529a2944-updateinfo.xml.zst",
+              "status": 200,
+              "content_type": "application/zstd",
+              "content_length": [
+                "1137127"
+              ]
+            }
+          ],
+          "verification": {
+            "checksum_type": "sha512",
+            "compressed_bytes": 1137127,
+            "open_bytes": 16035022,
+            "size_matches": true,
+            "open_size_matches": true,
+            "checksum_matches": true,
+            "open_checksum_matches": true,
+            "frame_header": "28b52ffd0060",
+            "single_frame": true,
+            "trailing_bytes": 0
+          }
+        },
+        "updateinfo_sl_micro_extras_6_1": {
+          "repo_name": "SUSE:Products:SL-Micro-Extras:6.1:x86_64",
+          "responses": [
+            {
+              "url_path": "/ibs/SUSE/Products/SL-Micro-Extras/6.1/x86_64/product/repodata/fe383537714cf8a669d3f670a2afa112fd09d78a1da5b591ca4b6d5d54282a9254bf24fd4e44bee708c00fb832dcb11b8fa5c438d28206cf975eec68b193d634-updateinfo.xml.zst",
+              "status": 302,
+              "content_type": "text/xml",
+              "content_length": [
+                "0"
+              ],
+              "location": "https://dist.suse.de/ibs/SUSE/Products/SL-Micro-Extras/6.1/x86_64/product/repodata/fe383537714cf8a669d3f670a2afa112fd09d78a1da5b591ca4b6d5d54282a9254bf24fd4e44bee708c00fb832dcb11b8fa5c438d28206cf975eec68b193d634-updateinfo.xml.zst"
+            },
+            {
+              "url_path": "/ibs/SUSE/Products/SL-Micro-Extras/6.1/x86_64/product/repodata/fe383537714cf8a669d3f670a2afa112fd09d78a1da5b591ca4b6d5d54282a9254bf24fd4e44bee708c00fb832dcb11b8fa5c438d28206cf975eec68b193d634-updateinfo.xml.zst",
+              "status": 200,
+              "content_type": "application/zstd",
+              "content_length": [
+                "596412"
+              ]
+            }
+          ],
+          "verification": {
+            "checksum_type": "sha512",
+            "compressed_bytes": 596412,
+            "open_bytes": 4352782,
+            "size_matches": true,
+            "open_size_matches": true,
+            "checksum_matches": true,
+            "open_checksum_matches": true,
+            "frame_header": "28b52ffd0060",
+            "single_frame": true,
+            "trailing_bytes": 0
+          }
+        },
+        "updateinfo_sle_ha_16_0": {
+          "repo_name": "SUSE:Products:SLE-Product-HA:16.0:x86_64",
+          "responses": [
+            {
+              "url_path": "/ibs/SUSE/Products/SLE-Product-HA/16.0/x86_64/product/repodata/742ed16d67f18eecadaa35c73cd12b35e4e843689cefe41319f60900b18f75ab55631128e43feaee42cbaafdf9bff0d6976539599970db9c7d2808838f74c7dc-updateinfo.xml.zst",
+              "status": 302,
+              "content_type": "text/xml",
+              "content_length": [
+                "0"
+              ],
+              "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-Product-HA/16.0/x86_64/product/repodata/742ed16d67f18eecadaa35c73cd12b35e4e843689cefe41319f60900b18f75ab55631128e43feaee42cbaafdf9bff0d6976539599970db9c7d2808838f74c7dc-updateinfo.xml.zst"
+            },
+            {
+              "url_path": "/ibs/SUSE/Products/SLE-Product-HA/16.0/x86_64/product/repodata/742ed16d67f18eecadaa35c73cd12b35e4e843689cefe41319f60900b18f75ab55631128e43feaee42cbaafdf9bff0d6976539599970db9c7d2808838f74c7dc-updateinfo.xml.zst",
+              "status": 200,
+              "content_type": "application/zstd",
+              "content_length": [
+                "716949"
+              ]
+            }
+          ],
+          "verification": {
+            "checksum_type": "sha512",
+            "compressed_bytes": 716949,
+            "open_bytes": 5467078,
+            "size_matches": true,
+            "open_size_matches": true,
+            "checksum_matches": true,
+            "open_checksum_matches": true,
+            "frame_header": "28b52ffd0060",
+            "single_frame": true,
+            "trailing_bytes": 0
+          }
+        },
+        "updateinfo_sles_16_0": {
+          "repo_name": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+          "responses": [
+            {
+              "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/0b890bc8204699d5c301091f279f6ad9df0e70f9fce9488ca070b7c21124214e469301e86c38b504336d8eb0a0659f30644d1f408659b15c873aec82fb1b6b76-updateinfo.xml.zst",
+              "status": 302,
+              "content_type": "text/xml",
+              "content_length": [
+                "0"
+              ],
+              "location": "https://dist.suse.de/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/0b890bc8204699d5c301091f279f6ad9df0e70f9fce9488ca070b7c21124214e469301e86c38b504336d8eb0a0659f30644d1f408659b15c873aec82fb1b6b76-updateinfo.xml.zst"
+            },
+            {
+              "url_path": "/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/repodata/0b890bc8204699d5c301091f279f6ad9df0e70f9fce9488ca070b7c21124214e469301e86c38b504336d8eb0a0659f30644d1f408659b15c873aec82fb1b6b76-updateinfo.xml.zst",
+              "status": 200,
+              "content_type": "application/zstd",
+              "content_length": [
+                "1810956"
+              ]
+            }
+          ],
+          "verification": {
+            "checksum_type": "sha512",
+            "compressed_bytes": 1810956,
+            "open_bytes": 16934432,
+            "size_matches": true,
+            "open_size_matches": true,
+            "checksum_matches": true,
+            "open_checksum_matches": true,
+            "frame_header": "28b52ffd0060",
+            "single_frame": true,
+            "trailing_bytes": 0
+          }
+        },
+        "primary_sl_micro_extras_6_1": {
+          "repo_name": "SUSE:Products:SL-Micro-Extras:6.1:x86_64",
+          "responses": [
+            {
+              "url_path": "/ibs/SUSE/Products/SL-Micro-Extras/6.1/x86_64/product/repodata/dd15c145cddc05e15dc2fc3c80688f385ec783cdee7461233f5b7c8a310d612e43f923c9e0114ef69920b5e6a00f0a494a292bb058fcc05d5171947ec3468e46-primary.xml.zst",
+              "status": 200,
+              "content_type": "application/x-download;name=\"dd15c145cddc05e15dc2fc3c80688f385ec783cdee7461233f5b7c8a310d612e43f923c9e0114ef69920b5e6a00f0a494a292bb058fcc05d5171947ec3468e46-primary.xml.zst\"",
+              "content_length": [
+                "46917"
+              ]
+            }
+          ],
+          "verification": {
+            "checksum_type": "sha512",
+            "compressed_bytes": 46917,
+            "open_bytes": 517847,
+            "size_matches": true,
+            "open_size_matches": true,
+            "checksum_matches": true,
+            "open_checksum_matches": true,
+            "frame_header": "28b52ffd0060",
+            "single_frame": true,
+            "trailing_bytes": 0
+          }
+        },
+        "primary_sle_ha_16_0": {
+          "repo_name": "SUSE:Products:SLE-Product-HA:16.0:x86_64",
+          "responses": [
+            {
+              "url_path": "/ibs/SUSE/Products/SLE-Product-HA/16.0/x86_64/product/repodata/0489c798ca472c5755fffd29b38a604e1bd4b07cc6f301b6f99fbb1c0bebae700a99055cd753147d1aef1d8811a890320e9c67a6d1e08ea0416d76c5b1d9b37c-primary.xml.zst",
+              "status": 200,
+              "content_type": "application/x-download;name=\"0489c798ca472c5755fffd29b38a604e1bd4b07cc6f301b6f99fbb1c0bebae700a99055cd753147d1aef1d8811a890320e9c67a6d1e08ea0416d76c5b1d9b37c-primary.xml.zst\"",
+              "content_length": [
+                "67110"
+              ]
+            }
+          ],
+          "verification": {
+            "checksum_type": "sha512",
+            "compressed_bytes": 67110,
+            "open_bytes": 866781,
+            "size_matches": true,
+            "open_size_matches": true,
+            "checksum_matches": true,
+            "open_checksum_matches": true,
+            "frame_header": "28b52ffd0060",
+            "single_frame": true,
+            "trailing_bytes": 0
+          }
+        }
+      }
     }
   }
 }

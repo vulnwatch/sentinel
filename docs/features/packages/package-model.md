@@ -122,9 +122,10 @@ Delivery progress is tracked independently from affectedness:
   `TicketPackageProduct`): confirms that the fix reached the product, through
   an `updateinfo.xml` advisory, a track release that reached the product's
   repositories, a release build that the product's GA pool ships, the
-  codestream's GA project, or, for a Git track, a build that the product's
-  repositories ship and that an advisory of the track published no earlier
-  than the first advisory of the fix
+  codestream's GA project, or, for a Git track, a build of the package or of
+  one of its flavors that the product's repositories ship and that an advisory
+  of the track's Products published no earlier than the first advisory of the
+  fix
 
 The `delivery_status` is persisted as a column (not computed from request-action
 joins at query time) because request reconciliation, presentation, and anomaly
@@ -712,10 +713,11 @@ then shipped builds:
   its issued time, the time of the update's build, which precedes its
   publication.
 - `shipped_build`: a repository of the Product ships a source RPM of the
-  package that a stable advisory of the track's Products published no earlier
-  than their first security advisory that names the Ticket CVE; `released_at`
-  stays `NULL`. It covers the Products, such as container base images, that
-  publish no advisory of their own.
+  package, or of one of its flavors, that a stable advisory of the track's
+  Products published no earlier than their first security advisory that names
+  the Ticket CVE; `released_at` stays `NULL`. It covers the Products, such as
+  container base images, that publish no advisory of their own, and those
+  that ship a package only through its flavors.
 
 Matching completes independently for each `TicketPackageProduct`; one
 Product/package match never suppresses an unresolved sibling package. No
