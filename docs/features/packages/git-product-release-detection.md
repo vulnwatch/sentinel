@@ -208,9 +208,8 @@ For one occurrence below track `T`, of package `L` and Ticket CVE `X`:
 - The **qualifying builds** are the source RPM file names
   (`../integrations/product-repository-downloads.md`, Source package entries)
   of the builds of every track advisory whose issued time is no earlier than
-  the fix time. A qualifying build names every sibling advisory whose source
-  entry it is among those builds; a file name that several sibling advisories
-  list names each of them.
+  the fix time. A qualifying build names each sibling advisory whose source
+  entry with that file name is among the builds of such a track advisory.
 
 ### Decision
 
