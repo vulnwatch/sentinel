@@ -585,13 +585,15 @@ v3.103.1:
 Not verified: the responses for a renamed repository and for a deleted pull
 request.
 
-A read-only end-to-end run on 2026-12-30, with eight Tickets of released CVEs
-in the 11 Git codestreams whose packages carry CVE fixes, set `FIXED` and
-`RELEASED` on every track whose sources' changelog names the CVE, on package
-addition and without further changes. This included a Ticket of SUSE Linux
-Micro 6.0 whose fix landed only in `SUSE:SLFO:1.0`, through the covering
-track, and a kernel track whose own codestream does not contain the package,
-through `SUSE:SLFO:Kernel:1.0`. A second run changed nothing.
+An end-to-end run on 2026-12-30, against a throwaway database and read-only
+toward every external source, with eight Tickets of released CVEs in the 11
+Git codestreams whose packages carry CVE fixes, set `FIXED` and `RELEASED` on
+every track whose sources' changelog names the CVE, on package addition and
+without further changes. This included the
+`SUSE:ALP:Source:Standard:Core:1.0` track of SUSE Linux Micro 6.0, whose own
+changelog does not name the CVE, through the covering `SUSE:SLFO:1.0` track,
+and a kernel track whose own codestream does not contain the package, through
+`SUSE:SLFO:Kernel:1.0`. A second run changed nothing.
 
 The evidence rules were checked against published data on the same day. Of
 58,369 pairs of an update and a CVE in the `_patchinfo` files of six

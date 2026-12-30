@@ -269,12 +269,17 @@ completes without evidence is examined again on every run.
   Shipped builds).
 - **Updates of several packages.** An advisory names the CVEs of its complete
   update. A package of that update therefore receives `advisory` evidence for
-  a CVE that only another package of the update fixes, and its `qa` milestone
-  reads as completed. The track keeps the affectedness that its changelog
-  shows (`git-track-release-detection.md`), so the Ticket does not reach
-  `Resolved` through this evidence alone. When the package later receives its
-  own fix for the CVE, the recorded evidence satisfies the gate as soon as the
-  track is `FIXED`, before that fix is published to the Product.
+  a CVE that only another package of the update fixes, and the same advisory
+  sets the fix time of its track advisories, so a sibling Product without an
+  advisory of its own can receive `shipped_build` evidence. When every
+  actionable eligible Product of the track has such evidence, its `qa`
+  milestone, and through Monotonicity every earlier one, reads as completed
+  (`docs/features/tickets/ticket-deadlines.md`). The track keeps the
+  affectedness that its changelog shows (`git-track-release-detection.md`), so
+  the Ticket does not reach `Resolved` through this evidence alone. When the
+  package later receives its own fix for the CVE, the recorded evidence
+  satisfies the gate as soon as the track is `FIXED`, before that fix is
+  published to the Product.
 - **Removed fix.** A build that a track advisory published no earlier than
   the fix time is taken to carry the fix. A later build that dropped the fix,
   for example by a reverted patch, still counts.
@@ -304,7 +309,7 @@ completes without evidence is examined again on every run.
 - **Kernel flavors.** SUSE Linux Enterprise High Availability Extension and
   SUSE Linux Micro Extras ship the kernel only through its flavors. Their
   advisories and builds carry the source package names of the flavors, such as
-  `kernel-default`, `kernel-syms`, `kernel-obs-build`, or `kernel-rt`, and
+  `kernel-default`, `kernel-64kb`, `kernel-syms`, or `kernel-obs-build`, and
   never `kernel-source`. A `kernel-source` occurrence of these Products
   therefore has no evidence, although the Product ships the fixed build, and
   keeps its Ticket below `Resolved` until an analyst excludes the Product or
@@ -665,16 +670,17 @@ the IBS API, established the evidence:
   file name with 16.0. Of the pairs that an advisory of 16.0 fixes and whose
   package 16.1 ships, 30,620 had no advisory of 16.1.
 
-A read-only end-to-end run on 2026-12-30, against a throwaway database with
-the real Product catalog, covered one released CVE in each of the 11 Git
-codestreams whose packages a changelog can name CVEs for; the other 10 hold
-only release packages, and none of their sampled changelogs names a CVE.
-Every Product occurrence below a fixed track received `advisory` or
-`shipped_build` evidence, except the cases of the Accepted Limitations Fix
-before the Product's first shipment, Products without an advisory of the fix,
-and Kernel flavors, and one Product that had not yet published the fix. An update of several packages
-recorded `advisory` evidence for a package whose own changelog does not name
-the CVE (Updates of several packages). A second run recorded nothing.
+An end-to-end run on 2026-12-30, against a throwaway database with the real
+Product catalog and read-only toward every external source, covered at least
+one released CVE in each of the 11 Git codestreams whose packages carry CVE
+fixes; the other 10 hold only release packages, and none of their sampled
+changelogs names a CVE. Every Product occurrence below a fixed track received
+`advisory` or `shipped_build` evidence, except the cases of the Accepted
+Limitations Fix before the Product's first shipment, Products without an
+advisory of the fix, and Kernel flavors. One more Product had not yet
+published the fix. An update of several packages recorded `advisory`
+evidence for a package whose own changelog does not name the CVE (Updates of
+several packages). A second run recorded nothing.
 
 No hostile document was observed. A change to a consumer of these responses
 freshly verifies representative live responses and retains sanitized fixtures
