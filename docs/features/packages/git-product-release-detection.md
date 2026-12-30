@@ -258,7 +258,23 @@ completes without evidence is examined again on every run.
   is detected.
 - **Products without an advisory of the fix.** A Product whose repositories
   have no matching advisory, and whose sibling Products have no track advisory
-  that names the Ticket CVE, has no evidence.
+  that names the Ticket CVE, has no evidence. An example is SUSE Multi-Linux
+  Manager Beta Client Tools for SLE 16, whose repositories have no
+  `updateinfo` and whose tracks serve no other Product.
+- **Advisories without references.** A stable advisory with an empty
+  `references` fails the Updateinfo Document contract, so it is no track
+  advisory and publishes no qualifying build. A build that only such an
+  advisory published gives no `shipped_build` evidence
+  ([External Contract Verification Status](#external-contract-verification-status),
+  Shipped builds).
+- **Updates of several packages.** An advisory names the CVEs of its complete
+  update. A package of that update therefore receives `advisory` evidence for
+  a CVE that only another package of the update fixes, and its `qa` milestone
+  reads as completed. The track keeps the affectedness that its changelog
+  shows (`git-track-release-detection.md`), so the Ticket does not reach
+  `Resolved` through this evidence alone. When the package later receives its
+  own fix for the CVE, the recorded evidence satisfies the gate as soon as the
+  track is `FIXED`, before that fix is published to the Product.
 - **Removed fix.** A build that a track advisory published no earlier than
   the fix time is taken to carry the fix. A later build that dropped the fix,
   for example by a reverted patch, still counts.
@@ -285,6 +301,14 @@ completes without evidence is examined again on every run.
   `kernel-livepatch-MICRO-6-0_Update_29`, and an advisory that names only live
   patches does not match a `kernel-source` occurrence. The real-time kernel is
   the source package `kernel-source-rt`.
+- **Kernel flavors.** SUSE Linux Enterprise High Availability Extension and
+  SUSE Linux Micro Extras ship the kernel only through its flavors. Their
+  advisories and builds carry the source package names of the flavors, such as
+  `kernel-default`, `kernel-syms`, `kernel-obs-build`, or `kernel-rt`, and
+  never `kernel-source`. A `kernel-source` occurrence of these Products
+  therefore has no evidence, although the Product ships the fixed build, and
+  keeps its Ticket below `Resolved` until an analyst excludes the Product or
+  overrides its eligibility.
 - **Architectures.** One repository of the Product is enough: release is
   tracked per Product, not per architecture. An update published for one
   architecture only releases the Product.
@@ -640,6 +664,17 @@ the IBS API, established the evidence:
 - **First shipment.** SUSE Linux Enterprise Server 16.1 shared one source RPM
   file name with 16.0. Of the pairs that an advisory of 16.0 fixes and whose
   package 16.1 ships, 30,620 had no advisory of 16.1.
+
+A read-only end-to-end run on 2026-12-30, against a throwaway database with
+the real Product catalog, covered one released CVE in each of the 11 Git
+codestreams whose packages a changelog can name CVEs for; the other 10 hold
+only release packages, and none of their sampled changelogs names a CVE.
+Every Product occurrence below a fixed track received `advisory` or
+`shipped_build` evidence, except the cases of the Accepted Limitations Fix
+before the Product's first shipment, Products without an advisory of the fix,
+and Kernel flavors, and one Product that had not yet published the fix. An update of several packages
+recorded `advisory` evidence for a package whose own changelog does not name
+the CVE (Updates of several packages). A second run recorded nothing.
 
 No hostile document was observed. A change to a consumer of these responses
 freshly verifies representative live responses and retains sanitized fixtures
