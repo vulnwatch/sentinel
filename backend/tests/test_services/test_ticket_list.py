@@ -50,6 +50,7 @@ from app.core.enums import (
     MilestonePhase,
     MilestoneStatus,
     PackageStatus,
+    ProductReleaseEvidence,
     Role,
     Scope,
     Severity,
@@ -1958,9 +1959,11 @@ class TestOverdueFilter:
         triage_only = await ticket_factory(
             status=TicketStatus.NEW.value, created_at=CREATED_AT
         )
-        await deadline_world.build(
-            # A released Git track has `submission` and `um` done and an
-            # unobservable (`null`) `qa`; `Analyzed` has completed triage.
+        # A released Git track has `submission` and `um` done, and its `qa`
+        # is observed like that of an IBS track: overdue while its Product
+        # has no release evidence, done once it has one (ticket-deadlines.md,
+        # Observability of Later Phases). `Analyzed` has completed triage.
+        git_unreleased = await deadline_world.build(
             _overdue_track_case(
                 "git",
                 workflow_type=WorkflowType.GIT,
@@ -1969,14 +1972,28 @@ class TestOverdueFilter:
                 delivery_status=DeliveryStatus.RELEASED,
             )
         )
+        await deadline_world.build(
+            _overdue_track_case(
+                "git-released",
+                workflow_type=WorkflowType.GIT,
+                ticket_status=TicketStatus.ANALYZED,
+                track_status=PackageStatus.FIXED,
+                delivery_status=DeliveryStatus.RELEASED,
+                products=(
+                    ProductEvidence(
+                        released=True, evidence=ProductReleaseEvidence.SHIPPED_BUILD
+                    ),
+                ),
+            )
+        )
 
         both = [MilestonePhase.SUBMISSION, MilestonePhase.TRIAGE]
         assert set(await _ids(db_session, overdue=both)) == _set(
             [submission.ticket, triage_only]
         )
-        assert await _ids(db_session, overdue=[MilestonePhase.QA]) == [
-            _sntl(submission.ticket)
-        ]
+        assert set(await _ids(db_session, overdue=[MilestonePhase.QA])) == _set(
+            [submission.ticket, git_unreleased.ticket]
+        )
         assert await _ids(db_session, overdue=both, status=[TicketStatus.NEW]) == [
             _sntl(triage_only)
         ]

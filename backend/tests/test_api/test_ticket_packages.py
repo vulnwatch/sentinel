@@ -857,4 +857,12 @@ class TestOpenApiContract:
             description = milestones[phase]["description"]
             assert actor in description, phase
             assert "unrelated to `delivery_status = pending`" in description, phase
+            # The only unobservable phases are the later phases of a Ticket
+            # without a CVE; a Git track observes every phase
+            # (ticket-deadlines.md, Observability of Later Phases).
+            assert (
+                "cannot observe the phase for this track: every later phase "
+                "of a Ticket without a CVE)" in description
+            ), phase
+            assert "Git track)" not in description, phase
         assert "never phases" in track["current_phase"]["description"]

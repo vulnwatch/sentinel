@@ -624,7 +624,6 @@ def _assemble_track(
     milestones = resolve_track_milestones(
         due_dates=due_dates,
         ticket_has_cve=ticket.has_cve,
-        workflow_type=workflow_type,
         track_status=status,
         track_actionable=actionable,
         has_actionable_eligible_product=bool(actionable_eligible),

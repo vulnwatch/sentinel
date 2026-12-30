@@ -33,7 +33,6 @@ from app.core.enums import (
     PackageStatus,
     Severity,
     TicketStatus,
-    WorkflowType,
 )
 from app.services import ticket_deadlines
 from app.services.ticket_deadlines import (
@@ -113,7 +112,6 @@ def _milestones(**overrides: object) -> TrackMilestones:
             coordinated_release_at=None,
         ),
         "ticket_has_cve": True,
-        "workflow_type": WorkflowType.IBS,
         "track_status": PackageStatus.AFFECTED,
         "track_actionable": True,
         "has_actionable_eligible_product": True,
@@ -679,14 +677,12 @@ class TestResolveTrackMilestones:
             assert _milestone_tuple(result) == ((None, None, None, None), None)
 
     @pytest.mark.parametrize("track_status", list(PackageStatus))
-    @pytest.mark.parametrize("workflow_type", list(WorkflowType))
     def test_non_actionable_track_is_all_not_applicable(
-        self, track_status: PackageStatus, workflow_type: WorkflowType
+        self, track_status: PackageStatus
     ) -> None:
         result = _milestones(
             track_actionable=False,
             track_status=track_status,
-            workflow_type=workflow_type,
             delivery_status=DeliveryStatus.RELEASED,
             all_actionable_eligible_released=True,
             evaluation_instant=AFTER_ALL_DUE,
@@ -703,6 +699,23 @@ class TestResolveTrackMilestones:
         )
 
         assert result.qa is MilestoneStatus.NOT_APPLICABLE
+
+    def test_signature_takes_no_workflow_type(self) -> None:
+        """The rules are the same for both workflows, so the function takes
+        no workflow type (ticket-deadlines.md, `resolve_track_milestones()`)."""
+        parameters = inspect.signature(resolve_track_milestones).parameters
+
+        assert list(parameters) == [
+            "due_dates",
+            "ticket_has_cve",
+            "track_status",
+            "track_actionable",
+            "has_actionable_eligible_product",
+            "all_actionable_eligible_released",
+            "delivery_status",
+            "has_um_evidence",
+            "evaluation_instant",
+        ]
 
     def test_naive_instant_raises(self) -> None:
         with pytest.raises(ValueError, match="evaluation_instant"):
@@ -753,7 +766,6 @@ class TestMilestoneInvariantsExhaustive:
         combos: list[dict[str, object]] = []
         for values in itertools.product(
             [True, False],  # ticket_has_cve
-            list(WorkflowType),
             list(PackageStatus),
             [True, False],  # has_actionable_eligible_product
             [True, False],  # all_actionable_eligible_released
@@ -766,7 +778,6 @@ class TestMilestoneInvariantsExhaustive:
                     zip(
                         [
                             "ticket_has_cve",
-                            "workflow_type",
                             "track_status",
                             "has_actionable_eligible_product",
                             "all_actionable_eligible_released",
@@ -791,13 +802,12 @@ class TestMilestoneInvariantsExhaustive:
             result = _milestones(**combo)
             statuses = [result.status_of(phase) for phase in MilestonePhase]
             later = statuses[1:]
-            git = combo["workflow_type"] is WorkflowType.GIT
-            observed = 0 if not combo["ticket_has_cve"] else 2 if git else 3
+            observed = 3 if combo["ticket_has_cve"] else 0
 
             # Triage is always evaluated on an actionable track with an SLA.
             assert statuses[0] in evaluated
-            # Without a CVE no later phase is observable; a Git track never
-            # observes `qa` (Observability of Later Phases).
+            # Without a CVE no later phase is observable; with one, every
+            # later phase is (Observability of Later Phases).
             assert later[observed:] == [None] * (3 - observed)
             # The observable later phases share one applicability outcome.
             if any(status is MilestoneStatus.NOT_APPLICABLE for status in later):
@@ -1025,7 +1035,6 @@ class TestTicketCurrentPhaseInvariantsExhaustive:
         results = {_milestones(track_actionable=False, evaluation_instant=instant)}
         for values in itertools.product(
             [True, False],  # ticket_has_cve
-            list(WorkflowType),
             [s for s in PackageStatus if s is not PackageStatus.ANALYSIS],
             [True, False],  # has_actionable_eligible_product
             [True, False],  # all_actionable_eligible_released
@@ -1034,7 +1043,6 @@ class TestTicketCurrentPhaseInvariantsExhaustive:
         ):
             names = (
                 "ticket_has_cve",
-                "workflow_type",
                 "track_status",
                 "has_actionable_eligible_product",
                 "all_actionable_eligible_released",

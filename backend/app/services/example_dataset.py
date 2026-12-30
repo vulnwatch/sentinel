@@ -916,7 +916,7 @@ _PACKAGES: Final[frozendict[str, _Package]] = frozendict(
                 26,
                 "fictional-libidn",
                 "bwilson",
-                (_Track(_GIT_16, _GIT, (_SERVER_16,)),),
+                (_Track(_GIT_16, _GIT, (_SERVER_16, _MICRO_6_2)),),
                 (),
             ),
             _Package(
@@ -1017,6 +1017,13 @@ _RELEASED_DAYS_AGO: Final = 2
 _TRACK_RELEASE_REQUEST: Final = 900003
 _TRACK_RELEASED_DAYS_AGO: Final = 3
 _GA_PROJECT: Final = "SUSE:FLES-Micro-6.2:GA"
+
+# The Product release records of the `fictional-libidn` Git track of
+# `SNTL-26` (Tickets, `SNTL-26`): the advisory of `Micro 6.2` at
+# `T - 22d`, and the shipped build of the same advisory for `Server 16.0`,
+# without a time.
+_GIT_RELEASE_ADVISORY: Final = "SUSE-FLES-Micro-6.2-1"
+_GIT_RELEASED_DAYS_AGO: Final = 22
 
 # IBS Requests: number -> (type, incident, upstream created in days before T)
 _MI: Final = IBSRequestActionType.MAINTENANCE_INCIDENT
@@ -2026,11 +2033,21 @@ class _Load:
             await self.run(apply)
 
     async def product_release(
-        self, name: str, reference: str, cpe: str, evidence: ProductReleaseEvidence
+        self,
+        name: str,
+        reference: str,
+        cpe: str,
+        evidence: ProductReleaseEvidence,
+        *,
+        advisory: str = _RELEASE_ADVISORY,
+        advisory_days_ago: int = _RELEASED_DAYS_AGO,
     ) -> None:
         """Product release detection records the release of `cpe` on the
         track `reference` of `name` with `evidence` and the fictional time
-        and context of that evidence (a system operation)."""
+        and context of that evidence (a system operation). `advisory` is
+        the advisory identifier of `advisory` and `shipped_build` evidence,
+        and `advisory_days_ago` the issued time of `advisory` evidence in
+        days before `T`."""
         ticket_id = self.ticket_ids[_PACKAGES[name].ticket]
         released_at: datetime | None = None
         advisory_id: str | None = None
@@ -2038,8 +2055,10 @@ class _Load:
         ga_project: str | None = None
         match evidence:
             case ProductReleaseEvidence.ADVISORY:
-                released_at = self.now - timedelta(days=_RELEASED_DAYS_AGO)
-                advisory_id = _RELEASE_ADVISORY
+                released_at = self.now - timedelta(days=advisory_days_ago)
+                advisory_id = advisory
+            case ProductReleaseEvidence.SHIPPED_BUILD:
+                advisory_id = advisory
             case ProductReleaseEvidence.TRACK_RELEASE:
                 released_at = self.now - timedelta(days=_TRACK_RELEASED_DAYS_AGO)
                 release_request_number = _TRACK_RELEASE_REQUEST
@@ -2477,6 +2496,21 @@ class _Load:
         await self.suse_assessment("CVE-2099-0024")
         await self.ibs_observations("fictional-glibc")
         await self.git_observations("fictional-libidn")
+        await self.product_release(
+            "fictional-libidn",
+            _GIT_16,
+            _MICRO_6_2,
+            ProductReleaseEvidence.ADVISORY,
+            advisory=_GIT_RELEASE_ADVISORY,
+            advisory_days_ago=_GIT_RELEASED_DAYS_AGO,
+        )
+        await self.product_release(
+            "fictional-libidn",
+            _GIT_16,
+            _SERVER_16,
+            ProductReleaseEvidence.SHIPPED_BUILD,
+            advisory=_GIT_RELEASE_ADVISORY,
+        )
         # SNTL-27
         await self.add_package("fictional-bind")
         await self.track_status("fictional-bind", _SP7_UPDATE, affected, "asmith")

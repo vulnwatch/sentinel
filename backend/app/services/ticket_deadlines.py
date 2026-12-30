@@ -39,7 +39,6 @@ from app.core.enums import (
     PackageStatus,
     Severity,
     TicketStatus,
-    WorkflowType,
 )
 
 SLA_TIER_DAYS: Final[frozendict[Severity, int]] = frozendict(
@@ -277,7 +276,6 @@ def resolve_track_milestones(
     *,
     due_dates: DueDates | None,
     ticket_has_cve: bool,
-    workflow_type: WorkflowType,
     track_status: PackageStatus,
     track_actionable: bool,
     has_actionable_eligible_product: bool,
@@ -292,10 +290,10 @@ def resolve_track_milestones(
     status and `current_phase` is `None`; (2) a non-actionable track →
     every status is `not_applicable` and `current_phase` is `done`;
     (3) otherwise `triage` is always evaluated. `submission`, `um`, and
-    `qa` are `None` when the Ticket has no CVE, and `qa` is also `None`
-    for a Git track; each observable one
-    is `not_applicable` unless the track status is `ANALYSIS`,
-    `AFFECTED`, or `FIXED` with at least one actionable eligible Product.
+    `qa` are `None` when the Ticket has no CVE; each observable one is
+    `not_applicable` unless the track status is `ANALYSIS`, `AFFECTED`, or
+    `FIXED` with at least one actionable eligible Product. The rules are
+    the same for both workflows, so the function takes no workflow type.
 
     An evaluated phase is completed when it, or any later evaluated
     phase, has completion evidence: `triage` — track status is not
@@ -329,11 +327,6 @@ def resolve_track_milestones(
             triage=na, submission=na, um=na, qa=na, current_phase=CurrentPhase.DONE
         )
 
-    observable: dict[MilestonePhase, bool] = {
-        MilestonePhase.SUBMISSION: ticket_has_cve,
-        MilestonePhase.UM: ticket_has_cve,
-        MilestonePhase.QA: ticket_has_cve and workflow_type != WorkflowType.GIT,
-    }
     later_applicable = (
         track_status in LATER_PHASE_APPLICABLE_STATUSES
         and has_actionable_eligible_product
@@ -350,7 +343,7 @@ def resolve_track_milestones(
     # Phases fixed by observability/applicability; absent phases are evaluated.
     fixed: dict[MilestonePhase, MilestoneStatus | None] = {}
     for phase in _PHASES[1:]:
-        if not observable[phase]:
+        if not ticket_has_cve:
             fixed[phase] = None
         elif not later_applicable:
             fixed[phase] = MilestoneStatus.NOT_APPLICABLE

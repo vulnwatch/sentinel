@@ -1207,8 +1207,9 @@ It holds the complete set of pull requests of the track in the listed state:
 
 `SNTL-26` shows a codestream pull request that another one replaced. Its last
 observation proves the fix, but `jdoe` has already set the track to `FIXED`, so
-the affectedness does not change. The Ticket stays open although its Git track
-is `FIXED` and `RELEASED`: the eligible Product is not released.
+the affectedness does not change. The Ticket stays `Analyzed` although its Git
+track is `FIXED` and `RELEASED` and its Products are released (Tickets): its
+`AFFECTED` IBS track is not resolution-complete.
 
 ### References
 
