@@ -35,8 +35,6 @@ LEAD_BYTES: Final = 96
 LEAD_MAGIC: Final = b"\xed\xab\xee\xdb"
 LEAD_MAJOR_VERSIONS: Final = frozenset({3, 4})
 HEADER_MAGIC: Final = b"\x8e\xad\xe8\x01"
-MIN_HEADER_START: Final = LEAD_BYTES + 16
-"""The smallest header range start: the lead and one header introduction."""
 
 SIGTAG_SHA256: Final = 273
 RPMTAG_SOURCERPM: Final = 1044

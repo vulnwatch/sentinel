@@ -947,8 +947,10 @@ class TestShippedChangelog:
         )
         repositories.ship(BCI, {build(): _changelog(occurrence.cve_id)})
         repositories.ship(SERVER_AARCH64, {build(): _changelog(occurrence.cve_id)})
+        # The later repository fails: a changelog evaluation would decide by
+        # the complete BCI repository and read its header.
         repositories.script(
-            repositories.artifact_url(BCI, "primary"),
+            repositories.artifact_url(SERVER_AARCH64, "primary"),
             lambda _: xml_response(b"<html/>", status=502, content_type="text/html"),
         )
 
@@ -957,7 +959,7 @@ class TestShippedChangelog:
 
         assert result == _summary(selected=1, failed=1)
         assert logged(logs, OCCURRENCE_FAILED) == [
-            occurrence_failed(occurrence, BCI, "http_status")
+            occurrence_failed(occurrence, SERVER_AARCH64, "http_status")
         ]
         assert repositories.header_requests() == 0
 

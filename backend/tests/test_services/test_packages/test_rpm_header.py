@@ -24,7 +24,6 @@ import pytest
 from app.services.packages.ibs_repodata import RepositoryDataError
 from app.services.packages.rpm_header import (
     LEAD_MAJOR_VERSIONS,
-    MIN_HEADER_START,
     parse_package_header,
 )
 from tests.support.ibs_download import FIXTURE_DIR
@@ -191,10 +190,6 @@ class TestValidHeader:
         built = package_header(name, _ENTRIES)
 
         assert _parse(built, source_rpm=name) == _ENTRIES
-
-    def test_minimum_header_start_constant(self) -> None:
-        """The lead and one header introduction (Primary Document)."""
-        assert MIN_HEADER_START == 112
 
 
 # --- Body length (`size`) ----------------------------------------------------------
