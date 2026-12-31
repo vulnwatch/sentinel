@@ -43,7 +43,7 @@ event type.
 | `package_excluded` | Package directly soft-deleted by an authorized acting user. Child tracks and Products are not modified and do not generate events; they become effectively excluded through the hierarchy | Acting user | Package name | `NULL` | `NULL` | `NULL` |
 | `package_restored` | Directly excluded package restored to ticket. Only the package record is restored — child records are not modified | Acting user | `NULL` | Package name | `NULL` | `NULL` |
 | `track_status_changed` | Track status changed (authorized user action, including CVE-less `manage_packages` or unrestricted `admin_ticket_ops` FIXED, or release detection) | Acting user for user-attributed changes, `NULL` for automatic transitions (e.g., release detected sets FIXED) | Old status | New status | `NULL` | `{"track": "...", "package": "..."}` (see detail contract) |
-| `product_released` | Product release evidence recorded: an advisory, a track release, a release build that the Product's pool ships, the codestream GA project, or a build that a repository of the Product ships | `NULL` | `NULL` | Recorded `released_at` timestamp in UTC ISO 8601 format; `NULL` for Product GA, codestream GA, and shipped build evidence, which have no time | `NULL` | Product subject plus `evidence` and its context (see detail contract) |
+| `product_released` | Product release evidence recorded: an advisory, a track release, a release build that the Product's pool ships, the codestream GA project, a build that a repository of the Product ships, or the changelogs of the builds that it ships | `NULL` | `NULL` | Recorded `released_at` timestamp in UTC ISO 8601 format; `NULL` for Product GA, codestream GA, shipped build, and shipped changelog evidence, which have no time | `NULL` | Product subject plus `evidence` and its context (see detail contract) |
 | `ticket_created` | Ticket created (CVE ingestion or manual creation) | `NULL` for automatic creation, creating user for manual creation | `NULL` | `NULL` | Exactly `Ticket created manually`, or `CVE ingested from {source}` using the canonical source label in `cve-service.md` | `NULL` |
 | `cve_associated` | CVE associated with a ticket that previously had no CVE | Acting user for explicit association; creating user or `NULL` when included in Ticket creation | `NULL` | CVE-ID string (e.g., `"CVE-2024-1234"`) | `NULL` | `NULL` |
 | `title_changed` | The Ticket's own title set, changed, or cleared, including when supplied at manual creation (see `tickets.md`, Title and Description) | Acting user (creating user at creation) | Previous title or `NULL` | New title or `NULL` | `NULL` | `NULL` |
@@ -399,7 +399,7 @@ types not listed here MUST set `detail` to `NULL`.
 | `track_status_changed` | `track` (string), `package` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl"}` |
 | `track_excluded` | `track` (string), `package` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl"}` |
 | `track_restored` | `track` (string), `package` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl"}` |
-| `product_released` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string), `evidence` (string) | `advisory_id` (string), `release_request_number` (integer), `ga_project` (string); exactly one, conditionally required | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6", "evidence": "advisory", "advisory_id": "SUSE-SU-2025:1234-1"}` |
+| `product_released` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string), `evidence` (string) | `advisory_id` (string), `release_request_number` (integer), `ga_project` (string), `repository` (string); exactly one, conditionally required | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6", "evidence": "advisory", "advisory_id": "SUSE-SU-2025:1234-1"}` |
 | `product_eligibility_changed` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string), `reason` (string) | `override_action` (string; conditionally required) | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6", "reason": "threshold"}` |
 | `product_excluded` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6"}` |
 | `product_restored` | `track` (string), `package` (string), `product_name` (string), `product_cpe` (string) | — | `{"track": "SUSE:SLE-15-SP6:Update", "package": "openssl", "product_name": "SLES 15 SP6", "product_cpe": "cpe:/o:suse:sles:15:sp6"}` |
@@ -442,22 +442,26 @@ types not listed here MUST set `detail` to `NULL`.
   `docs/features/platform/audit-trail-infrastructure.md` for other kwarg
   validation failures.
 - `product_released`: `evidence` is the recorded `release_evidence` value,
-  exactly `advisory`, `track_release`, `product_ga`, `codestream_ga`, or
-  `shipped_build`. Its context key is required for that value and absent for
+  exactly `advisory`, `track_release`, `product_ga`, `codestream_ga`,
+  `shipped_build`, or `shipped_changelog`. Its context key is required for
+  that value and absent for
   the others: `advisory_id`, the validated advisory identifier, for `advisory`,
   and for `shipped_build`, where it names the advisory that published the build
   that a repository of the Product ships; `release_request_number`, the
   positive number of an IBS release request, for `track_release`, where it
   delivered the fix, and for `product_ga`, where it released the build that the
-  Product's pool ships; and `ga_project`, the IBS GA project whose source
-  contains the fix, for `codestream_ga`. `new_value` is the recorded
-  `released_at` for `advisory` and `track_release` and `NULL` for `product_ga`,
-  `codestream_ga`, and `shipped_build`. `TicketAuditLog.log_event()` MUST
-  reject an `evidence` value outside the five values, a missing context key, a
-  context key of another evidence, a non-positive or non-integer
-  `release_request_number`, and a `new_value` that is `NULL` for `advisory` or
-  `track_release` or set for `product_ga`, `codestream_ga`, or `shipped_build`,
-  raising `ValueError`. An event recorded before `evidence` existed keeps its
+  Product's pool ships; `ga_project`, the IBS GA project whose source
+  contains the fix, for `codestream_ga`; and `repository`, the exact
+  `repo_name` of the Product repository whose shipped builds were read, for
+  `shipped_changelog`. `new_value` is the recorded `released_at` for
+  `advisory` and `track_release` and `NULL` for `product_ga`,
+  `codestream_ga`, `shipped_build`, and `shipped_changelog`.
+  `TicketAuditLog.log_event()` MUST reject an `evidence` value outside the six
+  values, a missing context key, a context key of another evidence, a
+  non-positive or non-integer `release_request_number`, an empty or non-string
+  `repository`, and a `new_value` that is `NULL` for `advisory` or
+  `track_release` or set for `product_ga`, `codestream_ga`, `shipped_build`,
+  or `shipped_changelog`, raising `ValueError`. An event recorded before `evidence` existed keeps its
   `advisory_id` without `evidence`; it records advisory evidence.
 - `priority_changed`: a direct override event (non-NULL `user_id`) requires
   `detail = {"override_action": ...}` with exactly `set` (no override to a
@@ -997,7 +1001,8 @@ required event sequence or explicit no-event outcome. For audited mutations:
    `Product.display_name` at mutation time, never `Product.name`
 9. `product_released.new_value` equals the actual persisted `released_at`
    timestamp, including retroactive advisory and track release times, and is
-   `NULL` for Product GA, codestream GA, and shipped build evidence;
+   `NULL` for Product GA, codestream GA, shipped build, and shipped
+   changelog evidence;
    `detail.evidence` equals
    the persisted `release_evidence` with exactly its context key, and
    `log_event()` rejects each invalid combination listed in the

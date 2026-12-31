@@ -522,7 +522,8 @@ change the request's security assumptions.
 
 **IBS Product-repodata exception**: the Product repository downloads do not
 enable automatic redirect following. A consumer of them may manually inspect
-and follow at most one HTTP 302 repository-artifact redirect from a request
+and follow at most one HTTP 302 repository-artifact or package-header redirect
+from a request
 constructed from the validated `IBS_DOWNLOAD_BASE_URL` when the target is
 HTTPS, has exact host `dist.suse.de`, has no explicit port, preserves the
 complete expected path, and contains no user information, query, fragment, or

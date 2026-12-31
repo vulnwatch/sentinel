@@ -670,10 +670,12 @@ flowchart LR
         GPR_MATCH["Stable security advisory<br/>+ exact CVE/source package"]
         GPR_BUILD["No advisory: Product primary<br/>ships a build that a track<br/>advisory published no earlier<br/>than the first advisory of the fix"]
         GPR_PKG_SVC["package_service<br/>atomic mutation + audit"]
-        GPR_REL["Product release_evidence set<br/>(advisory, shipped_build)"]
+        GPR_LOG["No shipped build: every build<br/>that a Product repository ships<br/>names the CVE in its changelog<br/>(ranged package headers)"]
+        GPR_REL["Product release_evidence set<br/>(advisory, shipped_build,<br/>shipped_changelog)"]
 
         GPR_PERIODIC --> GPR_UINFO --> GPR_MATCH --> GPR_PKG_SVC --> GPR_REL
         GPR_MATCH -->|no match| GPR_BUILD --> GPR_PKG_SVC
+        GPR_BUILD -->|no match| GPR_LOG --> GPR_PKG_SVC
     end
 
     VA_ADD --> SMELT_Q
@@ -994,9 +996,9 @@ other feature:
 | [ibs-submission-tracking](features/packages/ibs-submission-tracking.md) | Integration | Current IBS request actions, exact track correlation, and delivery reconciliation |
 | [ibs-track-release-detection](features/packages/ibs-track-release-detection.md) | Integration | Existing-track reconciliation via expanded IBS source state and per-track checkpoints |
 | [ibs-product-release-detection](features/packages/ibs-product-release-detection.md) | Integration | Product release reconciliation via validated stable security advisories and exact source-package matches, then IBS track releases, Product pool builds, and codestream GA projects |
-| [product-repository-downloads](features/integrations/product-repository-downloads.md) | Integration | Anonymous downloads of published Product RPM repositories: origin, redirect, integrity, resource and XML safety, and the `updateinfo` and `primary` documents |
+| [product-repository-downloads](features/integrations/product-repository-downloads.md) | Integration | Anonymous downloads of published Product RPM repositories: origin, redirect, integrity, resource and XML safety, the `updateinfo` and `primary` documents, and package headers |
 | [git-track-release-detection](features/packages/git-track-release-detection.md) | Integration | Pull requests, delivery, and fixes of Git tracks from package changelogs on src.suse.de |
-| [git-product-release-detection](features/packages/git-product-release-detection.md) | Integration | Product release reconciliation of Git tracks via validated advisories and shipped builds of the published Product repositories |
+| [git-product-release-detection](features/packages/git-product-release-detection.md) | Integration | Product release reconciliation of Git tracks via validated advisories, shipped builds, and the changelogs of shipped builds of the published Product repositories |
 | [package-maintainership](features/packages/package-maintainership.md) | Integration | SMELT package maintainer acquisition and durable package associations |
 | [maintained-package-names](features/packages/maintained-package-names.md) | Integration | Daily snapshot of the source package names that SMELT maintains and their case-insensitive search |
 | [identity-provisioning](features/identity/identity-provisioning.md) | Identity | External identity provisioning (not yet active) |

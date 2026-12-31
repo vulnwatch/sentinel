@@ -383,8 +383,8 @@ eligibility and delivery confirmation.
 | `is_eligible_override` | BOOLEAN | NOT NULL, DEFAULT false | True if an authorized acting user manually set the eligibility |
 | `eligibility_override_by_id` | UUID | FK(user.id) ON DELETE RESTRICT, nullable | User who set the current eligibility override; `NULL` exactly when `is_eligible_override` is false. See [Override Model](#override-model) |
 | `eligibility_override_at` | TIMESTAMPTZ | nullable | When the current eligibility override was set; `NULL` exactly when `is_eligible_override` is false |
-| `release_evidence` | VARCHAR(20) | nullable | ProductReleaseEvidence: `advisory`, `track_release`, `product_ga`, `codestream_ga`, or `shipped_build`; NULL until Product release detection establishes that the fix reached the Product. See [Product Release Confirmation](#product-release-confirmation) |
-| `released_at` | TIMESTAMPTZ | nullable | UTC time of the release evidence: advisory issued time or release request acceptance time; NULL without evidence and for `product_ga`, `codestream_ga`, and `shipped_build` |
+| `release_evidence` | VARCHAR(20) | nullable | ProductReleaseEvidence: `advisory`, `track_release`, `product_ga`, `codestream_ga`, `shipped_build`, or `shipped_changelog`; NULL until Product release detection establishes that the fix reached the Product. See [Product Release Confirmation](#product-release-confirmation) |
+| `released_at` | TIMESTAMPTZ | nullable | UTC time of the release evidence: advisory issued time or release request acceptance time; NULL without evidence and for `product_ga`, `codestream_ga`, `shipped_build`, and `shipped_changelog` |
 | `deleted_at` | TIMESTAMPTZ | nullable | Direct manual-exclusion timestamp. NULL = not directly excluded |
 | `created_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record creation timestamp |
 | `updated_at` | TIMESTAMPTZ | NOT NULL, DEFAULT | Record update timestamp |
@@ -707,7 +707,7 @@ that records `track_release`, `product_ga`, or `codestream_ga`:
 
 For a Product occurrence below a Git track, `detect_git_product_releases`
 reads only the published Product repositories. It evaluates advisories first,
-then shipped builds:
+then shipped builds, then their changelogs:
 
 - `advisory`: as above, without attribution to a codestream; `released_at` is
   its issued time, the time of the update's build, which precedes its
@@ -718,6 +718,11 @@ then shipped builds:
   the Ticket CVE; `released_at` stays `NULL`. It covers the Products, such as
   container base images, that publish no advisory of their own, and those
   that ship a package only through its flavors.
+- `shipped_changelog`: the changelog of every build of the package, or, when
+  the repository ships none, of its flavors, that a repository of the Product
+  ships names the Ticket CVE; `released_at` stays `NULL`. It covers the
+  Products that shipped the fix at their first customer shipment, in builds
+  that no advisory names.
 
 Matching completes independently for each `TicketPackageProduct`; one
 Product/package match never suppresses an unresolved sibling package. No
@@ -742,7 +747,8 @@ held, so no gate result changes. The migration that adds `product_ga` only
 replaces that CHECK: it changes no row, creates no audit event, and reconciles
 no Ticket. Evidence recorded before `product_ga` existed keeps its value and is
 never reclassified, because recorded evidence is irreversible. The migration
-that adds `shipped_build` likewise only replaces that CHECK.
+that adds `shipped_build` likewise only replaces that CHECK, and so does the
+migration that adds `shipped_changelog`.
 
 Codestream/track delivery tracking and product release confirmation are
 independent and complementary mechanisms. Track delivery tracks the
@@ -1650,7 +1656,7 @@ The following event types are defined:
 | User-attributed or system change to track status | `track_status_changed` | Acting user for user-attributed changes; `NULL` for automatic release detection | `old_value`/`new_value`: old and new status; `detail`: `track`, `package` |
 | Authorized user overrides or resets Product eligibility | `product_eligibility_changed` | Acting user | `old_value`/`new_value`: old and new eligibility; `detail`: `track`, `package`, `product_name`, `product_cpe`, `reason = va_override`, `override_action` |
 | Ticket created | `ticket_created` | `NULL` for automatic creation; creating user for manual creation | `comment`: `Ticket created manually` or `CVE ingested from {source}` |
-| Product release detected | `product_released` | `NULL` | `new_value`: UTC `released_at`, or `NULL` for `product_ga`, `codestream_ga`, and `shipped_build`; `detail`: `track`, `package`, `product_name`, `product_cpe`, `evidence`, and one of `advisory_id`, `release_request_number`, or `ga_project` |
+| Product release detected | `product_released` | `NULL` | `new_value`: UTC `released_at`, or `NULL` for `product_ga`, `codestream_ga`, `shipped_build`, and `shipped_changelog`; `detail`: `track`, `package`, `product_name`, `product_cpe`, `evidence`, and one of `advisory_id`, `release_request_number`, `ga_project`, or `repository` |
 | Product eligibility recalculated | `product_eligibility_changed` | `NULL` | `old_value`/`new_value`: old and new eligibility; `detail`: `track`, `package`, `product_name`, `product_cpe`, `reason` |
 
 - `user_id = NULL` indicates an automatic system action. For

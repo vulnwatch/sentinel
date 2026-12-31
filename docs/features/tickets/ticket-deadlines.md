@@ -742,7 +742,8 @@ Tests MUST cover:
    an uncorrelated RR, SR-only evidence, a Git track with a codestream pull
    request in every state and with only a package pull request, and `qa`
    completion for each `release_evidence` value, including `product_ga`,
-   `codestream_ga`, and `shipped_build` with `released_at = NULL`, in both the
+   `codestream_ga`, `shipped_build`, and `shipped_changelog` with
+   `released_at = NULL`, in both the
    SQL and pure paths;
    monotonic completion including `triage` on an `ANALYSIS` track; the `due_at
    < evaluation_instant` boundary (equal instant is `pending`).
