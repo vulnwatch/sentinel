@@ -300,7 +300,8 @@ class _Product:
     version: str
     display_name: str
     repositories: tuple[str, ...]
-    """The update repository, then any pool repository (Product Catalog)."""
+    """The update repository, then any `SUSE:Products:` repository (Product
+    Catalog)."""
     lifecycle: tuple[int | None, int | None, int | None, int | None] | None
     """FCS, GS end, ES end, and RS end in days from `D`; `None` for none."""
     cvss_threshold: Decimal | None = None
@@ -313,6 +314,8 @@ _LTSS_15_SP4: Final = "cpe:/o:example:fles-ltss:15:sp4"
 _SERVER_15_SP3: Final = "cpe:/o:example:fles:15:sp3"
 _SERVER_17: Final = "cpe:/o:example:fles:17.0"
 _MICRO_6_2: Final = "cpe:/o:example:fles-micro:6.2"
+_SERVER_16_UPDATES: Final = "SUSE:Updates:FLES:16.0:x86_64"
+_SERVER_16_PRODUCTS: Final = "SUSE:Products:FLES:16.0:x86_64"
 
 _PRODUCTS: Final = (
     _Product(
@@ -320,7 +323,9 @@ _PRODUCTS: Final = (
         "FLES",
         "16.0",
         "Fictional Linux Enterprise Server 16.0",
-        ("SUSE:Updates:FLES:16.0:x86_64",),
+        # `SUSE:Products:FLES:16.0:x86_64` is the Product repository of
+        # `Server 16.0` whose builds Git Product release detection reads.
+        (_SERVER_16_UPDATES, _SERVER_16_PRODUCTS),
         (-365, 1825, None, None),
     ),
     _Product(
@@ -920,6 +925,13 @@ _PACKAGES: Final[frozendict[str, _Package]] = frozendict(
                 (),
             ),
             _Package(
+                26,
+                "fictional-libunistring",
+                "bwilson",
+                (_Track(_GIT_16, _GIT, (_SERVER_16,)),),
+                (),
+            ),
+            _Package(
                 27,
                 "fictional-bind",
                 "asmith",
@@ -1021,9 +1033,12 @@ _GA_PROJECT: Final = "SUSE:FLES-Micro-6.2:GA"
 # The Product release records of the `fictional-libidn` Git track of
 # `SNTL-26` (Tickets, `SNTL-26`): the advisory of `Micro 6.2` at
 # `T - 22d`, and the shipped build of the same advisory for `Server 16.0`,
-# without a time.
+# without a time. The `fictional-libunistring` Git track of `SNTL-26`
+# records `Server 16.0` with the changelogs of the builds that its Product
+# repository ships, without a time.
 _GIT_RELEASE_ADVISORY: Final = "SUSE-FLES-Micro-6.2-1"
 _GIT_RELEASED_DAYS_AGO: Final = 22
+_CHANGELOG_REPOSITORY: Final = _SERVER_16_PRODUCTS
 
 # IBS Requests: number -> (type, incident, upstream created in days before T)
 _MI: Final = IBSRequestActionType.MAINTENANCE_INCIDENT
@@ -2047,12 +2062,14 @@ class _Load:
         and context of that evidence (a system operation). `advisory` is
         the advisory identifier of `advisory` and `shipped_build` evidence,
         and `advisory_days_ago` the issued time of `advisory` evidence in
-        days before `T`."""
+        days before `T`. `shipped_changelog` evidence names the Product
+        repository `SUSE:Products:FLES:16.0:x86_64`."""
         ticket_id = self.ticket_ids[_PACKAGES[name].ticket]
         released_at: datetime | None = None
         advisory_id: str | None = None
         release_request_number: int | None = None
         ga_project: str | None = None
+        repository: str | None = None
         match evidence:
             case ProductReleaseEvidence.ADVISORY:
                 released_at = self.now - timedelta(days=advisory_days_ago)
@@ -2066,6 +2083,8 @@ class _Load:
                 release_request_number = _TRACK_RELEASE_REQUEST
             case ProductReleaseEvidence.CODESTREAM_GA:
                 ga_project = _GA_PROJECT
+            case ProductReleaseEvidence.SHIPPED_CHANGELOG:
+                repository = _CHANGELOG_REPOSITORY
 
         async def release(db: AsyncSession) -> None:
             package_id, track_id = await _track(db, ticket_id, name, reference)
@@ -2080,6 +2099,7 @@ class _Load:
                 advisory_id=advisory_id,
                 release_request_number=release_request_number,
                 ga_project=ga_project,
+                repository=repository,
             )
 
         await self.run(release)
@@ -2492,7 +2512,11 @@ class _Load:
         # Before the SUSE assessment, while the Ticket is in Analysis, so that
         # its ANALYSIS track does not move the Ticket back from Analyzed.
         await self.add_package("fictional-libidn")
+        await self.add_package("fictional-libunistring")
         await self.track_status("fictional-libidn", _GIT_16, fixed, _ADMIN, force=True)
+        await self.track_status(
+            "fictional-libunistring", _GIT_16, fixed, _ADMIN, force=True
+        )
         await self.suse_assessment("CVE-2099-0024")
         await self.ibs_observations("fictional-glibc")
         await self.git_observations("fictional-libidn")
@@ -2510,6 +2534,12 @@ class _Load:
             _SERVER_16,
             ProductReleaseEvidence.SHIPPED_BUILD,
             advisory=_GIT_RELEASE_ADVISORY,
+        )
+        await self.product_release(
+            "fictional-libunistring",
+            _GIT_16,
+            _SERVER_16,
+            ProductReleaseEvidence.SHIPPED_CHANGELOG,
         )
         # SNTL-27
         await self.add_package("fictional-bind")

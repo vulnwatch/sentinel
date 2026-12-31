@@ -6,9 +6,9 @@ Owning specifications:
 
 - docs/features/packages/git-product-release-detection.md (Scope; Release
   Evidence; Product Repositories; Advisory Evidence; Shipped Build
-  Evidence; Reconciliation Boundary and its Local Mutation and
-  Concurrency; Irreversibility, Audit, and Observability; Testing
-  Requirements 1, 4, 6, 7, and 10).
+  Evidence; Shipped Changelog Evidence; Reconciliation Boundary and its
+  Local Mutation and Concurrency; Irreversibility, Audit, and
+  Observability; Testing Requirements 1 and 4 to 8, and 11).
 - docs/features/packages/package-model.md (Workflow Applicability and
   Convergence: strict workflow applicability; active Tickets only).
 - docs/features/packages/package-service.md (`record_product_release()`;
@@ -86,6 +86,8 @@ from tests.support.git_product_release import (
     Outcomes,
     ProductServer,
     build,
+    changelog_event,
+    fixes,
     install_units,
     occurrence_failed,
     occurrence_stale,
@@ -115,7 +117,12 @@ from tests.support.ibs_product_release import (
     ticket_status,
 )
 from tests.support.suse_cvss_races import SessionStatementRecorder
-from tests.support.ticket_mutations import EVAL, ignore_reason_for, status_event
+from tests.support.ticket_mutations import (
+    EVAL,
+    EventRow,
+    ignore_reason_for,
+    status_event,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -602,7 +609,9 @@ class TestEvidence:
         )
         await seed.commit()
         repositories = ProductServer()
-        repositories.add(BCI, primary=ships(build()))
+        # No track advisory, and no build of the package for the shipped
+        # changelog evidence.
+        repositories.add(BCI, primary=ships("other-1.0-1.1.src.rpm"))
         hook = Outcomes()
 
         with capture_logs() as logs:
@@ -726,6 +735,403 @@ class TestEvidence:
 
         assert marker not in repr(logs)
         assert TEST_BASE_URL not in repr(logs)
+
+
+# ---------------------------------------------------------------------------
+# Shipped changelog evidence end to end (Testing Requirements 6, 7, 8, 11)
+# ---------------------------------------------------------------------------
+
+_MAINTAINER: Final = "Fictional Maintainer <maintainer@example.test>"
+"""Changelog text that must never reach a log."""
+_SUFFIXLESS_UPDATES: Final = "SUSE:Updates:FLES:16.0"
+"""An update repository without a terminal architecture: first in the
+repository order."""
+
+
+def _changelog(*cves: str | None) -> list[str]:
+    """Changelog entries naming `cves`, with a fictional maintainer line."""
+    return [*fixes(*(cve for cve in cves if cve is not None)), f"- By {_MAINTAINER}."]
+
+
+class TestShippedChangelog:
+    async def test_every_build_naming_the_cve_records_the_repository(
+        self, world: ReleaseWorld, units: UnitSessions
+    ) -> None:
+        """A Product without `updateinfo` and without any advisory: every
+        build of its `SUSE:Products:` repository names the CVE. Its
+        `SUSE:Updates:` repository, first in the repository order and
+        shipping a build without the CVE, never decides: its `primary` is
+        not requested."""
+        seed = Seed(world.session, world)
+        occurrence = await _git(
+            seed,
+            await seed.ticket(),
+            await seed.product(current=[_SUFFIXLESS_UPDATES, BCI]),
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.ship(
+            BCI,
+            {
+                build(release="160000.1.1"): _changelog(occurrence.cve_id),
+                build(release="160000.2.1"): _changelog(occurrence.cve_id),
+            },
+        )
+        repositories.ship(
+            _SUFFIXLESS_UPDATES, {build(release="160000.3.1"): _changelog(None)}
+        )
+        hook = Outcomes()
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, occurrence, hook=hook)
+
+        assert result == _summary(selected=1, updated=1)
+        assert hook.kinds == [(occurrence.id, "updated")]
+        assert await release_evidence(world, occurrence) == "shipped_changelog"
+        assert await released_at(world, occurrence) is None
+        assert await events_of(world, occurrence.ticket_id) == [
+            changelog_event(occurrence, BCI)
+        ]
+        assert len(units.sessions) == 1
+        assert repositories.header_requests(BCI) == 2
+        # Only the `repomd.xml` of its `updateinfo` examination.
+        assert repositories.requested(_SUFFIXLESS_UPDATES) == 1
+        assert repositories.header_requests(_SUFFIXLESS_UPDATES) == 0
+        assert logs == [run_completed(selected=1, updated=1)]
+
+    async def test_product_whose_advisories_never_name_the_cve(
+        self, world: ReleaseWorld
+    ) -> None:
+        """Its own advisory names the package but another CVE: no advisory,
+        no fix time, then the changelogs decide."""
+        seed = Seed(world.session, world)
+        occurrence = await _git(
+            seed, await seed.ticket(), await seed.product(current=[SERVER])
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.ship(
+            SERVER,
+            {build(): _changelog(occurrence.cve_id)},
+            updateinfo=updates(security(ADVISORY_ID, "CVE-2099-99999999")),
+        )
+
+        result = await _reconcile(world, repositories, occurrence)
+
+        assert result == _summary(selected=1, updated=1)
+        assert await events_of(world, occurrence.ticket_id) == [
+            changelog_event(occurrence, SERVER)
+        ]
+
+    async def test_build_without_the_cve_is_a_no_op(
+        self, world: ReleaseWorld, units: UnitSessions
+    ) -> None:
+        seed = Seed(world.session, world)
+        occurrence = await _git(
+            seed, await seed.ticket(), await seed.product(current=[BCI])
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.ship(
+            BCI,
+            {
+                build(release="160000.1.1"): _changelog(None),
+                build(release="160000.2.1"): _changelog(occurrence.cve_id),
+            },
+        )
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, occurrence)
+
+        assert result == _summary(selected=1, no_op=1)
+        assert units.sessions == []
+        # The first build in file name order lacks it: no later header.
+        assert repositories.header_requests(BCI) == 1
+        assert logs == [run_completed(selected=1, no_op=1)]
+        assert await events_of(world, occurrence.ticket_id) == []
+
+    async def test_shipped_changelog_resolves_the_ticket(
+        self, world: ReleaseWorld
+    ) -> None:
+        seed = Seed(world.session, world)
+        owner = await seed.ticket(status=TicketStatus.ANALYZED, assessed=True)
+        occurrence = await _git(
+            seed,
+            owner,
+            await seed.product(current=[BCI]),
+            track_status=PackageStatus.FIXED,
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.ship(BCI, {build(): _changelog(occurrence.cve_id)})
+
+        await _reconcile(world, repositories, occurrence)
+
+        assert await ticket_status(world, owner.id) == TicketStatus.RESOLVED.value
+        assert await events_of(world, owner.id) == [
+            changelog_event(occurrence, BCI),
+            status_event(TicketStatus.ANALYZED.value, TicketStatus.RESOLVED.value),
+        ]
+
+    async def test_no_changelog_evaluation_after_a_shipped_build_match(
+        self, world: ReleaseWorld
+    ) -> None:
+        """The BCI build qualifies: `shipped_build` is recorded and no
+        package header is read, although its changelog lacks the CVE."""
+        server_occurrence, bci, repositories = await _shipped_world(world)
+        repositories.ship(BCI, {build(): _changelog(None)})
+
+        result = await _reconcile(world, repositories, server_occurrence, bci)
+
+        assert result == _summary(selected=2, updated=2)
+        assert await release_evidence(world, bci) == "shipped_build"
+        assert repositories.header_requests() == 0
+
+    async def test_no_changelog_evaluation_after_an_incomplete_shipped_build(
+        self, world: ReleaseWorld
+    ) -> None:
+        """A failed sibling `updateinfo` without a fix time fails the
+        shipped build evaluation: the Product's `primary`, whose build
+        names the CVE, is never read."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        occurrence = await _git(seed, ticket, await seed.product(current=[BCI]))
+        await _git(
+            seed,
+            ticket,
+            await seed.product(current=[SERVER]),
+            release_evidence=ProductReleaseEvidence.SHIPPED_BUILD,
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.fail(SERVER, 500)
+        repositories.ship(BCI, {build(): _changelog(occurrence.cve_id)})
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, occurrence)
+
+        assert result == _summary(selected=1, failed=1)
+        assert logs == [
+            repository_failed(SERVER, "updateinfo", 1, "http_status", 500),
+            occurrence_failed(occurrence, SERVER, "http_status"),
+            run_completed(selected=1, failed=1),
+        ]
+        assert repositories.requested(BCI, "primary") == 0
+        assert repositories.header_requests() == 0
+
+    async def test_no_changelog_evaluation_after_a_failed_shipped_build_primary(
+        self, world: ReleaseWorld
+    ) -> None:
+        """With a fix time, a failed `primary` of the Product and no match
+        fail the shipped build evaluation; no header is read, even through
+        another complete changelog repository."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        occurrence = await _git(
+            seed, ticket, await seed.product(current=[BCI, SERVER_AARCH64])
+        )
+        await _git(
+            seed,
+            ticket,
+            await seed.product(current=[SERVER]),
+            release_evidence=ProductReleaseEvidence.SHIPPED_BUILD,
+        )
+        await seed.commit()
+        assert occurrence.cve_id is not None
+        repositories = ProductServer()
+        repositories.add(
+            SERVER,
+            updateinfo=updates(
+                security(ADVISORY_ID, occurrence.cve_id, release="160000.9.1")
+            ),
+        )
+        repositories.ship(BCI, {build(): _changelog(occurrence.cve_id)})
+        repositories.ship(SERVER_AARCH64, {build(): _changelog(occurrence.cve_id)})
+        repositories.script(
+            repositories.artifact_url(BCI, "primary"),
+            lambda _: xml_response(b"<html/>", status=502, content_type="text/html"),
+        )
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, occurrence)
+
+        assert result == _summary(selected=1, failed=1)
+        assert logged(logs, OCCURRENCE_FAILED) == [
+            occurrence_failed(occurrence, BCI, "http_status")
+        ]
+        assert repositories.header_requests() == 0
+
+    async def test_failed_header_is_logged_once_and_fails_each_occurrence(
+        self, world: ReleaseWorld
+    ) -> None:
+        """Two Products that list the same build in one repository: the
+        header examination is performed once, for the first Product in CPE
+        order, logged once with its data type and that Product's
+        requester, and reused by the second Product without another log."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        products = [await seed.product(current=[SERVER]) for _ in range(2)]
+        occurrences = {
+            product.cpe: await _git(seed, ticket, product) for product in products
+        }
+        await seed.commit()
+        first, second = (occurrences[cpe] for cpe in sorted(occurrences))
+        repositories = ProductServer()
+        locations = repositories.ship(SERVER, {build(): _changelog(first.cve_id)})
+        repositories.script(
+            repositories.package_url(SERVER, locations[build()]),
+            lambda _: xml_response(b"<html/>", status=403, content_type="text/html"),
+        )
+        hook = Outcomes()
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, first, second, hook=hook)
+
+        assert result == _summary(selected=2, failed=2)
+        assert hook.kinds == [(first.id, "failed"), (second.id, "failed")]
+        assert logs == [
+            repository_failed(SERVER, "package_header", 1, "http_status", 403),
+            occurrence_failed(first, SERVER, "http_status"),
+            occurrence_failed(second, SERVER, "http_status"),
+            run_completed(selected=2, failed=2),
+        ]
+        assert repositories.header_requests() == 1
+        assert await events_of(world, ticket.id) == []
+
+    async def test_build_without_a_header_location_fails_as_rpm_header(
+        self, world: ReleaseWorld
+    ) -> None:
+        seed = Seed(world.session, world)
+        occurrence = await _git(
+            seed, await seed.ticket(), await seed.product(current=[BCI])
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.add(BCI, primary=ships(build()))
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, occurrence)
+
+        assert result == _summary(selected=1, failed=1)
+        assert logs == [
+            repository_failed(BCI, "package_header", 1, "rpm_header"),
+            occurrence_failed(occurrence, BCI, "rpm_header"),
+            run_completed(selected=1, failed=1),
+        ]
+
+    async def test_one_header_examination_shared_by_products_and_repositories(
+        self, world: ReleaseWorld
+    ) -> None:
+        """The same build in two repositories of three Products: one header
+        request for all three occurrences."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        first = await _git(seed, ticket, await seed.product(current=[SERVER]))
+        second = await _git(seed, ticket, await seed.product(current=[SERVER]))
+        third = await _git(seed, ticket, await seed.product(current=[SERVER_AARCH64]))
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.ship(SERVER, {build(): _changelog(first.cve_id)})
+        repositories.ship(SERVER_AARCH64, {build(): _changelog(first.cve_id)})
+
+        result = await _reconcile(world, repositories, first, second, third)
+
+        assert result == _summary(selected=3, updated=3)
+        assert repositories.header_requests() == 1
+
+        def by_product(rows: list[EventRow]) -> list[EventRow]:
+            return sorted(rows, key=lambda row: str(row.detail["product_cpe"]))
+
+        # The context is each occurrence's own deciding repository.
+        assert by_product(await events_of(world, ticket.id)) == by_product(
+            [
+                changelog_event(first, SERVER),
+                changelog_event(second, SERVER),
+                changelog_event(third, SERVER_AARCH64),
+            ]
+        )
+
+    async def test_products_are_examined_and_committed_one_at_a_time(
+        self, world: ReleaseWorld, units: UnitSessions
+    ) -> None:
+        """Build stage: per Product in CPE order, its `primary` and package
+        header requests, then its unit, which closes before the next
+        Product's requests; no request while a unit is open."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        by_cpe = {}
+        for repository in (BCI, MICRO):
+            product = await seed.product(current=[repository])
+            by_cpe[product.cpe] = (await _git(seed, ticket, product), repository)
+        await seed.commit()
+        (earlier, earlier_repo), (later, later_repo) = (
+            by_cpe[cpe] for cpe in sorted(by_cpe)
+        )
+        repositories = ProductServer()
+        # Distinct builds, so that each Product reads its own header.
+        for repository, release in ((BCI, "160000.1.1"), (MICRO, "160000.2.1")):
+            repositories.ship(
+                repository, {build(release=release): _changelog(earlier.cve_id)}
+            )
+        events: list[str] = []
+        units.events = events
+        hook = Outcomes(events=events)
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "download.example.test":
+                kind = "header" if request.url.path.endswith(".rpm") else "repodata"
+                for repository in (BCI, MICRO):
+                    if request.url.path.startswith(repository_path(repository) + "/"):
+                        events.append(f"{kind}:{repository}")
+            return repositories(request)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        result = await _reconcile(
+            world, repositories, earlier, later, hook=hook, client=client
+        )
+
+        assert result == _summary(selected=2, updated=2)
+        unit = ["unit", "commit", "hook:updated", "close"]
+        # Advisory stage: one `repomd.xml` each, without an `updateinfo`.
+        assert sorted(events[:2]) == [f"repodata:{BCI}", f"repodata:{MICRO}"]
+        build_stage = _collapsed(events[2:])
+        assert build_stage == [
+            f"repodata:{earlier_repo}",
+            f"header:{earlier_repo}",
+            *unit,
+            f"repodata:{later_repo}",
+            f"header:{later_repo}",
+            *unit,
+        ]
+        assert [o for o, _ in hook.kinds] == [earlier.id, later.id]
+
+    async def test_release_committed_after_selection_is_a_silent_no_op(
+        self, world: ReleaseWorld
+    ) -> None:
+        seed = Seed(world.session, world)
+        occurrence = await _git(
+            seed, await seed.ticket(), await seed.product(current=[BCI])
+        )
+        await seed.commit()
+        repositories = ProductServer()
+        repositories.ship(BCI, {build(): _changelog(occurrence.cve_id)})
+        candidates = await _candidates(world, occurrence)
+        await _commit(
+            world,
+            update(TicketPackageProduct)
+            .where(TicketPackageProduct.id == occurrence.id)
+            .values(
+                release_evidence=ProductReleaseEvidence.SHIPPED_CHANGELOG.value,
+                released_at=None,
+            ),
+        )
+
+        with capture_logs() as logs:
+            result = await _reconcile(world, repositories, candidates=candidates)
+
+        assert result == _summary(selected=1, no_op=1)
+        assert logs == [run_completed(selected=1, no_op=1)]
+        assert await events_of(world, occurrence.ticket_id) == []
 
 
 # ---------------------------------------------------------------------------
@@ -954,6 +1360,9 @@ class TestRaces:
         [
             pytest.param(ProductReleaseEvidence.ADVISORY, ISSUED_AT, id="advisory"),
             pytest.param(ProductReleaseEvidence.SHIPPED_BUILD, None, id="shipped"),
+            pytest.param(
+                ProductReleaseEvidence.SHIPPED_CHANGELOG, None, id="changelog"
+            ),
         ],
     )
     async def test_release_committed_after_selection_is_a_silent_no_op(
@@ -1043,6 +1452,9 @@ class TestRaces:
         [
             pytest.param(ProductReleaseEvidence.ADVISORY, ISSUED_AT, id="advisory"),
             pytest.param(ProductReleaseEvidence.SHIPPED_BUILD, None, id="shipped"),
+            pytest.param(
+                ProductReleaseEvidence.SHIPPED_CHANGELOG, None, id="changelog"
+            ),
         ],
     )
     async def test_unit_waits_for_the_ticket_lock_and_keeps_the_winner(

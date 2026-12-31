@@ -222,8 +222,8 @@ class ProductProjection:
     `eligibility_override_by` and `eligibility_override_at` are the
     override provenance, both `None` without an override.
     `release_evidence` is the recorded evidence of the Product release, and
-    `released_at` its time (`None` for `product_ga`, `codestream_ga`, and
-    `shipped_build`).
+    `released_at` its time (`None` for `product_ga`, `codestream_ga`,
+    `shipped_build`, and `shipped_changelog`).
     `lifecycle_phase` is evaluated for the response's `evaluation_date`.
     """
 
@@ -2356,7 +2356,7 @@ class ProductReleasedResult:
     `outcome` is `changed` or `no_op`; `release_evidence` and `released_at`
     are the occurrence's locked-current values (a concurrent winner's on
     `no_op`). `released_at` is `None` for `product_ga`, `codestream_ga`,
-    and `shipped_build` evidence.
+    `shipped_build`, and `shipped_changelog` evidence.
     """
 
     outcome: MutationOutcome
@@ -2377,6 +2377,7 @@ _RELEASE_CONTEXT_KEYS: Final[frozendict[ProductReleaseEvidence, str]] = frozendi
         ProductReleaseEvidence.PRODUCT_GA: "release_request_number",
         ProductReleaseEvidence.CODESTREAM_GA: "ga_project",
         ProductReleaseEvidence.SHIPPED_BUILD: "advisory_id",
+        ProductReleaseEvidence.SHIPPED_CHANGELOG: "repository",
     }
 )
 
@@ -2387,6 +2388,7 @@ _TIMELESS_EVIDENCE: Final = frozenset(
         ProductReleaseEvidence.PRODUCT_GA,
         ProductReleaseEvidence.CODESTREAM_GA,
         ProductReleaseEvidence.SHIPPED_BUILD,
+        ProductReleaseEvidence.SHIPPED_CHANGELOG,
     }
 )
 
@@ -2404,14 +2406,16 @@ def _release_context(
     advisory_id: str | None,
     release_request_number: int | None,
     ga_project: str | None,
+    repository: str | None,
 ) -> str | int:
     """Validate the evidence arguments; return the context value.
 
     The precondition of `record_product_release()`: `released_at` is aware
     for `advisory` and `track_release` and `None` for `product_ga`,
-    `codestream_ga`, and `shipped_build`, and exactly the context argument
-    of the evidence is set (a non-empty string, or a positive integer for
-    `release_request_number`). Raises `ValueError` otherwise. Pure.
+    `codestream_ga`, `shipped_build`, and `shipped_changelog`, and exactly
+    the context argument of the evidence is set (a non-empty string, or a
+    positive integer for `release_request_number`). Raises `ValueError`
+    otherwise. Pure.
     """
     timed = evidence not in _TIMELESS_EVIDENCE
     if timed and released_at is None:
@@ -2427,6 +2431,7 @@ def _release_context(
         "advisory_id": advisory_id,
         "release_request_number": release_request_number,
         "ga_project": ga_project,
+        "repository": repository,
     }
     key = _RELEASE_CONTEXT_KEYS[evidence]
     others = [
@@ -2461,6 +2466,7 @@ async def record_product_release(
     advisory_id: str | None = None,
     release_request_number: int | None = None,
     ga_project: str | None = None,
+    repository: str | None = None,
 ) -> ProductReleasedResult:
     """Record the release evidence of one Product occurrence.
 
@@ -2476,13 +2482,15 @@ async def record_product_release(
     `TicketPackageProduct.id`). `evidence` is the kind of evidence;
     `released_at` its aware time (the advisory issued time for
     `advisory`, the release request acceptance time for `track_release`)
-    or `None` for `product_ga`, `codestream_ga`, and `shipped_build`.
-    Exactly the context argument of the evidence is set: `advisory_id` (the
-    validated advisory identifier; for `shipped_build`, the advisory that
-    published the shipped build), `release_request_number` (the positive number of the
-    release request that delivered the fix for `track_release`, or whose
-    build the Product's pool ships for `product_ga`), or `ga_project` (the
-    IBS GA project).
+    or `None` for `product_ga`, `codestream_ga`, `shipped_build`, and
+    `shipped_changelog`. Exactly the context argument of the evidence is
+    set: `advisory_id` (the validated advisory identifier; for
+    `shipped_build`, the advisory that published the shipped build),
+    `release_request_number` (the positive number of the release request
+    that delivered the fix for `track_release`, or whose build the
+    Product's pool ships for `product_ga`), `ga_project` (the IBS GA
+    project), or `repository` (for `shipped_changelog`, the exact
+    `repo_name` of the Product repository whose shipped builds were read).
 
     Q2: the caller owns the transaction and has completed every external
     I/O. Locks: the Ticket `FOR UPDATE` as the first state-dependent
@@ -2494,9 +2502,9 @@ async def record_product_release(
     whatever the evidence and time of this call); (5) sets
     `release_evidence` and `released_at` (in UTC); (6) one
     `product_released` event (`user_id = NULL`, `new_value` the UTC ISO
-    8601 `Z` instant or `NULL` for `product_ga`, `codestream_ga`, and
-    `shipped_build`,
-    event-time Product subject plus `evidence` and its context key); (7)
+    8601 `Z` instant or `NULL` for `product_ga`, `codestream_ga`,
+    `shipped_build`, and `shipped_changelog`, event-time Product subject
+    plus `evidence` and its context key); (7)
     `reconcile_ticket_status()` once; (8) flushes. A no-op creates no
     event, reconciliation, or convergence registration. Never commits,
     reads audit history, or performs external I/O.
@@ -2522,6 +2530,7 @@ async def record_product_release(
         advisory_id=advisory_id,
         release_request_number=release_request_number,
         ga_project=ga_project,
+        repository=repository,
     )
     released_utc = released_at.astimezone(UTC) if released_at is not None else None
     evaluation_date = _utc_today()

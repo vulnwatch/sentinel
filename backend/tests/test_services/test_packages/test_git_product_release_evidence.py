@@ -4,11 +4,12 @@
 Contract under test: docs/features/packages/git-product-release-detection.md
 (Advisory Evidence: Advisory Validation and Advisory Traversal; Shipped
 Build Evidence: Track Advisories, including the builds of the flavors of
-a package, and Decision; Testing Requirements 4 and 5). The examinations
+a package, and Decision; Shipped Changelog Evidence: Changelog Builds and
+Changelog Decision; Testing Requirements 4, 5, and 6). The examinations
 are a fake that serves parsed snapshots and shipped files per repository,
-or a failure, and records each request in order, so the tests prove which
-examinations a decision performs; no test reaches the network or a
-database.
+the named CVE IDs of a header per source RPM file name, or a failure, and
+records each request in order, so the tests prove which examinations a
+decision performs; no test reaches the network or a database.
 """
 
 from __future__ import annotations
@@ -21,16 +22,21 @@ from typing import Final
 import pytest
 
 from app.services.packages.git_product_release_evidence import (
+    CHANGELOG_REPOSITORY_PREFIX,
     AdvisoryEvidence,
     EvidenceFailure,
     NoEvidence,
     ShippedBuildEvidence,
+    ShippedChangelogEvidence,
     SiblingProduct,
     evaluate_advisory,
     evaluate_shipped_build,
+    evaluate_shipped_changelog,
 )
 from app.services.packages.git_product_repositories import (
     ExaminationFailure,
+    HeaderExamination,
+    HeaderResult,
     PrimaryExamination,
     PrimaryResult,
     UpdateinfoExamination,
@@ -45,6 +51,7 @@ from tests.support.git_product_release import (
     SERVER,
     SERVER_AARCH64,
     SERVER_HISTORICAL,
+    SERVER_UPDATES,
     build,
     recommended,
     security,
@@ -83,9 +90,28 @@ def _snapshot(*advisories: str) -> UpdateinfoResult:
 
 @dataclass
 class FakeExaminations:
+    """`updateinfo_results` and `primary_results` by repository (an empty
+    complete result by default), `header_results` by source RPM file name
+    (no default: an unexpected header examination fails the test).
+    `requests` records every repository examination in order,
+    `header_requests` every header examination as (repository, file
+    name)."""
+
     updateinfo_results: dict[str, UpdateinfoExamination] = field(default_factory=dict)
     primary_results: dict[str, PrimaryExamination] = field(default_factory=dict)
+    header_results: dict[str, HeaderExamination] = field(default_factory=dict)
     requests: list[tuple[str, str]] = field(default_factory=list)
+    header_requests: list[tuple[str, str]] = field(default_factory=list)
+
+    async def package_header(
+        self, repository: str, file_name: str, *, requester: uuid.UUID
+    ) -> HeaderExamination:
+        assert requester == _OCCURRENCE
+        primary = self.primary_results[repository]
+        assert isinstance(primary, PrimaryResult)
+        assert file_name in primary.shipped
+        self.header_requests.append((repository, file_name))
+        return self.header_results[file_name]
 
     async def updateinfo(
         self, repository: str, *, requester: uuid.UUID
@@ -785,3 +811,546 @@ class TestFlavorBuilds:
         assert await _shipped(examinations) == EvidenceFailure(
             BCI, "updateinfo", "http_status", 503
         )
+
+
+# --- Shipped changelog evidence (Testing Requirement 6) ---------------------------
+
+_NAMED: Final = HeaderResult(frozenset({_CVE, _OTHER_CVE}))
+_UNNAMED: Final = HeaderResult(frozenset({_OTHER_CVE}))
+_R1: Final = build(release="160000.1.1")
+_R2: Final = build(release="160000.2.1")
+_R3: Final = build(release="160000.3.1")
+
+
+async def _changelog(
+    examinations: FakeExaminations,
+    *,
+    siblings: tuple[SiblingProduct, ...] = _SIBLINGS,
+    repositories: tuple[str, ...] = (BCI,),
+) -> object:
+    return await evaluate_shipped_changelog(
+        examinations,
+        occurrence_id=_OCCURRENCE,
+        siblings=siblings,
+        repositories=repositories,
+        cve_id=_CVE,
+        package_name=PACKAGE,
+    )
+
+
+def _primary(*names: str) -> PrimaryResult:
+    """A complete `primary` that ships `names`, indexed as the detector
+    indexes it."""
+    return PrimaryResult.of(frozenset(names), {})
+
+
+def _primary_requests(examinations: FakeExaminations) -> list[str]:
+    return [
+        repository for kind, repository in examinations.requests if kind == "primary"
+    ]
+
+
+class TestShippedChangelogDecision:
+    """Shipped Changelog Evidence, Changelog Builds and Changelog Decision
+    steps 1-4."""
+
+    async def test_product_without_updateinfo_whose_every_build_names_the_cve(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R2, _R1, "other-1.0-1.1.src.rpm")},
+            header_results={_R1: _NAMED, _R2: _NAMED},
+        )
+
+        assert await _changelog(examinations) == ShippedChangelogEvidence(BCI)
+        # Code-point order of the file names; the other package is no build.
+        assert examinations.header_requests == [(BCI, _R1), (BCI, _R2)]
+
+    async def test_product_without_an_advisory_naming_the_cve(self) -> None:
+        """The track advisories name the package, never the CVE: no fix
+        time, no shipped build, but the changelogs decide."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    security("SUSE-FLES-1", _OTHER_CVE, release="160000.1.1")
+                ),
+                BCI: _snapshot(
+                    security("SUSE-FLES-B-1", _OTHER_CVE, release="160000.1.1")
+                ),
+            },
+            primary_results={BCI: _primary(_R1)},
+            header_results={_R1: _NAMED},
+        )
+
+        assert await _shipped(examinations) == NoEvidence()
+        assert await _changelog(examinations) == ShippedChangelogEvidence(BCI)
+
+    async def test_one_build_without_the_cve_completes_without_evidence(
+        self,
+    ) -> None:
+        """The first complete changelog without the CVE is a definitive
+        negative: no later header is read."""
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R3, _R2, _R1)},
+            header_results={_R1: _NAMED, _R2: _UNNAMED, _R3: _NAMED},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        assert examinations.header_requests == [(BCI, _R1), (BCI, _R2)]
+
+    async def test_file_name_order_is_code_point_order_not_version_order(
+        self,
+    ) -> None:
+        later = build(release="160000.10.1")
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R2, later)},
+            header_results={later: _UNNAMED, _R2: _NAMED},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        # `160000.10.1` sorts before `160000.2.1`.
+        assert examinations.header_requests == [(BCI, later)]
+
+    async def test_header_without_changelogtext_names_nothing(self) -> None:
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R1)},
+            header_results={_R1: HeaderResult(frozenset())},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+
+    async def test_cve_id_with_a_further_digit_does_not_name_it(self) -> None:
+        """The header examination keeps the whole ID that an entry names;
+        a longer ID is another CVE."""
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R1)},
+            header_results={_R1: HeaderResult(frozenset({_CVE + "2"}))},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+
+    @pytest.mark.parametrize(
+        "shipped",
+        [
+            pytest.param(build("examplefoo"), id="name-prefix"),
+            pytest.param(build("example-tools"), id="hyphenated-prefix"),
+            pytest.param(build("Example"), id="case-variant"),
+            pytest.param("example-1.0.src.rpm", id="no-release"),
+        ],
+    )
+    async def test_file_name_that_only_shares_the_package_name_is_no_build(
+        self, shipped: str
+    ) -> None:
+        examinations = FakeExaminations(primary_results={BCI: _primary(shipped)})
+
+        assert await _changelog(examinations) == NoEvidence()
+        assert examinations.header_requests == []
+
+    async def test_nosrc_build_of_the_package_is_a_changelog_build(self) -> None:
+        nosrc = "example-1.0-160000.1.1.nosrc.rpm"
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(nosrc)},
+            header_results={nosrc: _NAMED},
+        )
+
+        assert await _changelog(examinations) == ShippedChangelogEvidence(BCI)
+
+    async def test_failed_header_beside_a_negative_completes_without_evidence(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R1, _R2, _R3)},
+            header_results={_R1: _FAILED, _R2: _NAMED, _R3: _UNNAMED},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        assert [name for _, name in examinations.header_requests] == [_R1, _R2, _R3]
+
+    async def test_failed_header_beside_positives_only_fails_with_the_first(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R1, _R2, _R3)},
+            header_results={
+                _R1: _NAMED,
+                _R2: _FAILED,
+                _R3: ExaminationFailure("rpm_header"),
+            },
+        )
+
+        assert await _changelog(examinations) == EvidenceFailure(
+            BCI, "package_header", "http_status", 503
+        )
+        assert [name for _, name in examinations.header_requests] == [_R1, _R2, _R3]
+
+    async def test_single_failed_header_fails_the_occurrence(self) -> None:
+        examinations = FakeExaminations(
+            primary_results={BCI: _primary(_R1)},
+            header_results={_R1: ExaminationFailure("resource_limit")},
+        )
+
+        assert await _changelog(examinations) == EvidenceFailure(
+            BCI, "package_header", "resource_limit"
+        )
+
+
+class TestChangelogRepositories:
+    """Changelog Builds: the `SUSE:Products:` Product repositories in their
+    order; Changelog Decision step 1, the deciding repository."""
+
+    def test_prefix_constant(self) -> None:
+        assert CHANGELOG_REPOSITORY_PREFIX == "SUSE:Products:"
+
+    async def test_first_repository_with_changelog_builds_decides(self) -> None:
+        """The deciding repository's builds all name the CVE; a later
+        repository with a build without it is not examined."""
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER: _primary(_R1),
+                SERVER_AARCH64: _primary(_R2),
+            },
+            header_results={_R1: _NAMED, _R2: _UNNAMED},
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER, SERVER_AARCH64))
+
+        assert outcome == ShippedChangelogEvidence(SERVER)
+        assert _primary_requests(examinations) == [SERVER]
+        assert examinations.header_requests == [(SERVER, _R1)]
+
+    async def test_negative_deciding_repository_is_not_compared_with_later_ones(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER: _primary(_R1),
+                SERVER_AARCH64: _primary(_R2),
+            },
+            header_results={_R1: _UNNAMED, _R2: _NAMED},
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER, SERVER_AARCH64))
+
+        assert outcome == NoEvidence()
+        assert _primary_requests(examinations) == [SERVER]
+
+    async def test_repository_without_changelog_builds_is_skipped(self) -> None:
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER: _primary("other-1.0-1.1.src.rpm"),
+                SERVER_AARCH64: _primary(_R2),
+            },
+            header_results={_R2: _NAMED},
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER, SERVER_AARCH64))
+
+        assert outcome == ShippedChangelogEvidence(SERVER_AARCH64)
+        assert _primary_requests(examinations) == [SERVER, SERVER_AARCH64]
+
+    async def test_historical_repository_decides_after_current_ones(self) -> None:
+        examinations = FakeExaminations(
+            primary_results={SERVER_HISTORICAL: _primary(_R1)},
+            header_results={_R1: _NAMED},
+        )
+
+        outcome = await _changelog(
+            examinations, repositories=(SERVER, SERVER_HISTORICAL)
+        )
+
+        assert outcome == ShippedChangelogEvidence(SERVER_HISTORICAL)
+        assert _primary_requests(examinations) == [SERVER, SERVER_HISTORICAL]
+
+    async def test_failed_primary_before_the_deciding_repository_fails(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER: ExaminationFailure("zstd"),
+                SERVER_AARCH64: _primary(_R1),
+            },
+            header_results={_R1: _NAMED},
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER, SERVER_AARCH64))
+
+        assert outcome == EvidenceFailure(SERVER, "primary", "zstd")
+        assert _primary_requests(examinations) == [SERVER]
+        assert examinations.header_requests == []
+
+    async def test_failed_primary_after_the_deciding_repository_is_not_examined(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER: _primary(_R1),
+                SERVER_AARCH64: ExaminationFailure("zstd"),
+            },
+            header_results={_R1: _NAMED},
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER, SERVER_AARCH64))
+
+        assert outcome == ShippedChangelogEvidence(SERVER)
+        assert _primary_requests(examinations) == [SERVER]
+
+    async def test_updates_repository_never_decides_nor_is_requested(self) -> None:
+        """A `SUSE:Updates:` repository holds only the updates after a
+        first shipment: its `primary` is not requested for this evidence,
+        even when it lists a build without the CVE first."""
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER_UPDATES: _primary(_R2),
+                SERVER: _primary(_R1),
+            },
+            header_results={_R1: _NAMED, _R2: _UNNAMED},
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER_UPDATES, SERVER))
+
+        assert outcome == ShippedChangelogEvidence(SERVER)
+        assert SERVER_UPDATES not in _primary_requests(examinations)
+        assert (SERVER_UPDATES, _R2) not in examinations.header_requests
+
+    @pytest.mark.parametrize(
+        "repositories",
+        [
+            pytest.param((), id="no-repository"),
+            pytest.param((SERVER_UPDATES,), id="updates-only"),
+        ],
+    )
+    async def test_product_without_changelog_repository(
+        self, repositories: tuple[str, ...]
+    ) -> None:
+        examinations = FakeExaminations(
+            primary_results={SERVER_UPDATES: _primary(_R1)},
+            header_results={_R1: _NAMED},
+        )
+
+        assert await _changelog(examinations, repositories=repositories) == (
+            NoEvidence()
+        )
+        assert _primary_requests(examinations) == []
+
+    async def test_every_repository_without_changelog_builds(self) -> None:
+        examinations = FakeExaminations(
+            primary_results={
+                SERVER: _primary(),
+                SERVER_AARCH64: _primary("other-1.0-1.1.src.rpm"),
+            },
+        )
+
+        outcome = await _changelog(examinations, repositories=(SERVER, SERVER_AARCH64))
+
+        assert outcome == NoEvidence()
+        assert examinations.header_requests == []
+
+
+class TestChangelogFlavors:
+    """Changelog Builds: the flavor names of the package from the builds
+    of every track advisory, whatever its type and issued time; the
+    package's own builds take precedence."""
+
+    async def test_flavor_only_product_is_decided_by_its_flavor_builds(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-1",
+                        (PACKAGE, "160000.1.1"),
+                        (_FLAVOR, "160000.1.1"),
+                        cves=(_OTHER_CVE,),
+                    )
+                )
+            },
+            primary_results={
+                BCI: _primary(build(_FLAVOR), build(_FLAVOR, "160000.2.1"))
+            },
+            header_results={
+                build(_FLAVOR): _NAMED,
+                build(_FLAVOR, "160000.2.1"): _NAMED,
+            },
+        )
+
+        assert await _changelog(examinations) == ShippedChangelogEvidence(BCI)
+        assert examinations.header_requests == [
+            (BCI, build(_FLAVOR)),
+            (BCI, build(_FLAVOR, "160000.2.1")),
+        ]
+
+    async def test_flavor_builds_of_several_flavors_are_read_in_file_name_order(
+        self,
+    ) -> None:
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-1",
+                        (PACKAGE, "160000.1.1"),
+                        (_SIDE_FLAVOR, "160000.1.1"),
+                        (_FLAVOR, "160000.1.1"),
+                    )
+                )
+            },
+            primary_results={BCI: _primary(build(_SIDE_FLAVOR), build(_FLAVOR))},
+            header_results={build(_FLAVOR): _NAMED, build(_SIDE_FLAVOR): _UNNAMED},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        # `example-flavor-1.0-...` sorts before `example-flavor-extra-...`.
+        assert [name for _, name in examinations.header_requests] == [
+            build(_FLAVOR),
+            build(_SIDE_FLAVOR),
+        ]
+
+    async def test_package_builds_are_preferred_over_flavor_builds(self) -> None:
+        """A Product that ships the package and a flavor decides by the
+        package's builds only; the flavor header is never read."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-1",
+                        (PACKAGE, "160000.1.1"),
+                        (_FLAVOR, "160000.1.1"),
+                        cves=(_OTHER_CVE,),
+                    )
+                )
+            },
+            primary_results={BCI: _primary(_R1, build(_FLAVOR))},
+            header_results={_R1: _NAMED, build(_FLAVOR): _UNNAMED},
+        )
+
+        assert await _changelog(examinations) == ShippedChangelogEvidence(BCI)
+        assert examinations.header_requests == [(BCI, _R1)]
+
+    @pytest.mark.parametrize(
+        ("kind", "issued"),
+        [
+            pytest.param("recommended", ISSUED - 400 * _DAY, id="recommended-earlier"),
+            pytest.param("optional", ISSUED + _DAY, id="optional"),
+            pytest.param("security", ISSUED, id="security-of-another-cve"),
+        ],
+    )
+    async def test_flavor_name_from_a_track_advisory_of_any_type_and_time(
+        self, kind: str, issued: int
+    ) -> None:
+        """The flavor is listed by another sibling advisory with the issued
+        time and the version and release of the track advisory's entry; no
+        track advisory names the CVE, so no fix time exists."""
+        track = (
+            security("SUSE-FLES-1", _OTHER_CVE, release="160000.1.1", issued=issued)
+            if kind == "security"
+            else recommended(
+                "SUSE-FLES-1", release="160000.1.1", issued=issued, type_=kind
+            )
+        )
+        flavor = recommended(
+            "SUSE-FLES-B-1", package=_FLAVOR, release="160000.1.1", issued=issued
+        )
+        examinations = FakeExaminations(
+            {SERVER: _snapshot(track), BCI: _snapshot(flavor)},
+            primary_results={BCI: _primary(build(_FLAVOR))},
+            header_results={build(_FLAVOR): _NAMED},
+        )
+
+        assert await _changelog(examinations) == ShippedChangelogEvidence(BCI)
+
+    async def test_no_flavor_name_without_a_track_advisory(self) -> None:
+        """A sibling advisory that lists only the flavor is no track
+        advisory: the Product that ships only the flavor has no changelog
+        build."""
+        examinations = FakeExaminations(
+            {
+                BCI: _snapshot(_update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1"))),
+            },
+            primary_results={BCI: _primary(build(_FLAVOR))},
+            header_results={build(_FLAVOR): _NAMED},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        assert examinations.header_requests == []
+
+    @pytest.mark.parametrize(
+        "flavor_update",
+        [
+            pytest.param(
+                _update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.1"), issued=ISSUED + 1),
+                id="other-issued-time",
+            ),
+            pytest.param(
+                _update("SUSE-FLES-B-1", (_FLAVOR, "160000.1.2")),
+                id="other-release",
+            ),
+        ],
+    )
+    async def test_entry_without_the_time_and_release_names_no_flavor(
+        self, flavor_update: str
+    ) -> None:
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(_update("SUSE-FLES-1", (PACKAGE, "160000.1.1"))),
+                BCI: _snapshot(flavor_update),
+            },
+            primary_results={
+                BCI: _primary(build(_FLAVOR), build(_FLAVOR, "160000.1.2"))
+            },
+            header_results={
+                build(_FLAVOR): _NAMED,
+                build(_FLAVOR, "160000.1.2"): _NAMED,
+            },
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        assert examinations.header_requests == []
+
+    async def test_any_shipped_build_of_a_flavor_name_is_a_changelog_build(
+        self,
+    ) -> None:
+        """Once a name is a flavor, every shipped build of it is read,
+        whatever its release."""
+        other_release = build(_FLAVOR, "160000.9.1")
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-1",
+                        (PACKAGE, "160000.1.1"),
+                        (_FLAVOR, "160000.1.1"),
+                    )
+                )
+            },
+            primary_results={BCI: _primary(other_release)},
+            header_results={other_release: _UNNAMED},
+        )
+
+        assert await _changelog(examinations) == NoEvidence()
+        assert examinations.header_requests == [(BCI, other_release)]
+
+    async def test_flavor_names_need_no_primary_of_a_sibling(self) -> None:
+        """Only the occurrence's own changelog repositories are examined
+        for this evidence (after the sibling `updateinfo`)."""
+        examinations = FakeExaminations(
+            {
+                SERVER: _snapshot(
+                    _update(
+                        "SUSE-FLES-1",
+                        (PACKAGE, "160000.1.1"),
+                        (_FLAVOR, "160000.1.1"),
+                    )
+                )
+            },
+            primary_results={BCI: _primary(build(_FLAVOR))},
+            header_results={build(_FLAVOR): _NAMED},
+        )
+
+        await _changelog(examinations)
+
+        assert examinations.requests == [
+            ("updateinfo", BCI),
+            ("updateinfo", MICRO),
+            ("updateinfo", SERVER),
+            ("primary", BCI),
+        ]

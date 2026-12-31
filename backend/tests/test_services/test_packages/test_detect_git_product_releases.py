@@ -179,8 +179,8 @@ NAME: Final = FETCHER
 SCHEDULE: Final = "30 4 * * *"
 DESCRIPTION: Final = (
     "Reconcile unreleased active-Ticket Product occurrences below Git tracks "
-    "against validated advisories and shipped builds of the published "
-    "Product repositories"
+    "against validated advisories, shipped builds, and the changelogs of the "
+    "builds that the published Product repositories ship"
 )
 TIMEOUT: Final = httpx.Timeout(10.0, read=120.0)
 ENUMERATION_FAILED: Final = "Failed to enumerate Git Product release candidates"
@@ -334,9 +334,15 @@ def _serve(
     server: ProductServer, *occurrences: Occurrence, issued: int = ISSUED
 ) -> None:
     """`SERVER` with one stable security advisory of `example` naming the
-    CVE of every given occurrence."""
+    CVE of every given occurrence, and a `primary` that ships nothing, so
+    that an occurrence without a match completes its shipped changelog
+    evaluation without evidence."""
     cves = [o.cve_id for o in occurrences if o.cve_id is not None]
-    server.add(SERVER, updateinfo=updates(security(ADVISORY_ID, *cves, issued=issued)))
+    server.add(
+        SERVER,
+        updateinfo=updates(security(ADVISORY_ID, *cves, issued=issued)),
+        primary=ships(),
+    )
 
 
 async def _shipped_world(
@@ -735,7 +741,11 @@ class TestRunOutcomes:
         self, world: ReleaseWorld, runs: _Runs, server: ProductServer
     ) -> None:
         (occurrence,) = await _seeded(world)
-        server.add(SERVER, updateinfo=updates(security(ADVISORY_ID, OTHER_CVE)))
+        server.add(
+            SERVER,
+            updateinfo=updates(security(ADVISORY_ID, OTHER_CVE)),
+            primary=ships(),
+        )
 
         run = await _run(runs)
 
@@ -1173,6 +1183,30 @@ class TestRequestDelay:
         assert await released_events(world, occurrence.ticket_id) == [
             released_event(occurrence, ADVISORY_ID, ISSUED_Z)
         ]
+
+    async def test_package_header_requests_and_their_redirect_are_spaced(
+        self,
+        world: ReleaseWorld,
+        runs: _Runs,
+        server: ProductServer,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A `shipped_changelog` run: the advisory-stage `repomd.xml`, the
+        build-stage `primary` (R1, artifact, redirect, R2), and the
+        package header request and its redirect; every request but the
+        first waits. The evidence is an update of the run."""
+        (occurrence,) = await _seeded(world, current=(BCI,))
+        assert occurrence.cve_id is not None
+        server.ship(BCI, {build(): [f"- Fix {occurrence.cve_id} (bsc#1)."]})
+        sleeps = _recorded_sleeps(monkeypatch)
+
+        run = await _run(runs, config=_delayed(0.5))
+
+        assert _outcome(run) == ("success", 1, 0, 1, 0)
+        assert await release_evidence(world, occurrence) == "shipped_changelog"
+        assert len(server.requests) == 7
+        assert server.header_requests() == 1
+        assert sleeps == [0.5] * 6
 
     async def test_catch_up_waits_the_class_default_delay(
         self,

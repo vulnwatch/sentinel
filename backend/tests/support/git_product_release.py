@@ -12,11 +12,15 @@ detect_git_product_releases.py).
   entries, artifacts as zstd with `sha512` checksums behind one same-path
   302 to `dist.suse.de`, served as `application/zstd`. A `SUSE:Products:`
   name has its root at `/product`, a `SUSE:Updates:` name at `/update`.
-  Tests register repositories, script exact responses per URL, and
-  inspect `requests`.
+  Package files (`add_package()`, `ship()`) answer the live shape of
+  2026-12-31: a same-path 302 to `dist.suse.de`, then HTTP 206 as
+  `application/x-rpm` for the requested range. Tests register
+  repositories, script exact responses per URL, and inspect `requests`.
 - `security()`, `recommended()`, `updates()`, `build()`, and `ships()`
   build the advisories, the `updateinfo` documents, the source RPM file
-  names, and the `primary` documents of a scenario.
+  names, and the `primary` documents of a scenario; `ProductServer.ship()`
+  a `primary` whose builds have package headers with the changelog
+  entries of `fixes()` (`tests/support/rpm_headers.py`).
 - `install_units()` replaces the boundary's `async_session_factory`;
   `selected()` loads the candidates of the given occurrences only (the
   shared test database may hold other tests' committed rows).
@@ -31,8 +35,9 @@ identifiers `CVE-2099-NNNNNNNN`, packages `example*`, repositories
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -66,6 +71,7 @@ from tests.support.ibs_download import (
 from tests.support.ibs_pool import RPM_NAMESPACE, binary_entry, primary_data
 from tests.support.ibs_pool import primary_document as _primary_document
 from tests.support.ibs_product_release import PRODUCT_RELEASED, Occurrence, UnitSessions
+from tests.support.rpm_headers import header_entry, package_header, package_location
 from tests.support.ticket_mutations import EventRow
 
 FETCHER: Final = "detect_git_product_releases"
@@ -218,6 +224,57 @@ class ProductServer:
     scripted: dict[str, list[Responder]] = field(default_factory=dict)
     requests: list[httpx.Request] = field(default_factory=list)
     retired: list[tuple[str, ProductRepository]] = field(default_factory=list)
+    packages: dict[str, bytes] = field(default_factory=dict)
+
+    def add_package(self, repo_name: str, location: str, data: bytes) -> None:
+        """Serve the package file `data` at `location` below `repo_name`:
+        a same-path 302 to `dist.suse.de`, which answers a `Range: bytes=0-N`
+        request with HTTP 206 as `application/x-rpm` and the exact
+        `Content-Range` (the live shape of 2026-12-31)."""
+        self.packages[f"{repository_path(repo_name)}/{location}"] = data
+
+    def package_url(self, repo_name: str, location: str) -> str:
+        return f"https://download.example.test{repository_path(repo_name)}/{location}"
+
+    def ship(
+        self,
+        repo_name: str,
+        builds: Mapping[str, Sequence[str] | None],
+        *,
+        updateinfo: bytes | None = None,
+        unlocated: Iterable[str] = (),
+    ) -> dict[str, str]:
+        """Serve a `primary` of `repo_name` with one header-located binary
+        package per build of `builds` (source RPM file name -> changelog
+        entries, `None` for a header without `CHANGELOGTEXT`), each served
+        by `add_package()`, and one binary package without a header
+        location per name of `unlocated`. Returns the location per build."""
+        entries = []
+        locations = {}
+        for source_rpm, changelog in builds.items():
+            built = package_header(source_rpm, changelog)
+            location = package_location(source_rpm)
+            self.add_package(repo_name, location, built.data + b"\x00" * 64)
+            entries.append(header_entry(source_rpm, start=built.start, end=built.end))
+            locations[source_rpm] = location
+        entries.extend(
+            binary_entry(f"unlocated-{index}", sourcerpm)
+            for index, sourcerpm in enumerate(unlocated)
+        )
+        self.add(repo_name, primary=_primary_document(*entries), updateinfo=updateinfo)
+        return locations
+
+    def header_requests(self, repo_name: str | None = None) -> int:
+        """The package header requests below `download.example.test`, of
+        `repo_name` or of every repository."""
+        prefix = "" if repo_name is None else f"{repository_path(repo_name)}/"
+        return sum(
+            1
+            for request in self.requests
+            if request.url.host != REDIRECT_HOST
+            and request.url.path in self.packages
+            and request.url.path.startswith(prefix)
+        )
 
     def add(
         self,
@@ -319,9 +376,51 @@ class ProductServer:
                     return redirect_response(
                         f"https://{REDIRECT_HOST}{request.url.raw_path.decode()}"
                     )
+        package = self.packages.get(path)
+        if package is not None:
+            return _package_response(request, package)
         return unread_response(
             404, [("Content-Type", "text/html; charset=utf-8")], b"<html/>"
         )
+
+
+_RANGE: Final = re.compile(r"bytes=0-(0|[1-9][0-9]*)")
+
+
+def _package_response(request: httpx.Request, package: bytes) -> httpx.Response:
+    """The live responses of a package file: a same-path 302 below the
+    front door, then HTTP 206 for the requested range from `dist.suse.de`
+    (HTTP 200 with the whole file without a valid `Range`)."""
+    if request.url.host != REDIRECT_HOST:
+        return unread_response(
+            302,
+            [
+                ("Location", f"https://{REDIRECT_HOST}{request.url.raw_path.decode()}"),
+                ("Content-Type", "application/x-rpm"),
+            ],
+            b"",
+        )
+    match = _RANGE.fullmatch(request.headers.get("range", ""))
+    if match is None:
+        return unread_response(200, [("Content-Type", "application/x-rpm")], package)
+    last = min(int(match[1]), len(package) - 1)
+    return unread_response(
+        206,
+        [
+            ("Content-Type", "application/x-rpm"),
+            ("Content-Range", f"bytes 0-{last}/{len(package)}"),
+        ],
+        package[: last + 1],
+    )
+
+
+def fixes(*cves: str) -> list[str]:
+    """Changelog entries naming each of `cves`, after an entry naming
+    none."""
+    return [
+        "- Update to 1.0.",
+        *(f"- Fix {cve} (bsc#1000001)." for cve in cves),
+    ]
 
 
 # --- Boundary invocation -----------------------------------------------------
@@ -387,6 +486,27 @@ def released_event(
             "product_cpe": occurrence.product_cpe,
             "evidence": evidence,
             "advisory_id": advisory_id,
+        },
+    )
+
+
+def changelog_event(occurrence: Occurrence, repository: str) -> EventRow:
+    """The one system `product_released` event of `occurrence` with
+    `shipped_changelog` evidence: no `new_value`, the deciding repository
+    as context."""
+    return EventRow(
+        PRODUCT_RELEASED,
+        None,
+        None,
+        None,
+        None,
+        {
+            "track": occurrence.reference,
+            "package": occurrence.package_name,
+            "product_name": occurrence.product_name,
+            "product_cpe": occurrence.product_cpe,
+            "evidence": "shipped_changelog",
+            "repository": repository,
         },
     )
 

@@ -17,10 +17,13 @@ source boundaries.
   (Fetcher: `detect_git_product_releases`, Algorithm step 1 and Catch-Up;
   docs/features/platform/fetcher-infrastructure.md, Interface contract: the
   passed session is for read-only queries only).
-- The repository examinations (`git_product_repositories.py`) and the
-  evidence decisions (`git_product_release_evidence.py`) touch no database:
-  all their work precedes each Ticket lock (Local Mutation and
-  Concurrency).
+- The repository examinations (`git_product_repositories.py`), the
+  evidence decisions (`git_product_release_evidence.py`), and the package
+  header validation (`rpm_header.py`) touch no database: all their work
+  precedes each Ticket lock (Local Mutation and Concurrency). The header
+  validation performs no I/O at all
+  (docs/features/integrations/product-repository-downloads.md, Package
+  Header).
 - No Git detector module imports the IBS API client, the `src.suse.de`
   client, or a SMELT module: the detector reads only the published Product
   repositories (Purpose).
@@ -47,9 +50,10 @@ _BOUNDARY = _PACKAGES / "git_product_release.py"
 _FETCHER = _PACKAGES / "detect_git_product_releases.py"
 _REPOSITORIES = _PACKAGES / "git_product_repositories.py"
 _EVIDENCE = _PACKAGES / "git_product_release_evidence.py"
+_RPM_HEADER = _PACKAGES / "rpm_header.py"
 
-_DETECTOR_MODULES: Final = (_BOUNDARY, _FETCHER, _REPOSITORIES, _EVIDENCE)
-_PURE_MODULES: Final = (_REPOSITORIES, _EVIDENCE)
+_DETECTOR_MODULES: Final = (_BOUNDARY, _FETCHER, _REPOSITORIES, _EVIDENCE, _RPM_HEADER)
+_PURE_MODULES: Final = (_REPOSITORIES, _EVIDENCE, _RPM_HEADER)
 
 _LOCKING: Final = "_record_occurrence_release"
 _ORCHESTRATION: Final = "reconcile_git_product_releases"
@@ -64,6 +68,9 @@ _IO_NAMES: Final = {
     "RequestSpacer",
     "evaluate_advisory",
     "evaluate_shipped_build",
+    "evaluate_shipped_changelog",
+    "package_header",
+    "fetch_package_header",
     "examinations",
     "task_publication",
     "publish_task",
@@ -332,6 +339,23 @@ class TestDatabaseFreeModules:
             & {"async_session_factory", "AsyncSession", "with_for_update"}
             == set()
         )
+
+
+@pytest.mark.unit
+class TestPackageHeaderValidation:
+    """`rpm_header.py` validates bytes that the repository HTTP layer
+    already received: it performs no I/O and depends only on the standard
+    library and the shared repository failure type."""
+
+    def test_imports_only_the_standard_library_and_the_failure_type(self) -> None:
+        assert {
+            module
+            for module in _imports(_RPM_HEADER)
+            if module.split(".")[0] in {"app", "httpx", "sqlalchemy", "redis"}
+        } == {"app.services.packages.ibs_repodata"}
+
+    def test_references_no_io(self) -> None:
+        assert _referenced_names(_tree(_RPM_HEADER)) & _IO_NAMES == set()
 
 
 @pytest.mark.unit

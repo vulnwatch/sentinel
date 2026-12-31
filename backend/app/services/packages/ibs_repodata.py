@@ -55,8 +55,11 @@ RepositoryFailureCategory = Literal[
     "xml_structure",
     "resource_limit",
     "snapshot_changed",
+    "rpm_header",
 ]
-"""Why one repository examination did not complete."""
+"""Why one repository examination or package header examination did not
+complete (`rpm_header`: a package header that violates the Package Header
+contract of product-repository-downloads.md)."""
 
 
 class RepositoryDataError(Exception):
@@ -89,6 +92,9 @@ PRIMARY_MAX_RATIO: Final = 100
 ZSTD_MAX_WINDOW_BYTES: Final = 128 * 1024 * 1024
 """The Zstandard window size limit, checked from the frame header before
 decompression (Resource and XML Safety)."""
+PACKAGE_HEADER_MAX_BYTES: Final = 64 * 1024 * 1024
+"""The package header limit: the largest header range end that a header
+examination requests (Resource and XML Safety)."""
 
 # --- Repository names --------------------------------------------------------
 

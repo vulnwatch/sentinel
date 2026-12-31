@@ -10,8 +10,16 @@ docs/features/packages/ibs-product-release-detection.md (Product GA
 Evidence > Pool Examination: a failed examination fails the pool),
 the interning decision D6 of the tracking issue, and docs/conventions.md
 (External String Admissibility: an inadmissible character is an XML
-failure). Documents are synthetic, in the live shape of
-`tests/support/ibs_pool.py`; no network, database, or Redis is used.
+failure). For a consumer that reads package headers
+(`header_locations=True`): the header location of a binary entry
+(Primary Document: exactly one `location` whose `href` passes Package
+location, exactly one `rpm:header-range` with canonical decimal `start`
+and `end`, `112 <= start < end`), none of whose violations fails the
+`primary`, and, per build, the smallest range end, then the lexically
+smallest location (git-product-release-detection.md, Changelog Builds);
+the IBS default collects none. Documents are synthetic, in the live shape
+of `tests/support/ibs_pool.py` and `tests/support/rpm_headers.py`, and
+the SLES 16.0 excerpt; no network, database, or Redis is used.
 """
 
 from __future__ import annotations
@@ -25,9 +33,13 @@ from app.services.packages.ibs_primary import (
     PRIMARY_MAX_DEPTH,
     PRIMARY_MAX_ELEMENTS,
     PRIMARY_MAX_PACKAGES,
+    HeaderLocation,
     PrimaryParser,
+    header_location,
+    is_package_location,
 )
 from app.services.packages.ibs_repodata import RepositoryDataError
+from tests.support.ibs_download import load_product_fixture
 from tests.support.ibs_pool import (
     COMMON_NAMESPACE,
     LIBVPX_SOURCE_RPM,
@@ -37,6 +49,7 @@ from tests.support.ibs_pool import (
     source_entry,
 )
 from tests.support.inadmissible import INADMISSIBLE_CHARACTERS
+from tests.support.rpm_headers import header_entry
 
 pytestmark = pytest.mark.unit
 
@@ -522,3 +535,295 @@ def test_parsers_without_interner_do_not_share_state() -> None:
     content = primary_document(binary_entry("libvpx7", LIBVPX_SOURCE_RPM))
 
     assert _parse(content) == _parse(content) == {LIBVPX_SOURCE_RPM}
+
+
+# --- Header locations (Primary Document; Package location) --------------------
+
+_BUILD: Final = "example-1.0-160000.1.1.src.rpm"
+_LOCATION: Final = "x86_64/example-1.0-160000.1.1.x86_64.rpm"
+
+
+def _located(
+    *entries: str, chunk: int | None = None
+) -> tuple[frozenset[str], dict[str, HeaderLocation]]:
+    """The shipped files and header locations of a consumer that reads
+    package headers."""
+    parser = PrimaryParser(header_locations=True)
+    content = primary_document(*entries)
+    if chunk is None:
+        parser.feed(content)
+    else:
+        for offset in range(0, len(content), chunk):
+            parser.feed(content[offset : offset + chunk])
+    shipped = parser.close()
+    return shipped, parser.header_locations
+
+
+@pytest.mark.parametrize("chunk", [None, 5])
+def test_valid_header_location_is_kept(chunk: int | None) -> None:
+    shipped, headers = _located(
+        header_entry(_BUILD, start=4504, end=561605), chunk=chunk
+    )
+
+    assert shipped == {_BUILD}
+    assert headers == {
+        _BUILD: HeaderLocation(end=561605, location=_LOCATION, start=4504)
+    }
+
+
+def test_live_shaped_fixture_entries_have_header_locations() -> None:
+    """The SLES 16.0 primary excerpt keeps the live `location` and
+    `rpm:header-range` of every binary entry."""
+    parser = PrimaryParser(header_locations=True)
+    parser.feed(load_product_fixture("primary_product_sles_16_0"))
+    shipped = parser.close()
+
+    assert parser.header_locations.keys() == shipped
+    assert parser.header_locations["avahi-0.8-160000.2.2.src.rpm"] == HeaderLocation(
+        end=64885, location="x86_64/avahi-0.8-160000.2.2.x86_64.rpm", start=4504
+    )
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "example.rpm",
+        "x86_64/example-1.0-1.1.x86_64.rpm",
+        "noarch/a/b/Ab9._+~-x.rpm",
+        "x86_64/example-1.0~rc1-1.1.x86_64.rpm",
+    ],
+)
+def test_package_location_shapes_are_accepted(location: str) -> None:
+    assert is_package_location(location)
+    _, headers = _located(header_entry(_BUILD, location=location))
+
+    assert headers[_BUILD].location == location
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("x86_64/example.drpm", id="other-suffix"),
+        pytest.param("x86_64/example.RPM", id="suffix-case"),
+        pytest.param("x86_64/example.rpm/", id="trailing-slash"),
+        pytest.param("x86_64/", id="directory"),
+        pytest.param("/x86_64/example.rpm", id="leading-slash"),
+        pytest.param("x86_64//example.rpm", id="duplicate-separator"),
+        pytest.param("./example.rpm", id="dot-segment"),
+        pytest.param("x86_64/../example.rpm", id="dot-dot-segment"),
+        pytest.param("../example.rpm", id="leading-dot-dot"),
+        pytest.param("https://dist.example.test/example.rpm", id="absolute-url"),
+        pytest.param("//dist.example.test/example.rpm", id="authority"),
+        pytest.param("x86_64\\example.rpm", id="backslash"),
+        pytest.param("x86_64/exa%2Fmple.rpm", id="percent-escape"),
+        pytest.param("x86_64/example.rpm?x=1", id="query"),
+        pytest.param("x86_64/example.rpm#x", id="fragment"),
+        pytest.param("x86_64/exa mple.rpm", id="space"),
+        pytest.param("x86_64/exa\tmple.rpm", id="control-character"),
+        pytest.param("x86_64/exämple.rpm", id="non-ascii"),
+        pytest.param("x86_64/exa^mple.rpm", id="caret"),
+    ],
+)
+def test_unsafe_or_non_rpm_location_has_no_header_location(location: str) -> None:
+    """None of these fails the `primary` examination; the entry only has
+    no header location."""
+    assert not is_package_location(location)
+    shipped, headers = _located(header_entry(_BUILD, location=location))
+
+    assert shipped == {_BUILD}
+    assert headers == {}
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param("111", "600000", id="start-below-112"),
+        pytest.param("0", "600000", id="start-zero"),
+        pytest.param("4504", "4504", id="start-equal-to-end"),
+        pytest.param("4504", "4503", id="start-above-end"),
+        pytest.param("04504", "600000", id="leading-zero-start"),
+        pytest.param("4504", "0600000", id="leading-zero-end"),
+        pytest.param("+4504", "600000", id="signed-start"),
+        pytest.param("4504", "-600000", id="negative-end"),
+        pytest.param(" 4504", "600000", id="whitespace"),
+        pytest.param("4504", "600000.0", id="fraction"),
+        pytest.param("4504", "6e5", id="exponent"),
+        pytest.param("4504", "0x927c0", id="hexadecimal"),
+        pytest.param("", "600000", id="empty-start"),
+        pytest.param("4504", "", id="empty-end"),
+        pytest.param("4504", "\uff1600000", id="non-ascii-digit"),
+        pytest.param("4504", "1" * 21, id="overlong-end"),
+        pytest.param(None, "600000", id="missing-start"),
+        pytest.param("4504", None, id="missing-end"),
+    ],
+)
+def test_malformed_header_range_has_no_header_location(
+    start: str | None, end: str | None
+) -> None:
+    shipped, headers = _located(header_entry(_BUILD, start=start, end=end))
+
+    assert shipped == {_BUILD}
+    assert headers == {}
+
+
+def test_header_range_at_its_bounds_is_accepted() -> None:
+    _, headers = _located(header_entry(_BUILD, start="112", end="113"))
+
+    assert headers == {_BUILD: HeaderLocation(end=113, location=_LOCATION, start=112)}
+
+
+_RANGE: Final = '<rpm:header-range start="4504" end="600000"/>'
+_HREF: Final = f'<location href="{_LOCATION}"/>'
+
+
+@pytest.mark.parametrize(
+    ("location_markup", "range_markup"),
+    [
+        pytest.param("", _RANGE, id="missing-location"),
+        pytest.param(_HREF * 2, _RANGE, id="duplicate-location"),
+        pytest.param(
+            _HREF + '<location href="x86_64/other.rpm"/>', _RANGE, id="two-locations"
+        ),
+        pytest.param("<location/>", _RANGE, id="location-without-href"),
+        pytest.param(
+            f'<o:location xmlns:o="{_OTHER_NAMESPACE}" href="{_LOCATION}"/>',
+            _RANGE,
+            id="location-in-other-namespace",
+        ),
+        pytest.param(
+            f'<rpm:location href="{_LOCATION}"/>',
+            _RANGE,
+            id="location-in-rpm-namespace",
+        ),
+        pytest.param(_HREF, "", id="missing-header-range"),
+        pytest.param(_HREF, _RANGE * 2, id="duplicate-header-range"),
+        pytest.param(
+            _HREF,
+            _RANGE + '<rpm:header-range start="4504" end="700000"/>',
+            id="two-header-ranges",
+        ),
+        pytest.param(
+            _HREF,
+            '<header-range start="4504" end="600000"/>',
+            id="header-range-in-common-namespace",
+        ),
+    ],
+)
+def test_missing_or_duplicated_field_has_no_header_location(
+    location_markup: str, range_markup: str
+) -> None:
+    shipped, headers = _located(
+        header_entry(_BUILD, location_markup=location_markup, range_markup=range_markup)
+    )
+
+    assert shipped == {_BUILD}
+    assert headers == {}
+
+
+def test_location_inside_format_or_range_outside_format_is_not_consumed() -> None:
+    entry = (
+        '<package type="rpm"><name>example</name><arch>x86_64</arch>'
+        f"{_RANGE}<format>{_HREF}<rpm:sourcerpm>{_BUILD}</rpm:sourcerpm></format>"
+        "</package>"
+    )
+    shipped, headers = _located(entry)
+
+    assert shipped == {_BUILD}
+    assert headers == {}
+
+
+def test_entry_without_header_location_keeps_another_of_its_build() -> None:
+    """One binary package of the build without a header location, another
+    with one: the build keeps the valid one."""
+    _, headers = _located(
+        header_entry(_BUILD, name="example", start="1", end="2"),
+        header_entry(
+            _BUILD,
+            name="example-tools",
+            location="x86_64/example-tools-1.0-160000.1.1.x86_64.rpm",
+            end=700_000,
+        ),
+    )
+
+    assert headers == {
+        _BUILD: HeaderLocation(
+            end=700_000,
+            location="x86_64/example-tools-1.0-160000.1.1.x86_64.rpm",
+            start=4504,
+        )
+    }
+
+
+def test_smallest_end_then_smallest_location_is_selected() -> None:
+    """Changelog Builds: of the binary packages of one build, the one with
+    the smallest header range end, then the lexically smallest location."""
+    entries = [
+        header_entry(_BUILD, location="x86_64/c.rpm", end=500_000),
+        header_entry(_BUILD, location="x86_64/b.rpm", end=400_000),
+        header_entry(_BUILD, location="x86_64/a.rpm", end=900_000),
+        header_entry(_BUILD, location="x86_64/d.rpm", end=400_000),
+        header_entry("other-2.0-1.1.src.rpm", location="noarch/z.rpm", end=300_000),
+    ]
+
+    for ordered in (entries, entries[::-1]):
+        _, headers = _located(*ordered)
+
+        assert headers == {
+            _BUILD: HeaderLocation(end=400_000, location="x86_64/b.rpm", start=4504),
+            "other-2.0-1.1.src.rpm": HeaderLocation(
+                end=300_000, location="noarch/z.rpm", start=4504
+            ),
+        }
+
+
+def test_end_is_compared_as_a_number() -> None:
+    _, headers = _located(
+        header_entry(_BUILD, location="x86_64/a.rpm", end="1000000"),
+        header_entry(_BUILD, location="x86_64/b.rpm", end="999999"),
+    )
+
+    assert headers[_BUILD].location == "x86_64/b.rpm"
+
+
+def test_source_entry_header_locations_are_not_consumed() -> None:
+    source = source_entry(
+        "example",
+        body=f"{_HREF}<format><rpm:sourcerpm>{_BUILD}</rpm:sourcerpm>{_RANGE}</format>",
+    )
+    shipped, headers = _located(source)
+
+    assert shipped == frozenset()
+    assert headers == {}
+
+
+def test_default_mode_collects_no_header_locations() -> None:
+    """The IBS consumers keep the default: no header location is kept, and
+    a malformed one never matters."""
+    parser = PrimaryParser()
+    parser.feed(
+        primary_document(
+            header_entry(_BUILD),
+            header_entry("other-2.0-1.1.src.rpm", location="../escape.rpm"),
+        )
+    )
+
+    assert parser.close() == {_BUILD, "other-2.0-1.1.src.rpm"}
+    assert parser.header_locations == {}
+
+
+@pytest.mark.parametrize(
+    ("href", "start", "end", "expected"),
+    [
+        (None, "4504", "5000", None),
+        (_LOCATION, None, "5000", None),
+        (_LOCATION, "4504", None, None),
+        (_LOCATION, "4504", "5000", HeaderLocation(5000, _LOCATION, 4504)),
+        (_LOCATION, "112", "113", HeaderLocation(113, _LOCATION, 112)),
+        (_LOCATION, "111", "113", None),
+    ],
+)
+def test_header_location_function(
+    href: str | None, start: str | None, end: str | None, expected: object
+) -> None:
+    assert header_location(href, start, end) == expected

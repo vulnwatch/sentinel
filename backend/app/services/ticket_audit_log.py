@@ -25,9 +25,10 @@ the first violation, before any row is added or flushed:
      `product_eligibility_changed` additionally enforces its closed
      `reason` set and the conditional `override_action`, and
      `product_released` its closed `evidence` set, exactly the context key
-     of that evidence (`release_request_number` a positive integer, the
-     others strings), and a `new_value` that is `NULL` exactly for
-     `product_ga`, `codestream_ga`, and `shipped_build`.
+     of that evidence (`release_request_number` a positive integer,
+     `repository` a non-empty string, the others strings), and a
+     `new_value` that is `NULL` exactly for `product_ga`, `codestream_ga`,
+     `shipped_build`, and `shipped_changelog`.
    - Every other event type requires `NULL`.
 4. `detail` size: at most 4096 UTF-8 bytes of the deterministic compact
    serialization (sorted keys, `ensure_ascii=False`, `,`/`:` separators,
@@ -203,9 +204,11 @@ RELEASE_EVIDENCE_CONTEXT_KEYS: Final[frozendict[str, str]] = frozendict(
         ProductReleaseEvidence.PRODUCT_GA.value: "release_request_number",
         ProductReleaseEvidence.CODESTREAM_GA.value: "ga_project",
         ProductReleaseEvidence.SHIPPED_BUILD.value: "advisory_id",
+        ProductReleaseEvidence.SHIPPED_CHANGELOG.value: "repository",
     }
 )
 _RELEASE_REQUEST_NUMBER_KEY: Final = "release_request_number"
+_REPOSITORY_KEY: Final = "repository"
 # The `product_released` evidence whose `new_value` is `NULL`: it has no
 # time (ticket-audit-log.md, Notes).
 _TIMELESS_RELEASE_EVIDENCE: Final = frozenset(
@@ -213,6 +216,7 @@ _TIMELESS_RELEASE_EVIDENCE: Final = frozenset(
         ProductReleaseEvidence.PRODUCT_GA.value,
         ProductReleaseEvidence.CODESTREAM_GA.value,
         ProductReleaseEvidence.SHIPPED_BUILD.value,
+        ProductReleaseEvidence.SHIPPED_CHANGELOG.value,
     }
 )
 
@@ -335,9 +339,10 @@ def _validate_product_released_detail(
 ) -> None:
     """`product_released`: the Product subject and `evidence` as strings,
     exactly the context key of that evidence (`release_request_number` a
-    positive integer, the others strings), and a `new_value` that is set
-    except for `product_ga`, `codestream_ga`, and `shipped_build`
-    (ticket-audit-log.md, Notes)."""
+    positive integer, `repository` a non-empty string, the others strings),
+    and a `new_value` that is set except for `product_ga`, `codestream_ga`,
+    `shipped_build`, and `shipped_changelog` (ticket-audit-log.md,
+    Notes)."""
     event_type = TicketAuditEventType.PRODUCT_RELEASED
     context_keys = frozenset(RELEASE_EVIDENCE_CONTEXT_KEYS.values())
     _check_keys(
@@ -372,6 +377,8 @@ def _validate_product_released_detail(
             )
     elif not isinstance(context, str):
         raise ValueError(f"detail.{context_key} must be a string")
+    elif context_key == _REPOSITORY_KEY and not context:
+        raise ValueError("detail.repository must be a non-empty string")
     timeless = evidence in _TIMELESS_RELEASE_EVIDENCE
     if timeless and new_value is not None:
         raise ValueError(f"new_value must be NULL for {evidence} evidence")

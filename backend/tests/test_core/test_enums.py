@@ -805,6 +805,7 @@ class TestProductReleaseEvidenceEnum:
             "product_ga",
             "codestream_ga",
             "shipped_build",
+            "shipped_changelog",
         ]
 
 

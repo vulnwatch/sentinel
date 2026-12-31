@@ -239,7 +239,7 @@ PRODUCTS: Final[
         "FLES",
         "16.0",
         "Fictional Linux Enterprise Server 16.0",
-        ("SUSE:Updates:FLES:16.0:x86_64",),
+        ("SUSE:Updates:FLES:16.0:x86_64", "SUSE:Products:FLES:16.0:x86_64"),
         (-365, 1825, None, None),
         LifecyclePhase.GENERAL_SUPPORT,
         None,
@@ -320,6 +320,7 @@ MAINTAINED_PACKAGE_NAMES: Final = frozenset(
         "fictional-libpng",
         "fictional-libssh",
         "fictional-libtiff",
+        "fictional-libunistring",
         "fictional-libxml",
         "fictional-lz4",
         "fictional-ncurses",
@@ -336,7 +337,7 @@ MAINTAINED_PACKAGE_NAMES: Final = frozenset(
         "Fictional-ImageTool",
     }
 )
-"""Maintained Package Names: the 26 Ticket package names and three names
+"""Maintained Package Names: the 27 Ticket package names and three names
 that no Ticket holds."""
 
 NVD_VECTORS: Final = {
@@ -776,6 +777,7 @@ TRACK_RELEASE: Final = ProductReleaseEvidence.TRACK_RELEASE.value
 PRODUCT_GA_RELEASE: Final = ProductReleaseEvidence.PRODUCT_GA.value
 GA_RELEASE: Final = ProductReleaseEvidence.CODESTREAM_GA.value
 SHIPPED_BUILD_RELEASE: Final = ProductReleaseEvidence.SHIPPED_BUILD.value
+SHIPPED_CHANGELOG_RELEASE: Final = ProductReleaseEvidence.SHIPPED_CHANGELOG.value
 
 TrackKey = tuple[int, str, str]
 """(SNTL number, package, track reference)."""
@@ -790,7 +792,8 @@ released with a time, in days before `T` (on `SNTL-14` the advisory at
 `T - 2d` and the track release of `900003` at its acceptance time
 `T - 3d`; on `SNTL-26` the advisory `SUSE-FLES-Micro-6.2-1` at `T - 22d`).
 Every other occurrence is not released or has `product_ga`,
-`codestream_ga`, or `shipped_build` evidence, which have no time."""
+`codestream_ga`, `shipped_build`, or `shipped_changelog` evidence, which
+have no time."""
 
 SNTL_11_MORE_PACKAGES: Final = (
     "fictional-expat",
@@ -940,6 +943,12 @@ TRACKS: Final[
         FIXED,
         P_RELEASED,
         {SERVER_16: (True, SHIPPED_BUILD_RELEASE), MICRO_6_2: (True, ADVISORY_RELEASE)},
+    ),
+    (26, "fictional-libunistring", GIT_16): (
+        GIT,
+        FIXED,
+        P_PENDING,
+        {SERVER_16: (True, SHIPPED_CHANGELOG_RELEASE)},
     ),
     (27, "fictional-bind", SP7_UPDATE): (
         IBS,
@@ -2001,7 +2010,8 @@ def test_products_lifecycle_and_thresholds(loaded: Loaded) -> None:
         ) in PRODUCTS.items()
     }
     # The repositories of each Product, the pool repository of `Server
-    # 17.0` included, published in the snapshot at `T`.
+    # 17.0` and the Product repository `SUSE:Products:FLES:16.0:x86_64` of
+    # `Server 16.0` included, published in the snapshot at `T`.
     assert sorted(repositories) == sorted(
         (cpe, repository, loaded.now)
         for cpe, values in PRODUCTS.items()
@@ -2010,7 +2020,7 @@ def test_products_lifecycle_and_thresholds(loaded: Loaded) -> None:
 
 
 def test_maintained_package_names_and_their_search(loaded: Loaded) -> None:
-    """Maintained Package Names: the 29 names of one snapshot, and the
+    """Maintained Package Names: the 30 names of one snapshot, and the
     order in which the search returns the documented terms."""
 
     async def reader(
@@ -2025,7 +2035,7 @@ def test_maintained_package_names_and_their_search(loaded: Loaded) -> None:
     names, ticket_names, openssl, imagetool = read(loaded.url, reader)
 
     assert names == MAINTAINED_PACKAGE_NAMES
-    assert len(names) == 29
+    assert len(names) == 30
     assert names - ticket_names == {
         "fictional-openssl-3",
         "libfictional-openssl",
@@ -2691,6 +2701,17 @@ class TestTickets:
                         "advisory_id": "SUSE-FLES-Micro-6.2-1",
                     },
                 ),
+                (
+                    26,
+                    {
+                        "track": GIT_16,
+                        "package": "fictional-libunistring",
+                        "product_name": "Fictional Linux Enterprise Server 16.0",
+                        "product_cpe": SERVER_16,
+                        "evidence": "shipped_changelog",
+                        "repository": "SUSE:Products:FLES:16.0:x86_64",
+                    },
+                ),
             ],
             key=lambda row: str(row[1]),
         )
@@ -3227,16 +3248,20 @@ class TestAgedTickets:
         assert released_at == accepted_at == loaded.ago(3)
 
     def test_sntl_26_git_product_releases_in_order(self, loaded: Loaded) -> None:
-        """Tickets (SNTL-26): Product release detection records the advisory
-        `SUSE-FLES-Micro-6.2-1` of `Micro 6.2` at `T - 22d` and then the
-        shipped build of the same advisory for `Server 16.0`, without a time
-        (git-product-release-detection.md, Release Evidence)."""
+        """Tickets (SNTL-26): Product release detection records, on the
+        `fictional-libidn` track, the advisory `SUSE-FLES-Micro-6.2-1` of
+        `Micro 6.2` at `T - 22d` and then the shipped build of the same
+        advisory for `Server 16.0`, without a time, and then, on the
+        `fictional-libunistring` track, the shipped changelog of
+        `Server 16.0`, without a time (git-product-release-detection.md,
+        Release Evidence)."""
 
         async def reader(db: AsyncSession) -> list[tuple[Any, ...]]:
             rows = await db.execute(
                 select(
                     TicketAuditEvent.user_id,
                     TicketAuditEvent.new_value,
+                    TicketAuditEvent.detail["package"].astext,
                     TicketAuditEvent.detail["product_cpe"].astext,
                     TicketAuditEvent.detail["evidence"].astext,
                 )
@@ -3251,24 +3276,36 @@ class TestAgedTickets:
 
         issued = loaded.ago(22).isoformat().replace("+00:00", "Z")
         assert read(loaded.url, reader) == [
-            (None, issued, MICRO_6_2, "advisory"),
-            (None, None, SERVER_16, "shipped_build"),
+            (None, issued, "fictional-libidn", MICRO_6_2, "advisory"),
+            (None, None, "fictional-libidn", SERVER_16, "shipped_build"),
+            (None, None, "fictional-libunistring", SERVER_16, "shipped_changelog"),
         ]
 
     def test_every_release_evidence_value_occurs(self, loaded: Loaded) -> None:
-        """Tickets (SNTL-14): with the shipped build evidence of `SNTL-26`,
-        a client can show each `release_evidence` value."""
+        """Tickets (SNTL-14): with the shipped build and shipped changelog
+        evidence of `SNTL-26`, a client can show each `release_evidence`
+        value, and a `released_at` of `null` beside the `product_ga`,
+        `codestream_ga`, `shipped_build`, and `shipped_changelog` evidence."""
 
-        async def reader(db: AsyncSession) -> set[str]:
-            rows = await db.scalars(
-                select(TicketPackageProduct.release_evidence)
+        async def reader(db: AsyncSession) -> set[tuple[str, bool]]:
+            rows = await db.execute(
+                select(
+                    TicketPackageProduct.release_evidence,
+                    TicketPackageProduct.released_at.is_(None),
+                )
                 .where(TicketPackageProduct.release_evidence.is_not(None))
                 .distinct()
             )
-            return {str(value) for value in rows}
+            return {(str(value), bool(timeless)) for value, timeless in rows}
 
+        timeless = {
+            ProductReleaseEvidence.PRODUCT_GA,
+            ProductReleaseEvidence.CODESTREAM_GA,
+            ProductReleaseEvidence.SHIPPED_BUILD,
+            ProductReleaseEvidence.SHIPPED_CHANGELOG,
+        }
         assert read(loaded.url, reader) == {
-            member.value for member in ProductReleaseEvidence
+            (member.value, member in timeless) for member in ProductReleaseEvidence
         }
 
 
@@ -3704,10 +3741,13 @@ class TestPackages:
         `SNTL-22` has every milestone `null`; `SNTL-30`, `Analyzed` without a
         CVE, has due dates and a `null` current phase. Aged Tickets: the Git
         track of `SNTL-12` has its submission done through its pull request
-        and its `um` pending until `T + 1d`, and the `FIXED` Git track of
-        `SNTL-26` has both done and its `qa` done through the release of its
-        two Products (ticket-deadlines.md, Track Milestones; Ticket Current
-        Phase)."""
+        and its `um` pending until `T + 1d`, and the `FIXED` Git tracks of
+        `SNTL-26` have every milestone done: `fictional-libidn` its
+        submission and `um` through its pull requests and its `qa` through
+        the release of its two Products, and `fictional-libunistring`, which
+        has no pull request, its `qa` through the release of its Product and
+        its earlier milestones through Monotonicity (ticket-deadlines.md,
+        Track Milestones; Ticket Current Phase)."""
 
         async def reader(db: AsyncSession) -> dict[str, Any]:
             caller = await _caller(db, "jdoe")
@@ -3731,6 +3771,9 @@ class TestPackages:
                 "SNTL-12": await milestones("SNTL-12", "fictional-zlib"),
                 "SNTL-22": await milestones("SNTL-22", "fictional-lz4"),
                 "SNTL-26": await milestones("SNTL-26", "fictional-libidn"),
+                "SNTL-26 libunistring": await milestones(
+                    "SNTL-26", "fictional-libunistring"
+                ),
                 "SNTL-30": await milestones("SNTL-30", "fictional-libarchive"),
                 "SNTL-30 detail": (
                     detail.due_dates is not None,
@@ -3743,13 +3786,15 @@ class TestPackages:
             "SNTL-12": (done, done, pending, pending, CurrentPhase.UM),
             "SNTL-22": (None, None, None, None, None),
             "SNTL-26": (done, done, done, done, CurrentPhase.DONE),
+            "SNTL-26 libunistring": (done, done, done, done, CurrentPhase.DONE),
             "SNTL-30": (done, None, None, None, None),
             "SNTL-30 detail": (True, TicketCurrentPhase(None, None)),
         }
 
     def test_sntl_26_never_moves_back_from_analyzed(self, loaded: Loaded) -> None:
-        """Tickets: the `FIXED` Git track of `SNTL-26` is set before its SUSE
-        assessment, so the Ticket reaches `Analyzed` once and stays there."""
+        """Tickets: the `FIXED` Git tracks of `SNTL-26` are set before its
+        SUSE assessment, so the Ticket reaches `Analyzed` once and stays
+        there."""
 
         async def reader(db: AsyncSession) -> list[tuple[str | None, ...]]:
             rows = await db.execute(

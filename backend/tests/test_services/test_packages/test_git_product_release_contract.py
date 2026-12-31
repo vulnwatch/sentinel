@@ -22,41 +22,75 @@ Container Images ship the build of `libsodium` that a `recommended`
 advisory of the Server published after the two security advisories that
 fixed `CVE-2025-15444` and `CVE-2025-69277`, whose own builds they no
 longer ship.
+
+The package header captures of 2026-12-31
+(`tests/fixtures/ibs_download/package_headers.json` and the two
+`package_header_sles_16_0_apache2_*.bin` files: the lead and both headers
+of the first and the latest `apache2` build of the Server, with reduced
+changelog text that keeps the consumed tags and the CVE references) are
+the shipped changelog evidence (Shipped Changelog Evidence; External
+Contract Verification Status, Example of the work item): their consumed
+fields are read independently with `struct`, then replayed in the
+recorded 302-then-206 shape and in the direct 206 `application/x-download`
+shape, which the verification also observed but whose exact headers the
+capture does not record, through `GitProductExaminations` and the
+decision, with a reduced `primary` built from the recorded locations and
+the fixture header ranges.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import struct
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from typing import Any, Final
 
+import httpx
 import pytest
 
 from app.services.packages.git_product_release_evidence import (
     AdvisoryEvidence,
     NoEvidence,
     ShippedBuildEvidence,
+    ShippedChangelogEvidence,
     SiblingProduct,
     evaluate_advisory,
     evaluate_shipped_build,
+    evaluate_shipped_changelog,
 )
 from app.services.packages.git_product_repositories import (
     GitProductExaminations,
+    HeaderResult,
+    PrimaryResult,
     UpdateinfoResult,
+    qualify_product_repository,
+    source_package_name,
 )
+from app.services.packages.ibs_primary import is_package_location
 from app.services.packages.ibs_product_download import RequestSpacer
-from app.services.packages.ibs_repodata import artifact_compression, parse_repomd
+from app.services.packages.ibs_repodata import (
+    PACKAGE_HEADER_MAX_BYTES,
+    artifact_compression,
+    parse_repomd,
+)
+from app.services.packages.ibs_repository_http import PACKAGE_HEADER_MEDIA_TYPES
+from app.services.packages.rpm_header import parse_package_header
 from tests.support.git_product_release import ProductServer
 from tests.support.ibs_download import (
+    FIXTURE_DIR,
     REDIRECT_HOST,
     REPOMD_NAMESPACE,
     TEST_BASE_URL,
     load_product_fixture,
     load_responses,
+    unread_response,
 )
-from tests.support.ibs_pool import COMMON_NAMESPACE, RPM_NAMESPACE
+from tests.support.ibs_pool import COMMON_NAMESPACE, RPM_NAMESPACE, primary_document
+from tests.support.rpm_headers import header_entry
 
 pytestmark = pytest.mark.unit
 
@@ -570,3 +604,323 @@ class TestFlavorDecisionsOverTheCaptures:
 
         assert advisory == NoEvidence()
         assert shipped == ShippedBuildEvidence(_HA_16_0, "SUSE-SLES-16.0-2069")
+
+
+# --- Package headers (captures of 2026-12-31) --------------------------------
+
+_APACHE: Final = "apache2"
+_APACHE_CVES: Final = ("CVE-2024-38474", "CVE-2024-38475")
+_UNNAMED_CVE: Final = "CVE-2026-0001"
+"""A CVE that neither captured changelog names."""
+
+
+def _headers() -> dict[str, Any]:
+    recorded: dict[str, Any] = json.loads(
+        (FIXTURE_DIR / "package_headers.json").read_text(encoding="utf-8")
+    )
+    return recorded
+
+
+def _captured(name: str) -> tuple[dict[str, Any], bytes]:
+    recorded = _headers()["headers"][name]
+    return recorded, (FIXTURE_DIR / f"package_header_{name}.bin").read_bytes()
+
+
+def _response_lines(recorded: dict[str, Any]) -> list[tuple[str, dict[str, list[str]]]]:
+    """Each recorded response as its status line and its header fields
+    (lowercase names, every value)."""
+    parsed = []
+    for line in recorded["live"]["responses"]:
+        status, *fields = (part.strip() for part in line.split(" | "))
+        headers: dict[str, list[str]] = {}
+        for item in fields:
+            key, _, value = item.partition(": ")
+            headers.setdefault(key.lower(), []).append(value)
+        parsed.append((status, headers))
+    return parsed
+
+
+def _tags(
+    data: bytes, offset: int
+) -> tuple[dict[int, tuple[int, int, int]], bytes, int]:
+    """An independent reading of one header: tag -> (type, offset, count),
+    the data store, and the end offset."""
+    magic, count, size = struct.unpack_from(">4s4xII", data, offset)
+    assert magic == b"\x8e\xad\xe8\x01"
+    index = offset + 16
+    tags = {}
+    for number in range(count):
+        tag, kind, position, items = struct.unpack_from(
+            ">IIII", data, index + 16 * number
+        )
+        assert tag not in tags
+        tags[tag] = (kind, position, items)
+    store_start = index + 16 * count
+    return tags, data[store_start : store_start + size], store_start + size
+
+
+def _strings(store: bytes, position: int, count: int) -> list[bytes]:
+    values = []
+    for _ in range(count):
+        end = store.index(b"\x00", position)
+        values.append(store[position:end])
+        position = end + 1
+    return values
+
+
+_CAPTURES: Final = ("sles_16_0_apache2_ga", "sles_16_0_apache2_latest")
+
+
+class TestPackageHeaderCaptures:
+    """The consumed fields of the two sanitized `apache2` package headers
+    of SUSE Linux Enterprise Server 16.0 x86_64 and of their recorded
+    responses (product-repository-downloads.md, Primary Document, Package
+    Header, External Contract Verification Status)."""
+
+    def test_provenance(self) -> None:
+        recorded = _headers()
+
+        assert recorded["captured_at"] == "2026-12-31"
+        assert sorted(recorded["headers"]) == sorted(_CAPTURES)
+
+    @pytest.mark.parametrize("name", _CAPTURES)
+    def test_recorded_entry_has_a_valid_header_location(self, name: str) -> None:
+        recorded, _ = _captured(name)
+        start, end = recorded["live"]["header_range"]
+
+        assert recorded["repository"] == _SLES
+        assert qualify_product_repository(_SLES) is not None
+        assert is_package_location(recorded["location"])
+        assert source_package_name(recorded["source_rpm"]) == _APACHE
+        assert start in {4504, 5608}
+        assert 112 <= start < end <= PACKAGE_HEADER_MAX_BYTES
+
+    @pytest.mark.parametrize("name", _CAPTURES)
+    def test_recorded_responses_are_one_same_path_302_then_206(self, name: str) -> None:
+        recorded, _ = _captured(name)
+        _, end = recorded["live"]["header_range"]
+        (redirect_status, redirect), (final_status, final) = _response_lines(recorded)
+        root = "/ibs/" + "/".join(_SLES.split(":")) + "/product"
+
+        assert redirect_status.split()[1] == "302"
+        assert redirect["location"] == [
+            f"https://{REDIRECT_HOST}{root}/{recorded['location']}"
+        ]
+        assert redirect["content-length"] == ["0"]
+        assert final_status.split()[1] == "206"
+        assert final["content-type"] == ["application/x-rpm"]
+        assert final["content-type"][0] in PACKAGE_HEADER_MEDIA_TYPES
+        assert "content-encoding" not in final
+        assert final["content-length"] == [str(end)]
+        (content_range,) = final["content-range"]
+        first, _, total = content_range.removeprefix("bytes ").partition("/")
+        assert first == f"0-{end - 1}"
+        assert int(total) >= end
+
+    @pytest.mark.parametrize("name", _CAPTURES)
+    def test_header_structure_and_consumed_tags(self, name: str) -> None:
+        recorded, data = _captured(name)
+        start, end = recorded["fixture"]["header_range"]
+
+        assert len(data) == end
+        assert data[:4] == b"\xed\xab\xee\xdb"
+        assert data[4] == 3
+        signature, signature_store, signature_end = _tags(data, 96)
+        assert signature_end + (-signature_end % 8) == start
+        main, main_store, main_end = _tags(data, start)
+        assert main_end == end
+        # The SHA-256 header digest: one lowercase hexadecimal string.
+        kind, position, count = signature[273]
+        assert (kind, count) == (6, 1)
+        (digest,) = _strings(signature_store, position, 1)
+        assert re.fullmatch(rb"[0-9a-f]{64}", digest)
+        assert digest.decode() == hashlib.sha256(data[start:end]).hexdigest()
+        # SOURCERPM equals the entry; CHANGELOGTEXT is a string array.
+        kind, position, count = main[1044]
+        assert (kind, count) == (6, 1)
+        assert _strings(main_store, position, 1) == [recorded["source_rpm"].encode()]
+        kind, position, count = main[1082]
+        assert kind == 8
+        assert count == recorded["fixture"]["changelog_entries"]
+        entries = _strings(main_store, position, count)
+        for cve in recorded["kept_cves"]:
+            assert any(cve.encode() in entry for entry in entries)
+        assert not any(_UNNAMED_CVE.encode() in entry for entry in entries)
+
+    @pytest.mark.parametrize("name", _CAPTURES)
+    def test_boundary_parses_the_capture(self, name: str) -> None:
+        recorded, data = _captured(name)
+        start, end = recorded["fixture"]["header_range"]
+
+        entries = parse_package_header(
+            data, start=start, end=end, source_rpm=recorded["source_rpm"]
+        )
+
+        assert len(entries) == recorded["fixture"]["changelog_entries"]
+
+
+def _redirected_shape(server: ProductServer, name: str) -> None:
+    """The recorded responses of `name`: a same-path 302 from the front
+    door, then HTTP 206 as `application/x-rpm` with the exact
+    `Content-Range` (the total being the live package size)."""
+    recorded, data = _captured(name)
+    (_, final) = _response_lines(recorded)[1]
+    total = final["content-range"][0].rpartition("/")[2]
+    source = server.package_url(_SLES, recorded["location"])
+    target = source.replace("download.example.test", REDIRECT_HOST, 1)
+    # `unread_response` sets the recorded `Content-Length: 0`.
+    server.script(
+        source,
+        lambda _: unread_response(
+            302, [("Location", target), ("Content-Type", "application/x-rpm")], b""
+        ),
+    )
+    server.script(
+        target,
+        lambda _: unread_response(
+            206,
+            [
+                ("Content-Range", f"bytes 0-{len(data) - 1}/{total}"),
+                ("Content-Type", "application/x-rpm"),
+            ],
+            data,
+        ),
+    )
+
+
+def _direct_shape(server: ProductServer, name: str) -> None:
+    """HTTP 206 directly from the front door as `application/x-download`
+    with a `name` parameter, the other recorded shape (Package Header
+    verification of 2026-12-31: 105 of 365 requests)."""
+    recorded, data = _captured(name)
+    file_name = recorded["location"].rpartition("/")[2]
+    server.script(
+        server.package_url(_SLES, recorded["location"]),
+        lambda _: unread_response(
+            206,
+            [
+                ("Content-Range", f"bytes 0-{len(data) - 1}/{len(data) + 100_000}"),
+                ("Content-Type", f'application/x-download;name="{file_name}"'),
+            ],
+            data,
+        ),
+    )
+
+
+_HEADER_SHAPES: Final = {"redirect": _redirected_shape, "direct": _direct_shape}
+
+
+def _apache_server(shape: str) -> ProductServer:
+    """The SLES 16.0 repository with a reduced `primary` of the two
+    captured builds (their recorded locations and the fixture header
+    ranges) and their headers served in `shape`."""
+    entries = []
+    for name in _CAPTURES:
+        recorded, _ = _captured(name)
+        start, end = recorded["fixture"]["header_range"]
+        entries.append(
+            header_entry(
+                recorded["source_rpm"],
+                name=_APACHE,
+                location=recorded["location"],
+                start=start,
+                end=end,
+            )
+        )
+    server = ProductServer()
+    server.add(_SLES, primary=primary_document(*entries))
+    for name in _CAPTURES:
+        _HEADER_SHAPES[shape](server, name)
+    return server
+
+
+def _apache_examinations(client: httpx.AsyncClient) -> GitProductExaminations:
+    return GitProductExaminations(
+        client,
+        spacer=RequestSpacer(),
+        package_filter=[_APACHE],
+        base_url=TEST_BASE_URL,
+    )
+
+
+class TestPackageHeaderDecisionsOverTheCaptures:
+    @pytest.mark.parametrize("shape", sorted(_HEADER_SHAPES))
+    async def test_examination_of_each_captured_header(self, shape: str) -> None:
+        server = _apache_server(shape)
+        async with (
+            server.client() as client,
+            _apache_examinations(client) as examinations,
+        ):
+            primary = await examinations.primary(_SLES, requester=_OCCURRENCE)
+            results = [
+                await examinations.package_header(
+                    _SLES, _captured(name)[0]["source_rpm"], requester=_OCCURRENCE
+                )
+                for name in _CAPTURES
+            ]
+            failures = examinations.drain_new_failures()
+
+        assert isinstance(primary, PrimaryResult)
+        assert primary.by_name == {
+            _APACHE: tuple(
+                sorted(_captured(name)[0]["source_rpm"] for name in _CAPTURES)
+            )
+        }
+        assert failures == []
+        for result in results:
+            assert isinstance(result, HeaderResult)
+            assert set(_APACHE_CVES) <= result.cve_ids
+            assert _UNNAMED_CVE not in result.cve_ids
+        header_requests = [r for r in server.requests if r.url.path.endswith(".rpm")]
+        for request in header_requests:
+            assert request.headers["range"].startswith("bytes=0-")
+        assert len(header_requests) == (4 if shape == "redirect" else 2)
+
+    @pytest.mark.parametrize("shape", sorted(_HEADER_SHAPES))
+    @pytest.mark.parametrize(
+        ("cve_id", "expected"),
+        [
+            (_APACHE_CVES[0], ShippedChangelogEvidence(_SLES)),
+            (_APACHE_CVES[1], ShippedChangelogEvidence(_SLES)),
+            (_UNNAMED_CVE, NoEvidence()),
+        ],
+    )
+    async def test_server_without_an_advisory_records_the_shipped_changelog(
+        self, shape: str, cve_id: str, expected: object
+    ) -> None:
+        """CVE-2024-38474 of `apache2`, which no advisory of SUSE Linux
+        Enterprise 16 names, is named by the changelog of every build that
+        the Server ships (External Contract Verification Status, Example
+        of the work item); a CVE that they do not name has no evidence."""
+        server = _apache_server(shape)
+        siblings = (SiblingProduct("cpe:/o:suse:sles:16:16.0:server", (_SLES,)),)
+        async with (
+            server.client() as client,
+            _apache_examinations(client) as examinations,
+        ):
+            advisory = await evaluate_advisory(
+                examinations,
+                occurrence_id=_OCCURRENCE,
+                repositories=(_SLES,),
+                cve_id=cve_id,
+                package_name=_APACHE,
+            )
+            shipped = await evaluate_shipped_build(
+                examinations,
+                occurrence_id=_OCCURRENCE,
+                siblings=siblings,
+                repositories=(_SLES,),
+                cve_id=cve_id,
+                package_name=_APACHE,
+            )
+            changelog = await evaluate_shipped_changelog(
+                examinations,
+                occurrence_id=_OCCURRENCE,
+                siblings=siblings,
+                repositories=(_SLES,),
+                cve_id=cve_id,
+                package_name=_APACHE,
+            )
+
+        assert (advisory, shipped) == (NoEvidence(), NoEvidence())
+        assert changelog == expected

@@ -475,8 +475,8 @@ class TestEligibilityOverrideProvenance:
 class TestReleaseEvidenceCoherence:
     """`chk_ticket_package_product_release_evidence_coherence`: no evidence
     and no time, `advisory` or `track_release` with a time, or
-    `product_ga`, `codestream_ga`, or `shipped_build` without one; any other
-    value is rejected
+    `product_ga`, `codestream_ga`, `shipped_build`, or `shipped_changelog`
+    without one; any other value is rejected
     (docs/data-model.md, TicketPackageProduct, CHECK constraints,
     ProductReleaseEvidence Enum)."""
 
@@ -489,6 +489,9 @@ class TestReleaseEvidenceCoherence:
             pytest.param("product_ga", None, id="product-ga-without-time"),
             pytest.param("codestream_ga", None, id="ga-without-time"),
             pytest.param("shipped_build", None, id="shipped-build-without-time"),
+            pytest.param(
+                "shipped_changelog", None, id="shipped-changelog-without-time"
+            ),
         ],
     )
     async def test_coherent_row_is_accepted(
@@ -522,6 +525,9 @@ class TestReleaseEvidenceCoherence:
             pytest.param("product_ga", _RELEASED_AT, id="product-ga-with-time"),
             pytest.param("codestream_ga", _RELEASED_AT, id="ga-with-time"),
             pytest.param("shipped_build", _RELEASED_AT, id="shipped-build-with-time"),
+            pytest.param(
+                "shipped_changelog", _RELEASED_AT, id="shipped-changelog-with-time"
+            ),
             pytest.param("manual", _RELEASED_AT, id="unknown-value-with-time"),
             pytest.param("manual", None, id="unknown-value-without-time"),
             pytest.param("Advisory", _RELEASED_AT, id="case-variant"),
