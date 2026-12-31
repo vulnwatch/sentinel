@@ -957,6 +957,20 @@ Products of that end-to-end run, every architecture included:
   the one mixed result, on its SAP variant and High Availability Extension
   16.0, was a shortened changelog (Accepted Limitations).
 
+An end-to-end run on 2026-12-31, against a throwaway database with the real
+Product catalog and read-only toward every external source, held three Tickets:
+CVE-2024-38474 of `apache2`, a kernel CVE that the builds of the first
+shipments of SUSE Linux Enterprise 16 and SUSE Linux Micro 6 already name, and
+a 2026 kernel CVE whose fix is not yet published. The first run recorded
+`shipped_changelog` for the 7 occurrences of `apache2` below its two Git tracks
+and for the 19 of the first kernel CVE below its five Git tracks, SUSE Linux
+Enterprise High Availability Extension 16.0 and 16.1 and SUSE Linux Micro
+Extras 6.0, 6.1, and 6.2 through the kernel flavors, each with its deciding
+repository as context; it recorded nothing for the third Ticket. It took 141
+seconds and 244 header examinations, sharing the kernel builds of SUSE Linux
+Micro 6.2 and SUSE Linux Enterprise Server 16.0. A second run selected the 19
+remaining occurrences, examined 9 package headers, and recorded nothing.
+
 No hostile document was observed. A change to a consumer of these responses
 freshly verifies representative live responses and retains sanitized fixtures
 as required by `docs/conventions.md` (External Integration Contract
