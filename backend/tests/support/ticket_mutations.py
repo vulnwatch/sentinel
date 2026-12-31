@@ -236,8 +236,8 @@ class Prod:
     Support on `EVAL` and takes precedence over `eol`. `threshold` is the
     catalog `Product.cvss_threshold` (`None` is SQL `NULL`). `released`
     records release evidence of the kind `evidence`, with `RELEASED_AT`
-    unless the evidence is `product_ga`, `codestream_ga`, or
-    `shipped_build`, which have no time.
+    unless the evidence is `product_ga`, `codestream_ga`, `shipped_build`,
+    or `shipped_changelog`, which have no time.
     """
 
     eligible: bool = True

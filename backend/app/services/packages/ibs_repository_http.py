@@ -24,6 +24,12 @@ docs/features/integrations/product-repository-downloads.md:
   `Content-Length` rules, the Zstandard window limit checked from the
   frame header before decompression, and the bounded, checksummed
   decompression of an artifact (`ArtifactStream`) feeding a parser;
+- Package Header > Request and Response (`fetch_package_header()`): one
+  `GET` with `Range: bytes=0-{end - 1}`, repeated on the one compliant
+  302, exactly HTTP 206 as `application/x-rpm` or `application/x-download`
+  with the exact `Content-Range`, a `Content-Length` equal to the range
+  end, and exactly that many body bytes; a range end above
+  `PACKAGE_HEADER_MAX_BYTES` fails before the request;
 - docs/features/packages/ibs-product-release-detection.md, Fetcher:
   Request Delay: every request, a redirect included, first waits on the
   caller's spacing state.
@@ -38,7 +44,7 @@ from __future__ import annotations
 import hashlib
 import re
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from compression.zstd import DecompressionParameter, ZstdDecompressor, ZstdError
 from dataclasses import dataclass
 from typing import Final, Protocol
@@ -49,6 +55,7 @@ import httpx
 from app.services.http_client import INFRA_FAILURE_TYPES, response_content_codings
 from app.services.packages.ibs_repodata import (
     CHECKSUM_ALGORITHMS,
+    PACKAGE_HEADER_MAX_BYTES,
     REPOMD_MAX_BYTES,
     ZSTD_MAX_WINDOW_BYTES,
     ArtifactIdentity,
@@ -61,6 +68,11 @@ REDIRECT_HOST: Final = "dist.suse.de"
 
 REPOMD_MEDIA_TYPES: Final = frozenset({"application/xml", "text/xml"})
 REPOMD_ACCEPT: Final = "application/xml, text/xml"
+PACKAGE_HEADER_MEDIA_TYPES: Final = frozenset(
+    {"application/x-rpm", "application/x-download"}
+)
+PACKAGE_HEADER_ACCEPT: Final = "application/x-rpm, application/x-download"
+_CONTENT_RANGE: Final = re.compile(r"bytes 0-(0|[1-9][0-9]{0,19})/(0|[1-9][0-9]{0,19})")
 _INVALID_LOCATION_ERROR: Final = "Invalid URL in location header"
 _DECOMPRESS_CHUNK: Final = 1024 * 1024
 
@@ -214,20 +226,73 @@ class RepositoryHTTP:
         finally:
             await response.aclose()
 
+    async def fetch_package_header(self, root: str, location: str, end: int) -> bytes:
+        """The first `end` bytes of the package at `location` below `root`.
+
+        `location` is a validated package location and `end` the header
+        range end of its `primary` entry. A range end above
+        `PACKAGE_HEADER_MAX_BYTES` is a `resource_limit` failure before the
+        request. One compliant 302 is followed with the same `Range`. Any
+        status but 206 is an `http_status` failure before the body is read;
+        the media type, the exact `Content-Range` (`bytes 0-{end - 1}/{total}`
+        with `total >= end`), `Content-Length`, and the body length follow
+        Package Header.
+        """
+        if end > PACKAGE_HEADER_MAX_BYTES:
+            raise RepositoryDataError("resource_limit")
+        response = await self.open(
+            httpx.URL(f"{root}/{location}"),
+            accept=PACKAGE_HEADER_ACCEPT,
+            redirect_allowed=True,
+            headers={"Range": f"bytes=0-{end - 1}"},
+        )
+        try:
+            if response.status_code != 206:
+                raise RepositoryDataError(
+                    "http_status", http_status=response.status_code
+                )
+            check_representation(response, PACKAGE_HEADER_MEDIA_TYPES)
+            ranges = response.headers.get_list("content-range")
+            match = _CONTENT_RANGE.fullmatch(ranges[0]) if len(ranges) == 1 else None
+            if match is None or int(match[1]) != end - 1 or int(match[2]) < end:
+                raise RepositoryDataError("size")
+            length = content_length(response)
+            if length is not None and length != end:
+                raise RepositoryDataError("size")
+            body = bytearray()
+
+            def consume(chunk: bytes) -> None:
+                body.extend(chunk)
+                if len(body) > end:
+                    raise RepositoryDataError("size")
+
+            await read_body(response, consume)
+            if len(body) != end:
+                raise RepositoryDataError("size")
+        finally:
+            await response.aclose()
+        return bytes(body)
+
     async def open(
-        self, url: httpx.URL, *, accept: str, redirect_allowed: bool
+        self,
+        url: httpx.URL,
+        *,
+        accept: str,
+        redirect_allowed: bool,
+        headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         """Send an anonymous GET, applying the one-redirect rule.
 
-        Only an artifact may follow one compliant 302; any other redirect
-        fails the repository. Returns the open streamed response; the
-        caller closes it.
+        Only an artifact or a package header may follow one compliant 302,
+        whose request repeats `headers`; any other redirect fails the
+        repository. Returns the open streamed response; the caller closes
+        it.
         """
-        response = await self.send(url, accept=accept)
+        response = await self.send(url, accept=accept, headers=headers)
         status = response.status_code
         if status == 302 and redirect_allowed:
             target = await redirect_target(url, response)
-            response = await self.send(target, accept=accept)
+            response = await self.send(target, accept=accept, headers=headers)
             status = response.status_code
             if 300 <= status < 400:
                 await response.aclose()
@@ -237,18 +302,26 @@ class RepositoryHTTP:
             raise RepositoryDataError("redirect", http_status=status)
         return response
 
-    async def send(self, url: httpx.URL, *, accept: str) -> httpx.Response:
+    async def send(
+        self,
+        url: httpx.URL,
+        *,
+        accept: str,
+        headers: Mapping[str, str] | None = None,
+    ) -> httpx.Response:
         await self._waiter.wait()
         # Built directly rather than through `build_request()`, which would
         # merge the client's default headers, query parameters, and cookies.
-        headers = {"Accept": accept, "Accept-Encoding": "identity"}
+        request_headers = {"Accept": accept, "Accept-Encoding": "identity"}
+        if headers:
+            request_headers.update(headers)
         user_agent = self._client.headers.get("user-agent")
         if user_agent is not None:
-            headers["User-Agent"] = user_agent
+            request_headers["User-Agent"] = user_agent
         request = httpx.Request(
             "GET",
             url,
-            headers=headers,
+            headers=request_headers,
             extensions={"timeout": self._client.timeout.as_dict()},
         )
         try:

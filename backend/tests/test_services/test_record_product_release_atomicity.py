@@ -119,11 +119,15 @@ CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
 SHIPPED_BUILD = ProductReleaseEvidence.SHIPPED_BUILD
 SHIPPED_BUILD_ADVISORY = "SUSE-FLES-16.0-17"
 """A fictional advisory that published a shipped build."""
+SHIPPED_CHANGELOG = ProductReleaseEvidence.SHIPPED_CHANGELOG
+REPOSITORY = "SUSE:Products:FLES:16.0:x86_64"
+"""A fictional Product repository whose shipped builds were read."""
 
 TIMELESS_CONTEXTS: dict[ProductReleaseEvidence, tuple[str, str | int]] = {
     PRODUCT_GA: ("release_request_number", POOL_RELEASE_REQUEST),
     CODESTREAM_GA: ("ga_project", GA_PROJECT),
     SHIPPED_BUILD: ("advisory_id", SHIPPED_BUILD_ADVISORY),
+    SHIPPED_CHANGELOG: ("repository", REPOSITORY),
 }
 """The context key and value of each evidence without a time
 (package-service.md, `record_product_release()` parameters)."""
@@ -132,6 +136,7 @@ TIMELESS_EVIDENCE = [
     pytest.param(PRODUCT_GA, id="product-ga"),
     pytest.param(CODESTREAM_GA, id="codestream-ga"),
     pytest.param(SHIPPED_BUILD, id="shipped-build"),
+    pytest.param(SHIPPED_CHANGELOG, id="shipped-changelog"),
 ]
 
 ANALYZED = TicketStatus.ANALYZED.value
@@ -249,8 +254,9 @@ def _release_from_ga(
     occurrence: _Occurrence,
     evidence: ProductReleaseEvidence,
 ) -> Coroutine[Any, Any, ProductReleasedResult]:
-    """The service call with `product_ga`, `codestream_ga`, or
-    `shipped_build` evidence, which has no time, and its context."""
+    """The service call with `product_ga`, `codestream_ga`,
+    `shipped_build`, or `shipped_changelog` evidence, which has no time, and
+    its context."""
     key, value = TIMELESS_CONTEXTS[evidence]
     context: dict[str, Any] = {key: value}
     return record_product_release(
@@ -537,8 +543,9 @@ class TestConcurrentRelease:
         monkeypatch: pytest.MonkeyPatch,
         evidence: ProductReleaseEvidence,
     ) -> None:
-        """A winner recording `product_ga`, `codestream_ga`, or
-        `shipped_build` evidence, which has no time, keeps it: the waiter's
+        """A winner recording `product_ga`, `codestream_ga`,
+        `shipped_build`, or `shipped_changelog` evidence, which has no time,
+        keeps it: the waiter's
         advisory evidence never replaces another kind (package-service.md,
         Irreversibility)."""
         _ticket, occurrence = await _analyzed_ticket(committed_world)

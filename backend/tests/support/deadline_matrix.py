@@ -124,7 +124,8 @@ class ProductEvidence:
     date (otherwise it is in General Support). `excluded`: the occurrence's
     own `deleted_at` is set. `released`: release evidence of the kind
     `evidence` is recorded, with a `released_at` unless the evidence is
-    `product_ga`, `codestream_ga`, or `shipped_build`, which have no time.
+    `product_ga`, `codestream_ga`, `shipped_build`, or `shipped_changelog`,
+    which have no time.
     """
 
     eligible: bool = True
@@ -327,6 +328,9 @@ _RELEASED_BY_GA = ProductEvidence(
 )
 _RELEASED_BY_SHIPPED_BUILD = ProductEvidence(
     released=True, evidence=ProductReleaseEvidence.SHIPPED_BUILD
+)
+_RELEASED_BY_SHIPPED_CHANGELOG = ProductEvidence(
+    released=True, evidence=ProductReleaseEvidence.SHIPPED_CHANGELOG
 )
 _NOT_ELIGIBLE = ProductEvidence(eligible=False)
 _EOL = ProductEvidence(eol=True)
@@ -535,6 +539,17 @@ DEADLINE_CASES: tuple[DeadlineCase, ...] = (
         workflow_type=WorkflowType.GIT,
         track_status=PackageStatus.ANALYSIS,
         products=(_RELEASED_BY_SHIPPED_BUILD, _RELEASED),
+        evaluation_instant=AFTER_ALL_DUE,
+        expected_offsets_days=_T30,
+        expected_statuses=(D, D, D, D),
+        expected_current_phase=CurrentPhase.DONE,
+    ),
+    DeadlineCase(
+        # `shipped_changelog` evidence has no `released_at` either and
+        # completes `qa` like every other kind of evidence.
+        id="git_track_shipped_changelog_completes_every_phase",
+        workflow_type=WorkflowType.GIT,
+        products=(_RELEASED_BY_SHIPPED_CHANGELOG, _RELEASED_BY_SHIPPED_BUILD),
         evaluation_instant=AFTER_ALL_DUE,
         expected_offsets_days=_T30,
         expected_statuses=(D, D, D, D),

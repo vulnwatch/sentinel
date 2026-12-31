@@ -1097,6 +1097,7 @@ class ProductReleaseEvidence(StrEnum):
     PRODUCT_GA = "product_ga"
     CODESTREAM_GA = "codestream_ga"
     SHIPPED_BUILD = "shipped_build"
+    SHIPPED_CHANGELOG = "shipped_changelog"
 
 
 class WorkflowType(StrEnum):

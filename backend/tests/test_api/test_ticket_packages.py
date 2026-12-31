@@ -809,10 +809,11 @@ class TestOpenApiContract:
 
     def test_release_evidence_is_a_required_nullable_enum(self) -> None:
         """tickets.md, ProductDetail: `release_evidence` is `advisory`,
-        `track_release`, `product_ga`, `codestream_ga`, `shipped_build`, or
-        `null`, published as an enum (api-spec.md, Response Enums);
-        `released_at` is `null` for `product_ga`, `codestream_ga`, and
-        `shipped_build` and tells consumers to test it instead."""
+        `track_release`, `product_ga`, `codestream_ga`, `shipped_build`,
+        `shipped_changelog`, or `null`, published as an enum (api-spec.md,
+        Response Enums); `released_at` is `null` for `product_ga`,
+        `codestream_ga`, `shipped_build`, and `shipped_changelog` and tells
+        consumers to test it instead."""
         schemas_ = app.openapi()["components"]["schemas"]
         product = schemas_["ProductDetail"]
         properties = product["properties"]
@@ -827,14 +828,17 @@ class TestOpenApiContract:
             "product_ga",
             "codestream_ga",
             "shipped_build",
+            "shipped_changelog",
         ]
         evidence_description = properties["release_evidence"]["description"]
         assert "`product_ga` (the Product's own GA, its pool" in evidence_description
         assert "`shipped_build` (for a Git track:" in evidence_description
+        assert "`shipped_changelog` (for a Git track:" in evidence_description
         released_at_description = properties["released_at"]["description"]
-        assert "`null` for `product_ga`, `codestream_ga`, and `shipped_build`" in (
-            released_at_description
-        )
+        assert (
+            "`null` for `product_ga`, `codestream_ga`, `shipped_build`, and "
+            "`shipped_changelog`"
+        ) in released_at_description
         assert "Test `release_evidence`" in released_at_description
 
     def test_required_consumer_guidance_is_documented(self) -> None:

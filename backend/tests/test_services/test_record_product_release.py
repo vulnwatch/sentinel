@@ -17,7 +17,7 @@ Owning specifications:
   Evidence: `advisory`, `track_release`, and `product_ga` and
   `codestream_ga`, which have no time), and
   docs/features/packages/git-product-release-detection.md (Release
-  Evidence: `shipped_build`, which has no time).
+  Evidence: `shipped_build` and `shipped_changelog`, which have no time).
 - docs/features/tickets/tickets.md (Gate: Analyzed -> Resolved, clause
   (b), which tests `release_evidence`, never `released_at`).
 - docs/features/tickets/ticket-audit-log.md (Event Type Contract:
@@ -136,6 +136,10 @@ SHIPPED_BUILD_ADVISORY = "SUSE-FLES-16.0-17"
 """A fictional advisory that published a shipped build (`shipped_build`
 context)."""
 
+REPOSITORY = "SUSE:Products:FLES:16.0:x86_64"
+"""A fictional Product repository whose shipped builds were read
+(`shipped_changelog` context)."""
+
 NEXT_DAY = EVAL + timedelta(days=1)
 
 ADVISORY_EVIDENCE = ProductReleaseEvidence.ADVISORY
@@ -143,8 +147,9 @@ TRACK_RELEASE = ProductReleaseEvidence.TRACK_RELEASE
 PRODUCT_GA = ProductReleaseEvidence.PRODUCT_GA
 CODESTREAM_GA = ProductReleaseEvidence.CODESTREAM_GA
 SHIPPED_BUILD = ProductReleaseEvidence.SHIPPED_BUILD
+SHIPPED_CHANGELOG = ProductReleaseEvidence.SHIPPED_CHANGELOG
 
-TIMELESS = frozenset({PRODUCT_GA, CODESTREAM_GA, SHIPPED_BUILD})
+TIMELESS = frozenset({PRODUCT_GA, CODESTREAM_GA, SHIPPED_BUILD, SHIPPED_CHANGELOG})
 """The evidence without a time (package-service.md,
 `record_product_release()` parameters)."""
 
@@ -154,6 +159,7 @@ CONTEXT_KEYS: dict[ProductReleaseEvidence, str] = {
     PRODUCT_GA: "release_request_number",
     CODESTREAM_GA: "ga_project",
     SHIPPED_BUILD: "advisory_id",
+    SHIPPED_CHANGELOG: "repository",
 }
 """The context argument and audit key of each evidence, transcribed from
 package-service.md (`record_product_release()` parameters) and
@@ -165,6 +171,7 @@ CONTEXTS: dict[ProductReleaseEvidence, str | int] = {
     PRODUCT_GA: POOL_RELEASE_REQUEST,
     CODESTREAM_GA: GA_PROJECT,
     SHIPPED_BUILD: SHIPPED_BUILD_ADVISORY,
+    SHIPPED_CHANGELOG: REPOSITORY,
 }
 
 
@@ -194,8 +201,8 @@ async def _release(
     """Call the service as the release detector would, for `occurrence`'s
     own path unless a locator level is overridden, with `evidence` and its
     context (`advisory_id` for `advisory`, `CONTEXTS` otherwise).
-    `product_ga`, `codestream_ga`, and `shipped_build` evidence ignore
-    `released_at` and pass `None`."""
+    `product_ga`, `codestream_ga`, `shipped_build`, and `shipped_changelog`
+    evidence ignore `released_at` and pass `None`."""
     own_ticket, own_package, own_track = await occurrence_path(db, occurrence)
     context: dict[str, Any] = {
         CONTEXT_KEYS[evidence]: (
@@ -252,9 +259,9 @@ async def _released_event(
     evidence: ProductReleaseEvidence = ADVISORY_EVIDENCE,
 ) -> EventRow:
     """The system `product_released` event: `old_value` and `comment`
-    `NULL`, the UTC `Z` instant (`NULL` for `product_ga` and
-    `codestream_ga`), and the
-    Product subject plus `evidence` and its context key."""
+    `NULL`, the UTC `Z` instant (`NULL` for the evidence without a time,
+    `TIMELESS`), and the Product subject plus `evidence` and its context
+    key."""
     context = advisory_id if evidence is ADVISORY_EVIDENCE else CONTEXTS[evidence]
     return EventRow(
         "product_released",
@@ -462,6 +469,7 @@ EVIDENCE_KINDS = [
     pytest.param(PRODUCT_GA, None, None, id="product-ga"),
     pytest.param(CODESTREAM_GA, None, None, id="codestream-ga"),
     pytest.param(SHIPPED_BUILD, None, None, id="shipped-build"),
+    pytest.param(SHIPPED_CHANGELOG, None, None, id="shipped-changelog"),
 ]
 
 
@@ -470,10 +478,10 @@ class TestEvidenceKinds:
     """package-service.md, `record_product_release()` steps 5-6 and Q4;
     ibs-product-release-detection.md, Release Evidence (`product_ga` and
     `codestream_ga` have no time); git-product-release-detection.md,
-    Release Evidence (`shipped_build` has no time); ticket-audit-log.md,
-    `product_released` note (`evidence`, exactly its context key,
-    `new_value` `NULL` only for `product_ga`, `codestream_ga`, and
-    `shipped_build`)."""
+    Release Evidence (`shipped_build` and `shipped_changelog` have no
+    time); ticket-audit-log.md, `product_released` note (`evidence`,
+    exactly its context key, `new_value` `NULL` only for `product_ga`,
+    `codestream_ga`, `shipped_build`, and `shipped_changelog`)."""
 
     @pytest.mark.parametrize(("evidence", "stored", "new_value"), EVIDENCE_KINDS)
     async def test_each_evidence_persists_its_time_and_one_event(
@@ -889,6 +897,48 @@ INCOHERENT = [
         id="shipped-build-with-ga-project",
     ),
     pytest.param(
+        SHIPPED_BUILD,
+        None,
+        {"advisory_id": SHIPPED_BUILD_ADVISORY, "repository": REPOSITORY},
+        "repository must be None for shipped_build",
+        id="shipped-build-with-repository",
+    ),
+    pytest.param(
+        SHIPPED_CHANGELOG,
+        ISSUED,
+        {"repository": REPOSITORY},
+        "released_at must be None for shipped_changelog evidence",
+        id="shipped-changelog-with-time",
+    ),
+    pytest.param(
+        SHIPPED_CHANGELOG,
+        None,
+        {},
+        "repository is required for shipped_changelog",
+        id="shipped-changelog-no-repository",
+    ),
+    pytest.param(
+        SHIPPED_CHANGELOG,
+        None,
+        {"repository": ""},
+        "repository is required for shipped_changelog",
+        id="shipped-changelog-empty-repository",
+    ),
+    pytest.param(
+        SHIPPED_CHANGELOG,
+        None,
+        {"repository": REPOSITORY, "advisory_id": SHIPPED_BUILD_ADVISORY},
+        "advisory_id must be None for shipped_changelog",
+        id="shipped-changelog-with-advisory-id",
+    ),
+    pytest.param(
+        ADVISORY_EVIDENCE,
+        ISSUED,
+        {"advisory_id": ADVISORY, "repository": REPOSITORY},
+        "repository must be None for advisory",
+        id="advisory-with-repository",
+    ),
+    pytest.param(
         ADVISORY_EVIDENCE,
         ISSUED,
         {"advisory_id": ADVISORY, "release_request_number": RELEASE_REQUEST},
@@ -1066,6 +1116,12 @@ class TestIrreversibleNoOp:
             pytest.param(CODESTREAM_GA, PRODUCT_GA, id="ga-then-product-ga"),
             pytest.param(SHIPPED_BUILD, ADVISORY_EVIDENCE, id="shipped-then-advisory"),
             pytest.param(ADVISORY_EVIDENCE, SHIPPED_BUILD, id="advisory-then-shipped"),
+            pytest.param(
+                SHIPPED_CHANGELOG, SHIPPED_BUILD, id="changelog-then-shipped-build"
+            ),
+            pytest.param(
+                SHIPPED_BUILD, SHIPPED_CHANGELOG, id="shipped-build-then-changelog"
+            ),
         ],
     )
     async def test_another_evidence_never_replaces_the_first(
@@ -1600,9 +1656,10 @@ class TestForwardTransitions:
         tree: TreeBuilder,
     ) -> None:
         """tickets.md, Gate: Analyzed -> Resolved (the gate tests
-        `release_evidence`). The `product_ga`, `codestream_ga`, and
-        `shipped_build` recordings, which have no `released_at`, are covered
-        on committed data by `test_record_product_release_atomicity.py`
+        `release_evidence`). The `product_ga`, `codestream_ga`,
+        `shipped_build`, and `shipped_changelog` recordings, which have no
+        `released_at`, are covered on committed data by
+        `test_record_product_release_atomicity.py`
         (`test_ga_release_without_a_time_commits_and_resolves`)."""
         evidence = TRACK_RELEASE
         ticket = await _cve_ticket(ticket_factory, cve_with)

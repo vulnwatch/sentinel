@@ -119,8 +119,8 @@ Sentinel requires outbound access to:
 |---------|------|------|---------|
 | SUSE IdP | `id.suse.com` | 443 | SSO authentication (OIDC) |
 | IBS API | `api.suse.de` | 443 | Build service integration |
-| IBS Product repositories | `download.suse.de` | 443 | Anonymous Product repository metadata for the Product release detection of IBS and Git tracks (`IBS_DOWNLOAD_BASE_URL`) |
-| IBS Product repository redirect target | `dist.suse.de` | 443 | Permitted same-path redirect target of the updateinfo and primary artifacts |
+| IBS Product repositories | `download.suse.de` | 443 | Anonymous Product repository metadata, and the package headers of Product repositories of Git tracks, for the Product release detection of IBS and Git tracks (`IBS_DOWNLOAD_BASE_URL`) |
+| IBS Product repository redirect target | `dist.suse.de` | 443 | Permitted same-path redirect target of the updateinfo and primary artifacts and of package headers |
 | IBS RabbitMQ | `rabbit.suse.de` | 5671 | Real-time event consumption |
 | SUSE Git (Gitea API) | `src.suse.de` | 443 | Package changelogs and pull requests of Git codestreams (`detect_git_track_releases`, Celery worker; pull request events, IBS RabbitMQ consumer) |
 | SMELT | `smelt.suse.de` | 443 | Product/package data; codestream locations of Git tracks, also from the IBS RabbitMQ consumer |

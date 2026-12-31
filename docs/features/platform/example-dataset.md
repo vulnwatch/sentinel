@@ -52,7 +52,7 @@ Out of scope:
 | `docs/features/packages/package-service.md` | Package records, track status, exclusions and restorations, eligibility override, and Product release |
 | `docs/features/packages/ibs-submission-tracking.md` (Trusted Observation Application) | IBS request evidence and delivery status |
 | `docs/features/packages/git-track-release-detection.md` (Trusted Observation Application) | Pull requests, delivery status, and fixes of Git tracks |
-| `docs/features/packages/git-product-release-detection.md` (Release Evidence) | The shipped build evidence of a Product of a Git track |
+| `docs/features/packages/git-product-release-detection.md` (Release Evidence) | The shipped build and shipped changelog evidence of Products of Git tracks |
 | `docs/features/platform/testing-strategy.md` (Mandatory Test Scenarios → Example Dataset) | Load and coverage tests that keep the dataset aligned with Sentinel |
 | `docs/deployment.md` (Loading the Example Dataset) | Operator procedure for the published image and a local checkout |
 
@@ -234,12 +234,12 @@ The loader also stands in for the external sources and system processes of a
 real installation. Where a specification names a source or process as the
 origin of a fact or event — SMELT for package trees, maintainers, and the names
 of maintained packages, an advisory in `updateinfo.xml`, an IBS track release,
-a release build that a Product's pool ships, a codestream GA project, or a
-build that a Product's repositories ship for a Product release, a fetcher for
-an external identifier, the CVE Program CNA list for the name, types, and scope
-of a CNA, IBS for request evidence, or `src.suse.de` for pull requests — a
-dataset backend holds the same fact or event with fictional data from the
-loader.
+a release build that a Product's pool ships, a codestream GA project, a build
+that a Product's repositories ship, or the changelogs of those builds for a
+Product release, a fetcher for an external identifier, the CVE Program CNA list
+for the name, types, and scope of a CNA, IBS for request evidence, or
+`src.suse.de` for pull requests — a dataset backend holds the same fact or
+event with fictional data from the loader.
 
 ### Isolation
 
@@ -451,7 +451,7 @@ last run (CVEs). Every fetcher is disabled after the load.
 
 | CPE | Name | Version | Display name | Repository | Lifecycle dates | Phase | CVSS threshold |
 |---|---|---|---|---|---|---|---|
-| `cpe:/o:example:fles:16.0` | `FLES` | `16.0` | Fictional Linux Enterprise Server 16.0 | `SUSE:Updates:FLES:16.0:x86_64` | FCS `D − 365`, GS end `D + 1825` | `general_support` | none |
+| `cpe:/o:example:fles:16.0` | `FLES` | `16.0` | Fictional Linux Enterprise Server 16.0 | `SUSE:Updates:FLES:16.0:x86_64`, `SUSE:Products:FLES:16.0:x86_64` | FCS `D − 365`, GS end `D + 1825` | `general_support` | none |
 | `cpe:/o:example:fles:15:sp7` | `FLES` | `15-SP7` | Fictional Linux Enterprise Server 15 SP7 | `SUSE:Updates:FLES:15-SP7:x86_64` | FCS `D − 730`, GS end `D + 365` | `general_support` | none |
 | `cpe:/o:example:fles-ltss:15:sp5` | `FLES-LTSS` | `15-SP5` | Fictional Linux Enterprise Server LTSS 15 SP5 | `SUSE:Updates:FLES-LTSS:15-SP5:x86_64` | FCS `D − 1460`, GS end `D − 365`, ES end `D + 730` | `extended_support` | `7.0` |
 | `cpe:/o:example:fles-ltss:15:sp4` | `FLES-LTSS` | `15-SP4` | Fictional Linux Enterprise Server LTSS 15 SP4 | `SUSE:Updates:FLES-LTSS:15-SP4:x86_64` | FCS `D − 1825`, GS end `D − 730`, ES end `D − 30`, RS end `D + 365` | `reactive_support` | none |
@@ -466,11 +466,15 @@ Support, and RS the Reactive Support of
 Operations of the `Product catalog` step, each a system operation that stands
 for its synchronization fetcher:
 
-1. Product publication of the seven Products, each with the repositories
-   above, as one snapshot at `T`. `SUSE:Products:FLES:17.0:x86_64` is the pool
+1. Product publication of the seven Products, each with the repositories above,
+   as one snapshot at `T`. `SUSE:Products:FLES:17.0:x86_64` is the pool
    repository of `Server 17.0`, which holds its upcoming first customer
    shipment (`docs/features/packages/ibs-product-release-detection.md`, Product
-   GA Evidence and its Pool contents limitation).
+   GA Evidence and its Pool contents limitation), and
+   `SUSE:Products:FLES:16.0:x86_64` the Product repository of `Server 16.0`
+   whose builds Git Product release detection reads
+   (`docs/features/packages/git-product-release-detection.md`, Changelog
+   Builds).
 2. Lifecycle publication of the dates above for the six Products that have
    them.
 3. Threshold publication of the one threshold above.
@@ -483,9 +487,9 @@ The rest of this document names each Product by its display name without the
 The operation of the `Package names` step is one system operation that stands
 for `sync_smelt_packages`: the package name publication
 (`docs/features/packages/maintained-package-names.md`, Publication Boundary)
-of these 29 names as one snapshot:
+of these 30 names as one snapshot:
 
-- the name of every package of Packages, Tracks, and Maintainers, the 26
+- the name of every package of Packages, Tracks, and Maintainers, the 27
   names from `fictional-bind` to `fictional-zlib`; and
 - three names that no Ticket holds: `fictional-openssl-3`,
   `libfictional-openssl`, and `Fictional-ImageTool`.
@@ -793,7 +797,7 @@ named user is a system operation (Attribution).
 | `SNTL-21` | `bwilson` changes the title of the Ticket to `Fictional heap overflow in fictional-lz4` |
 | `SNTL-22` | `bwilson` adds `fictional-lz4`. `bwilson` marks `SNTL-32` as a duplicate of `SNTL-22`, then marks `SNTL-22` as a duplicate of `SNTL-21`, which repoints `SNTL-32` to `SNTL-21` with a system `duplicate_target_changed` event (`docs/features/tickets/ticket-service.md`, mark_as_duplicate). `bwilson` then sets the description of the `Duplicated` Ticket to `Reported a second time by a fictional partner; tracked in SNTL-21.` |
 | `SNTL-25` | `asmith` ignores the Ticket with the reason `other` |
-| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn`, and `jdoe` sets its track to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order. Product release detection records both kinds of Git evidence on the `fictional-libidn` track (`docs/features/packages/git-product-release-detection.md`, Release Evidence): `Micro 6.2` with the advisory `SUSE-FLES-Micro-6.2-1` at `T − 22d`, and `Server 16.0` with the shipped build of the same advisory, which `Server 16.0` names in no advisory of its own, without a time |
+| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn` and `fictional-libunistring`, and `jdoe` sets each of their tracks to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order. Product release detection records the three kinds of Git evidence (`docs/features/packages/git-product-release-detection.md`, Release Evidence): on the `fictional-libidn` track, `Micro 6.2` with the advisory `SUSE-FLES-Micro-6.2-1` at `T − 22d`, and `Server 16.0` with the shipped build of the same advisory, which `Server 16.0` names in no advisory of its own, without a time; on the `fictional-libunistring` track, `Server 16.0` with the changelogs of the builds that its repository `SUSE:Products:FLES:16.0:x86_64` ships, without a time |
 | `SNTL-27` | `asmith` adds `fictional-bind`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-27` are applied in order |
 | `SNTL-29` | `asmith` makes the Ticket non-confidential |
 | `SNTL-30` | `asmith` adds `fictional-libarchive` and sets its track to `AFFECTED` |
@@ -831,10 +835,11 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
   Products are released. Its `SUSE:FLES-Micro-6.2:Update` track is in
   `ANALYSIS` until track release detection, so the Ticket stays in `Analysis`
   until then, and it becomes `Resolved` with the last of the four release
-  records. With the shipped build evidence of `SNTL-26`, a client can show
-  each `release_evidence` value, and a `released_at` of `null` beside the
-  `product_ga` evidence of `Server 17.0`, the `codestream_ga` evidence of
-  `Micro 6.2`, and the `shipped_build` evidence of `Server 16.0`.
+  records. With the shipped build and shipped changelog evidence of `SNTL-26`,
+  a client can show each `release_evidence` value, and a `released_at` of
+  `null` beside the `product_ga` evidence of `Server 17.0`, the
+  `codestream_ga` evidence of `Micro 6.2`, and the `shipped_build` and
+  `shipped_changelog` evidence of `Server 16.0`.
 - `SNTL-15` is `Resolved` through `NOT_AFFECTED` and `WONT_FIX` tracks and an
   `AFFECTED` track without an eligible actionable Product: its SUSE score
   `5.5` is below the threshold `7.0` of `Server LTSS 15 SP5`, which no
@@ -856,12 +861,13 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
 - `SNTL-22` and `SNTL-32` have no resolved severity, so each is in `Analysis`
   when `bwilson` marks it as a duplicate. `SNTL-32` keeps its repointed
   target `SNTL-21`.
-- `SNTL-26` is `Analyzed` and not `Resolved` through its `AFFECTED` IBS
-  track, while its `FIXED` Git track is resolution-complete: its eligible
-  Products `Micro 6.2` and `Server 16.0` are released through an advisory and
-  a shipped build. That track is
-  `FIXED` before the SUSE assessment, while the Ticket is in `Analysis`, so its
-  `ANALYSIS` state never moves an `Analyzed` Ticket back.
+- `SNTL-26` is `Analyzed` and not `Resolved` through its `AFFECTED` IBS track,
+  while its `FIXED` Git tracks are resolution-complete: the eligible Products
+  `Micro 6.2` and `Server 16.0` of `fictional-libidn` are released through an
+  advisory and a shipped build, and `Server 16.0` of `fictional-libunistring`
+  through the changelogs of its builds. Those tracks are `FIXED` before the
+  SUSE assessment, while the Ticket is in `Analysis`, so its `ANALYSIS` state
+  never moves an `Analyzed` Ticket back.
 - `SNTL-29` and `SNTL-31` stay in `Analysis` without a package. The rejection
   of `CVE-2099-0027` does not ignore `SNTL-31`, which is no longer `New`.
 - `SNTL-30` is `Analyzed`: a Ticket without a CVE needs no SUSE assessment, and
@@ -1042,6 +1048,7 @@ status is `PENDING` unless IBS Requests or Git Pull Requests changes it.
 | `SNTL-22` | `fictional-lz4` | `git` | `SUSE:FLFO:16.0` | `Server 16.0` | `ANALYSIS` | `PENDING` | — |
 | `SNTL-26` | `fictional-glibc` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | `ghill` |
 | | `fictional-libidn` | `git` | `SUSE:FLFO:16.0` | `Server 16.0` and `Micro 6.2`, each released | `FIXED` | `RELEASED` | — |
+| | `fictional-libunistring` | `git` | `SUSE:FLFO:16.0` | `Server 16.0`, released | `FIXED` | `PENDING` | — |
 | `SNTL-27` | `fictional-bind` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `IN_PROGRESS` | — |
 | `SNTL-30` | `fictional-libarchive` | `ibs` | `SUSE:FLES-15-SP7:Update` | `Server 15 SP7` | `AFFECTED` | `PENDING` | — |
 
@@ -1091,8 +1098,10 @@ The packages of `SNTL-22`, `SNTL-26`, and `SNTL-30` show further track
 states. The track of `SNTL-22` has every milestone `null`, because a
 `Duplicated` Ticket has no due dates
 (`docs/features/tickets/ticket-deadlines.md`, Track Milestones). The `FIXED`
-Git track of `SNTL-26` has every milestone `done`, its `qa` milestone through
-the release of its two Products, and the track of `SNTL-30`, on a Ticket
+Git tracks of `SNTL-26` have every milestone `done`, their `qa` milestones
+through the release of their Products, and the earlier milestones of the
+`fictional-libunistring` track, which has no pull request, through
+Monotonicity, and the track of `SNTL-30`, on a Ticket
 without a CVE, has its later milestones `null`, so the current phase of
 `SNTL-30` is `null` with due dates (Ticket Current Phase there).
 
@@ -1207,9 +1216,9 @@ It holds the complete set of pull requests of the track in the listed state:
 
 `SNTL-26` shows a codestream pull request that another one replaced. Its last
 observation proves the fix, but `jdoe` has already set the track to `FIXED`, so
-the affectedness does not change. The Ticket stays `Analyzed` although its Git
-track is `FIXED` and `RELEASED` and its Products are released (Tickets): its
-`AFFECTED` IBS track is not resolution-complete.
+the affectedness does not change. The Ticket stays `Analyzed` although its
+`fictional-libidn` Git track is `FIXED` and `RELEASED` and its Products are
+released (Tickets): its `AFFECTED` IBS track is not resolution-complete.
 
 ### References
 

@@ -531,8 +531,9 @@ that a Product's GA pool ships, or the codestream's GA project.
   build results, and Product repository metadata. Product detection consumes
   bounded `repomd.xml` integrity metadata, gzip- or zstd-compressed
   `updateinfo` stable security advisories with exact CVE, issued-time, and
-  `src`/`nosrc` source-package fields, and the source RPM file names of the
-  `primary` documents of Product pool repositories, and, through the API,
+  `src`/`nosrc` source-package fields, the source RPM file names of the
+  `primary` documents of Product pool repositories, and, for Git tracks, the
+  changelogs of ranged, digest-verified package headers, and, through the API,
   project metadata, codestream source history, the accepted release requests of
   a package into a codestream, and the source RPMs of their release packages'
   builds, which also attribute an advisory to a codestream when a Product ships
@@ -557,9 +558,9 @@ that a Product's GA pool ships, or the codestream's GA project.
   is in `docs/features/integrations/ibs-integration.md` (Origins and
   Authentication). Anonymous Product repository downloads use the configurable
   HTTPS MirrorCache front door at `download.suse.de/ibs`. A repository artifact
-  may perform one validated same-path HTTP 302 redirect to `dist.suse.de`;
-  Sentinel never sends or forwards IBS API credentials on this path. The
-  download, integrity, and document rules are in
+  or package header may perform one validated same-path HTTP 302 redirect to
+  `dist.suse.de`; Sentinel never sends or forwards IBS API credentials on this
+  path. The download, integrity, and document rules are in
   `docs/features/integrations/product-repository-downloads.md`. Key API
   endpoints:
   - `GET /source/{project}?view=info&nofilename=1&package={package}...` —
@@ -615,7 +616,8 @@ that a Product's GA pool ships, or the codestream's GA project.
   IBS API and the Product's pool repositories to establish track release,
   Product GA, or codestream GA evidence. For the Products of Git tracks,
   `detect_git_product_releases` runs daily at 04:30 UTC and reads only the
-  anonymous Product repositories, never the IBS API
+  anonymous Product repositories, including the package headers of the
+  builds that they ship, never the IBS API
   (`docs/features/packages/git-product-release-detection.md`).
   All IBS package operations require a parent track whose persisted
   `workflow_type` is `ibs`; a Git reference is never interpreted as an IBS
@@ -1584,7 +1586,7 @@ feature documentation (not its implementation status):
 | `evaluate_lifecycle_transitions` | Local (no external source) | Daily at 04:15 UTC | N/A | N/A | Reconciles automatic eligibility and Ticket gate state from derived Product lifecycle and package-tree actionability | [product-lifecycle-transitions.md](features/packages/product-lifecycle-transitions.md#fetcher-evaluate_lifecycle_transitions) | Complete |
 | `sync_ibs_requests` | IBS | Daily at 02:30 UTC | SSH signature (dedicated IBS account) | N/A (internal) | Cursorless complete state scan of active-Ticket IBS tracks; reconciles normalized request actions, exact track correlations, provenance, and delivery, with generic package-add/Ticket-convergence catch-up and RabbitMQ request-number acceleration using the same boundary | [ibs-submission-tracking.md](features/packages/ibs-submission-tracking.md#fetcher-sync_ibs_requests) | Complete |
 | `detect_git_track_releases` | git.suse.de (Gitea API at `src.suse.de`); SMELT for codestream locations | Daily at 03:30 UTC (`30 3 * * *`) | Access token (`SUSE_GIT_TOKEN`); SMELT is anonymous | None documented (internal) | Pull requests that carry the fix, delivery status, and `FIXED` of the Git tracks of active Tickets, from package changelogs and pull requests, with generic package-add and Ticket-convergence catch-up and RabbitMQ pull request acceleration using the same reconciliation | [git-track-release-detection.md](features/packages/git-track-release-detection.md#fetcher-detect_git_track_releases) | Complete |
-| `detect_git_product_releases` | IBS Product repositories | Daily at 04:30 UTC (`30 4 * * *`) | None | None documented (internal) | Records release evidence for occurrences below active-Ticket Git tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from the builds of the package or of its flavors that the Product's repositories ship and that an advisory of the track's Products published no earlier than the first advisory of the fix, with Ticket-convergence catch-up | [git-product-release-detection.md](features/packages/git-product-release-detection.md#fetcher-detect_git_product_releases) | Complete |
+| `detect_git_product_releases` | IBS Product repositories | Daily at 04:30 UTC (`30 4 * * *`) | None | None documented (internal) | Records release evidence for occurrences below active-Ticket Git tracks from bounded, integrity-validated stable security updateinfo advisories and exact source-package entries, then from the builds of the package or of its flavors that the Product's repositories ship and that an advisory of the track's Products published no earlier than the first advisory of the fix, then from the changelogs, in their ranged and digest-verified package headers, of the builds that the first `SUSE:Products:` repository of the Product to ship any of them ships when every one names the CVE, with Ticket-convergence catch-up | [git-product-release-detection.md](features/packages/git-product-release-detection.md#fetcher-detect_git_product_releases) | Complete |
 | `sync_cisa_kev` | CISA KEV | 4x daily (`0 4,10,18,22 * * *`) | None | None (single JSON file) | KEV date_added, reference_url, CWE classifications | [cve-sync-kev.md](features/tickets/cve-sync-kev.md#fetcher-definition) | Complete |
 | `sync_epss_scores` | FIRST.org EPSS | Daily at 14:00 UTC | None | 1000 req/min (public) | EPSS score + percentile per CVE | [cve-sync-epss.md](features/tickets/cve-sync-epss.md#fetcher-definition) | Complete |
 | `sync_ghsa_advisories` | GitHub Advisory DB | Every 3 hours (`0 */3 * * *`) | GitHub token (free) | 5,000 req/hour with token | CVSS GitHub (v3.x + v4.0, `provider_name = "GitHub"`), GHSA-ID (as CVEExternalIdentifier), CWE, affected versions (multi-ecosystem, `source_container = "ghsa"`), package-name candidates, references | [cve-sync-ghsa.md](features/tickets/cve-sync-ghsa.md#fetcher-definition) | Complete |

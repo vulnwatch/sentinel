@@ -8,7 +8,14 @@ Implements docs/features/integrations/product-repository-downloads.md:
   Evidence > Pool Examination);
 - the primary rows of Resource and XML Safety (depth, total elements,
   `package` elements in the `common` namespace), which apply to every
-  primary.
+  primary;
+- for a consumer that reads package headers (`header_locations=True`), the
+  header location of a binary entry: exactly one `location` whose `href`
+  passes Package location and exactly one `rpm:header-range` of `format`
+  with canonical decimal `start` and `end`, `112 <= start < end`. An entry
+  without one stays valid; per source RPM file name, only the header
+  location with the smallest range end, then the lexically smallest
+  location, is kept (git-product-release-detection.md, Changelog Builds).
 
 The parser receives the decompressed document in chunks and keeps only the
 validated source RPM file names, never the document. Every violation fails
@@ -28,6 +35,8 @@ source RPM file name.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Final
 
 from app.services.ibs_request_evidence import is_source_rpm_name
@@ -51,6 +60,14 @@ _PACKAGE: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}package"
 _ARCH: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}arch"
 _FORMAT: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}format"
 _SOURCERPM: Final = f"{RPM_NAMESPACE}{NAMESPACE_SEPARATOR}sourcerpm"
+_LOCATION: Final = f"{COMMON_NAMESPACE}{NAMESPACE_SEPARATOR}location"
+_HEADER_RANGE: Final = f"{RPM_NAMESPACE}{NAMESPACE_SEPARATOR}header-range"
+
+MIN_HEADER_START: Final = 112
+"""The smallest header range start: the 96-byte lead and one 16-byte
+header introduction (Package Header)."""
+_PACKAGE_SEGMENT: Final = re.compile(r"[A-Za-z0-9._+~-]+")
+_CANONICAL_DECIMAL: Final = re.compile(r"0|[1-9][0-9]{0,19}")
 
 PRIMARY_LIMITS: Final = XMLLimits(
     max_depth=PRIMARY_MAX_DEPTH,
@@ -62,6 +79,51 @@ _SOURCE_ARCHITECTURES: Final = frozenset({"src", "nosrc"})
 _MAX_TEXT: Final = 256
 """Accumulated characters per consumed text value; a source RPM file name
 has at most 255."""
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class HeaderLocation:
+    """The header location of a binary package entry: its header range end
+    first, so that the natural order is the selection order of Changelog
+    Builds (smallest end, then lexically smallest location)."""
+
+    end: int
+    location: str
+    start: int
+
+
+def is_package_location(href: str) -> bool:
+    """Whether `href` passes Package location: relative segments of
+    `[A-Za-z0-9._+~-]+`, none `.` or `..`, the last ending in `.rpm`."""
+    segments = href.split("/")
+    return (
+        href.isascii()
+        and segments[-1].endswith(".rpm")
+        and all(
+            segment not in (".", "..") and _PACKAGE_SEGMENT.fullmatch(segment)
+            for segment in segments
+        )
+    )
+
+
+def header_location(
+    href: str | None, start: str | None, end: str | None
+) -> HeaderLocation | None:
+    """The header location of these attribute values, or `None` when one is
+    missing or invalid."""
+    if href is None or start is None or end is None or not is_package_location(href):
+        return None
+    if not (
+        start.isascii()
+        and end.isascii()
+        and _CANONICAL_DECIMAL.fullmatch(start)
+        and _CANONICAL_DECIMAL.fullmatch(end)
+    ):
+        return None
+    first, last = int(start), int(end)
+    if not MIN_HEADER_START <= first < last:
+        return None
+    return HeaderLocation(end=last, location=href, start=first)
 
 
 class _Text:
@@ -100,19 +162,27 @@ class _Occurrences:
 class _Package:
     """Consumed content of one `package` entry while it is parsed."""
 
-    __slots__ = ("arches", "formats", "sourcerpms")
+    __slots__ = ("arches", "formats", "header_ranges", "locations", "sourcerpms")
 
     def __init__(self) -> None:
         self.arches = _Occurrences()
         self.formats = 0
         self.sourcerpms = _Occurrences()
+        # The attributes of every `location` and `rpm:header-range`, only
+        # with `header_locations`: a header location needs exactly one.
+        self.locations: list[str | None] = []
+        self.header_ranges: list[tuple[str | None, str | None]] = []
 
 
 class _PrimaryHandler:
     # Depths: 1 `metadata`, 2 `package`, 3 `arch` or `format`, 4 `sourcerpm`.
 
-    def __init__(self, interner: dict[str, str] | None) -> None:
+    def __init__(
+        self, interner: dict[str, str] | None, *, header_locations: bool
+    ) -> None:
         self._interner = interner
+        self._header_locations = header_locations
+        self.headers: dict[str, HeaderLocation] = {}
         self._depth = 0
         self._package: _Package | None = None
         self._in_format = False
@@ -142,8 +212,24 @@ class _PrimaryHandler:
             elif name == _FORMAT:
                 package.formats += 1
                 self._in_format = True
-        elif depth == 4 and self._in_format and name == _SOURCERPM:
-            self._capture(package.sourcerpms)
+            elif (
+                name == _LOCATION
+                and self._header_locations
+                # Two values already prove that there is not exactly one.
+                and len(package.locations) < 2
+            ):
+                package.locations.append(attributes.get("href"))
+        elif depth == 4 and self._in_format:
+            if name == _SOURCERPM:
+                self._capture(package.sourcerpms)
+            elif (
+                name == _HEADER_RANGE
+                and self._header_locations
+                and len(package.header_ranges) < 2
+            ):
+                package.header_ranges.append(
+                    (attributes.get("start"), attributes.get("end"))
+                )
 
     def end_element(self, name: str) -> None:
         depth = self._depth
@@ -183,6 +269,16 @@ class _PrimaryHandler:
         if self._interner is not None:
             name = self._interner.setdefault(name, name)
         self.source_rpms.add(name)
+        if (
+            self._header_locations
+            and len(package.locations) == 1
+            and len(package.header_ranges) == 1
+        ):
+            location = header_location(package.locations[0], *package.header_ranges[0])
+            if location is not None:
+                kept = self.headers.get(name)
+                if kept is None or location < kept:
+                    self.headers[name] = location
 
 
 class PrimaryParser:
@@ -195,8 +291,13 @@ class PrimaryParser:
     builds share their strings.
     """
 
-    def __init__(self, *, interner: dict[str, str] | None = None) -> None:
-        self._handler = _PrimaryHandler(interner)
+    def __init__(
+        self,
+        *,
+        interner: dict[str, str] | None = None,
+        header_locations: bool = False,
+    ) -> None:
+        self._handler = _PrimaryHandler(interner, header_locations=header_locations)
         self._parser = SafeXMLParser(self._handler, limits=PRIMARY_LIMITS)
 
     def feed(self, data: bytes) -> None:
@@ -213,6 +314,12 @@ class PrimaryParser:
         except XMLSafetyError as exc:
             raise _document_error(exc) from None
         return frozenset(self._handler.source_rpms)
+
+    @property
+    def header_locations(self) -> dict[str, HeaderLocation]:
+        """After `close()`, with `header_locations`: the selected header
+        location per source RPM file name that has one."""
+        return self._handler.headers
 
 
 def _document_error(exc: XMLSafetyError) -> RepositoryDataError:

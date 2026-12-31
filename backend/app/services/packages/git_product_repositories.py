@@ -20,6 +20,16 @@ detector invocation, without any database, Redis, or filesystem access:
   an advisory; no `primary` entry fails as `xml_structure`. Every
   compression that the shared rules accept is read (`parse_repomd()`,
   never the IBS pool rule of `parse_pool_repomd()`);
+- Shipped Changelog Evidence: the `primary` parse keeps, per shipped file,
+  the header location of one binary package (`PrimaryResult.headers`), and
+  indexes the shipped files by the source package name that they belong
+  to (`PrimaryResult.by_name`); `package_header()` examines the package
+  header of one shipped file, at most once per source RPM file name and
+  invocation, through the header location of the `primary` of the
+  repository that first needs it (Package Header of
+  product-repository-downloads.md), and keeps only the CVE IDs that its
+  changelog names (the entry rule of git-track-release-detection.md,
+  Changelog Entries);
 - Advisory Validation and Track Advisories: the `updateinfo` parse
   considers every stable advisory, whatever its `type`, and retains those
   with a source entry of a selected package (`package_filter`), and the
@@ -44,17 +54,18 @@ manager. Repository failures become `ExaminationFailure`; cancellation,
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Final, Self
+from typing import Final, Literal, Self
 
 import httpx
 import structlog
 
 from app.config import settings
-from app.services.packages.ibs_primary import PrimaryParser
+from app.services.packages.ibs_primary import HeaderLocation, PrimaryParser
 from app.services.packages.ibs_product_download import RequestSpacer
 from app.services.packages.ibs_repodata import (
     PRIMARY_MAX_COMPRESSED_BYTES,
@@ -72,6 +83,7 @@ from app.services.packages.ibs_repodata import (
 )
 from app.services.packages.ibs_repository_http import ArtifactSink, RepositoryHTTP
 from app.services.packages.ibs_updateinfo import UpdateinfoParser, UpdateinfoSnapshot
+from app.services.packages.rpm_header import parse_package_header
 
 logger = structlog.get_logger(__name__)
 
@@ -79,6 +91,34 @@ ADVISORIES_IGNORED_EVENT: Final = "git_product_release_advisories_ignored"
 MALFORMED_ADVISORY_CATEGORY: Final = "malformed_advisory"
 
 _EMPTY_SNAPSHOT: Final = UpdateinfoSnapshot((), malformed_advisory_count=0)
+
+_CVE_ID: Final = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+"""A canonical CVE ID with every digit of its sequence number: an entry
+names exactly the IDs that it finds (git-track-release-detection.md,
+Changelog Entries; `git_package_sources.Changelog.entry_counts()` applies
+the same rule without importing the `src.suse.de` client here)."""
+
+ExaminedDataType = DataType | Literal["package_header"]
+"""What one examination read: a repodata document or a package header."""
+
+_SOURCE_SUFFIXES: Final = (".src.rpm", ".nosrc.rpm")
+
+
+def source_package_name(file_name: str) -> str | None:
+    """The source package name that a source RPM file name belongs to.
+
+    `N` for exactly `{N}-{v}-{r}.src.rpm` or `{N}-{v}-{r}.nosrc.rpm` with a
+    non-empty `N` and a non-empty `v` and `r` without a hyphen (RPM forbids
+    one in a version and a release); `None` otherwise.
+    """
+    for suffix in _SOURCE_SUFFIXES:
+        if file_name.endswith(suffix):
+            name, _, rest = file_name[: -len(suffix)].rpartition("-")
+            name, _, version = name.rpartition("-")
+            if name and version and rest:
+                return name
+            return None
+    return None
 
 
 def qualify_product_repository(repo_name: str) -> tuple[str, ...] | None:
@@ -140,13 +180,48 @@ class UpdateinfoResult:
 @dataclass(frozen=True, slots=True)
 class PrimaryResult:
     """A complete `primary` examination: the shipped files, the source RPM
-    file names of its binary packages; empty when it ships nothing."""
+    file names of its binary packages; empty when it ships nothing.
+
+    `headers` maps a shipped file to the header location of the binary
+    package whose header is read for it, when one has a header location;
+    `by_name` maps a source package name to the shipped files that belong
+    to it (`source_package_name()`), in ascending code-point order.
+    """
 
     shipped: frozenset[str]
+    headers: frozendict[str, HeaderLocation] = frozendict()
+    by_name: frozendict[str, tuple[str, ...]] = frozendict()
+
+    @classmethod
+    def of(
+        cls, shipped: frozenset[str], headers: dict[str, HeaderLocation]
+    ) -> PrimaryResult:
+        """A result with its index of `shipped` by source package name."""
+        grouped: dict[str, list[str]] = {}
+        for file_name in shipped:
+            name = source_package_name(file_name)
+            if name is not None:
+                grouped.setdefault(name, []).append(file_name)
+        return cls(
+            shipped=shipped,
+            headers=frozendict(headers),
+            by_name=frozendict(
+                (name, tuple(sorted(files))) for name, files in grouped.items()
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderResult:
+    """A complete header examination: the CVE IDs that the changelog of
+    the build names."""
+
+    cve_ids: frozenset[str]
 
 
 UpdateinfoExamination = UpdateinfoResult | ExaminationFailure
 PrimaryExamination = PrimaryResult | ExaminationFailure
+HeaderExamination = HeaderResult | ExaminationFailure
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,12 +231,14 @@ class NewFailure:
     previous drain (`affected_occurrence_count`)."""
 
     repository: str
-    data_type: DataType
+    data_type: ExaminedDataType
     failure: ExaminationFailure
     requesters: int
 
 
-_Key = tuple[str, DataType]
+_Key = tuple[str, ExaminedDataType]
+"""A repository and a repodata type, or a source RPM file name and
+`package_header`."""
 _Result = UpdateinfoResult | PrimaryResult | ExaminationFailure
 
 
@@ -190,6 +267,8 @@ class GitProductExaminations:
         self._http = RepositoryHTTP(client, spacer)
         self._package_filter = frozenset(package_filter)
         self._results: dict[_Key, _Result] = {}
+        self._headers: dict[str, HeaderExamination] = {}
+        self._header_repositories: dict[str, str] = {}
         self._requesters: dict[_Key, set[uuid.UUID]] = {}
         self._new_failures: list[_Key] = []
         self._interner: dict[str, str] = {}
@@ -205,6 +284,8 @@ class GitProductExaminations:
         traceback: TracebackType | None,
     ) -> None:
         self._results.clear()
+        self._headers.clear()
+        self._header_repositories.clear()
         self._requesters.clear()
         self._new_failures.clear()
         self._interner.clear()
@@ -227,13 +308,70 @@ class GitProductExaminations:
         assert not isinstance(result, UpdateinfoResult)
         return result
 
+    async def package_header(
+        self, repository: str, file_name: str, *, requester: uuid.UUID
+    ) -> HeaderExamination:
+        """The header examination of the shipped file `file_name`, performed
+        at most once per instance; `requester` is the occurrence that needs
+        it.
+
+        The first call reads the package header through the header location
+        that the complete `primary` examination of `repository` selected for
+        `file_name`; without one, the examination fails as `rpm_header`. A
+        later call for the same file name, through any repository, reuses
+        that result. Requires a complete `primary` of `repository` that
+        ships `file_name`.
+        """
+        key: _Key = (file_name, "package_header")
+        self._requesters.setdefault(key, set()).add(requester)
+        async with self._lock:
+            cached = self._headers.get(file_name)
+            if cached is not None:
+                return cached
+            primary = self._results[(repository, "primary")]
+            assert isinstance(primary, PrimaryResult)
+            assert file_name in primary.shipped
+            location = primary.headers.get(file_name)
+            result: HeaderExamination
+            try:
+                if location is None:
+                    raise RepositoryDataError("rpm_header")
+                data = await self._http.fetch_package_header(
+                    product_repository_root(self._base_url, repository),
+                    location.location,
+                    location.end,
+                )
+                entries = parse_package_header(
+                    data, start=location.start, end=location.end, source_rpm=file_name
+                )
+                del data
+                named = {cve for entry in entries for cve in _CVE_ID.findall(entry)}
+                result = HeaderResult(
+                    frozenset(self._interner.setdefault(cve, cve) for cve in named)
+                )
+            except RepositoryDataError as exc:
+                result = ExaminationFailure(
+                    category=exc.category, http_status=exc.http_status
+                )
+                self._header_repositories[file_name] = repository
+                self._new_failures.append(key)
+            self._headers[file_name] = result
+            return result
+
     def drain_new_failures(self) -> list[NewFailure]:
         """The examinations that failed since the previous call, in
         examination order, each reported exactly once, with the distinct
-        requesters counted since the previous call. Resets the counts."""
+        requesters counted since the previous call. Resets the counts.
+
+        A failed header examination is reported with the repository whose
+        `primary` located the header."""
         drained = [
             NewFailure(
-                repository=key[0],
+                repository=(
+                    self._header_repositories[key[0]]
+                    if key[1] == "package_header"
+                    else key[0]
+                ),
                 data_type=key[1],
                 failure=self._failure(key),
                 requesters=len(self._requesters.get(key, ())),
@@ -245,7 +383,9 @@ class GitProductExaminations:
         return drained
 
     def _failure(self, key: _Key) -> ExaminationFailure:
-        result = self._results[key]
+        result = (
+            self._headers[key[0]] if key[1] == "package_header" else self._results[key]
+        )
         assert isinstance(result, ExaminationFailure)
         return result
 
@@ -322,13 +462,11 @@ class GitProductExaminations:
                 root, identity, updateinfo, UPDATEINFO_MAX_COMPRESSED_BYTES
             )
             return UpdateinfoResult(snapshot)
+        parser = PrimaryParser(interner=self._interner, header_locations=True)
         shipped = await self._fetch(
-            root,
-            identity,
-            PrimaryParser(interner=self._interner),
-            PRIMARY_MAX_COMPRESSED_BYTES,
+            root, identity, parser, PRIMARY_MAX_COMPRESSED_BYTES
         )
-        return PrimaryResult(shipped)
+        return PrimaryResult.of(shipped, parser.header_locations)
 
     async def _fetch[T](
         self,

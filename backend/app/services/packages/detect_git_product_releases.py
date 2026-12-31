@@ -6,7 +6,8 @@ Catch-Up, Error Handling, Metrics and Run Status). Both `execute()` and
 `catch_up()` select their occurrences read-only with
 `load_git_product_release_candidates()`, end that read transaction, and
 delegate to `reconcile_git_product_releases()`, which owns the anonymous
-repository I/O of the advisory and build stages, the independent
+repository I/O of the advisory and build stages (shipped builds and
+the changelogs of the shipped builds), the independent
 per-occurrence transactions, and the Ticket convergence drain. Neither
 method takes a Ticket lock. The detector never reads `src.suse.de`, the
 IBS API, or SMELT.
@@ -59,8 +60,9 @@ class DetectGitProductReleases(BaseFetcher):
     name = "detect_git_product_releases"
     description = (
         "Reconcile unreleased active-Ticket Product occurrences below Git "
-        "tracks against validated advisories and shipped builds of the "
-        "published Product repositories"
+        "tracks against validated advisories, shipped builds, and the "
+        "changelogs of the builds that the published Product repositories "
+        "ship"
     )
     default_schedule = "30 4 * * *"
     default_request_delay = 0

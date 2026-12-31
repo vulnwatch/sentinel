@@ -19,7 +19,9 @@ catch-up of `detect_git_product_releases`:
   every selected occurrence, then runs each match as one independent
   caller-owned transaction. The build stage evaluates the occurrences
   whose advisory evidence completed without a match one Product at a
-  time, in code-point order of CPE; the transactions of a Product
+  time, in code-point order of CPE, under the shipped build evidence and,
+  for those that it completed without evidence, the shipped changelog
+  evidence; the transactions of a Product
   complete before the next Product's examinations, so no Ticket lock is
   ever held during external I/O and the outcomes of a Product persist when
   a later one fails or the run ends. One `RequestSpacer` spaces every
@@ -28,7 +30,8 @@ catch-up of `detect_git_product_releases`:
   Ticket row lock: it reloads the occurrence under the lock, revalidates the selected
   scope, treats already-recorded release evidence as a concurrent no-op,
   and otherwise delegates to `package_service.record_product_release()`
-  with the `advisory` or `shipped_build` evidence, the sole owner of the
+  with the `advisory`, `shipped_build`, or `shipped_changelog` evidence,
+  the sole owner of the
   mutation, its `product_released` event, and Ticket reconciliation.
 
 After a committed unit, the per-outcome hook (periodic metrics) runs
@@ -78,9 +81,11 @@ from app.services.packages.git_product_release_evidence import (
     NoEvidence,
     ShippedBuildEvidence,
     ShippedBuildOutcome,
+    ShippedChangelogEvidence,
     SiblingProduct,
     evaluate_advisory,
     evaluate_shipped_build,
+    evaluate_shipped_changelog,
 )
 from app.services.packages.git_product_repositories import (
     GitProductExaminations,
@@ -103,7 +108,7 @@ SCOPE_CHANGED_CATEGORY: Final = "scope_changed"
 
 GitProductReleaseOutcomeKind = Literal["updated", "no_op", "failed"]
 
-ReleaseEvidence = AdvisoryEvidence | ShippedBuildEvidence
+ReleaseEvidence = AdvisoryEvidence | ShippedBuildEvidence | ShippedChangelogEvidence
 """The evidence an occurrence's transaction records."""
 
 
@@ -312,8 +317,10 @@ async def reconcile_git_product_releases(
     `git_product_release_occurrence_failed` per failed occurrence, which
     gets no shipped build evaluation, and one unit per match. Build stage:
     per Product in ascending code-point order of CPE, the shipped build
-    evaluation of its remaining occurrences, then the failure logs of the
-    examinations that failed for that Product, then each occurrence: a
+    evaluation of its remaining occurrences and the shipped changelog
+    evaluation of those that it completed without evidence, then the
+    failure logs of the examinations that failed for that Product, then
+    each occurrence: a
     failure is `failed`, no evidence is `no_op`, and each established
     evidence runs as one unit before the next Product's I/O. In a unit, an
     effective release commits and is `updated`; an already-released or
@@ -442,32 +449,50 @@ async def reconcile_git_product_releases(
             for cpe in sorted(products):
                 members = products[cpe]
                 outcomes: list[
-                    tuple[GitProductReleaseCandidate, ShippedBuildOutcome]
-                ] = [
-                    (
-                        candidate,
-                        await evaluate_shipped_build(
-                            examinations,
-                            occurrence_id=candidate.occurrence_id,
-                            siblings=candidate.siblings,
-                            repositories=candidate.repositories,
-                            cve_id=candidate.cve_id,
-                            package_name=candidate.package_name,
-                        ),
+                    tuple[
+                        GitProductReleaseCandidate,
+                        ShippedBuildOutcome | ShippedChangelogEvidence,
+                    ]
+                ] = []
+                for candidate in members:
+                    build = await evaluate_shipped_build(
+                        examinations,
+                        occurrence_id=candidate.occurrence_id,
+                        siblings=candidate.siblings,
+                        repositories=candidate.repositories,
+                        cve_id=candidate.cve_id,
+                        package_name=candidate.package_name,
                     )
-                    for candidate in members
-                ]
+                    if isinstance(build, NoEvidence):
+                        outcomes.append(
+                            (
+                                candidate,
+                                await evaluate_shipped_changelog(
+                                    examinations,
+                                    occurrence_id=candidate.occurrence_id,
+                                    siblings=candidate.siblings,
+                                    repositories=candidate.repositories,
+                                    cve_id=candidate.cve_id,
+                                    package_name=candidate.package_name,
+                                ),
+                            )
+                        )
+                    else:
+                        outcomes.append((candidate, build))
                 _log_repository_failures(examinations.drain_new_failures())
                 established: list[
-                    tuple[GitProductReleaseCandidate, ShippedBuildEvidence]
+                    tuple[
+                        GitProductReleaseCandidate,
+                        ShippedBuildEvidence | ShippedChangelogEvidence,
+                    ]
                 ] = []
-                for candidate, build in outcomes:
-                    if isinstance(build, EvidenceFailure):
-                        fail(candidate, build)
-                    elif isinstance(build, NoEvidence):
+                for candidate, result in outcomes:
+                    if isinstance(result, EvidenceFailure):
+                        fail(candidate, result)
+                    elif isinstance(result, NoEvidence):
                         finish(candidate, "no_op")
                     else:
-                        established.append((candidate, build))
+                        established.append((candidate, result))
                 for candidate, found in established:
                     await settle(candidate, found)
 
@@ -499,8 +524,9 @@ async def _record_occurrence_release(
     CVE, or Git workflow no longer matches the selection; `no_op` when
     release evidence is already recorded or the package service observes a
     concurrent winner; `updated` for an effective release, recorded as
-    `advisory` (issued time and advisory ID) or `shipped_build` (no time,
-    the advisory ID of the context). `TicketNotMutableError` and database
+    `advisory` (issued time and advisory ID), `shipped_build` (no time,
+    the advisory ID of the context), or `shipped_changelog` (no time, the
+    deciding repository as context). `TicketNotMutableError` and database
     exceptions propagate.
     """
     ticket = (
@@ -552,13 +578,19 @@ async def _record_occurrence_release(
         return "no_op"
 
     kind: ProductReleaseEvidence
-    released_at: datetime | None
+    released_at: datetime | None = None
+    advisory_id: str | None = None
+    repository: str | None = None
     if isinstance(evidence, AdvisoryEvidence):
         kind = ProductReleaseEvidence.ADVISORY
         released_at = evidence.issued_at
+        advisory_id = evidence.advisory_id
     elif isinstance(evidence, ShippedBuildEvidence):
         kind = ProductReleaseEvidence.SHIPPED_BUILD
-        released_at = None
+        advisory_id = evidence.advisory_id
+    elif isinstance(evidence, ShippedChangelogEvidence):
+        kind = ProductReleaseEvidence.SHIPPED_CHANGELOG
+        repository = evidence.repository
     else:
         assert_never(evidence)
     result = await package_service.record_product_release(
@@ -569,7 +601,8 @@ async def _record_occurrence_release(
         ticket_package_product_id=candidate.occurrence_id,
         evidence=kind,
         released_at=released_at,
-        advisory_id=evidence.advisory_id,
+        advisory_id=advisory_id,
+        repository=repository,
     )
     if result.outcome is package_service.MutationOutcome.CHANGED:
         return "updated"

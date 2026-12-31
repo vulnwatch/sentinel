@@ -6,8 +6,8 @@ deadline matrices, and every support module or test that inserts a released
 build its release columns with `release_columns()`, so that the row
 satisfies `chk_ticket_package_product_release_evidence_coherence`
 (`docs/data-model.md`, TicketPackageProduct): `product_ga`,
-`codestream_ga`, and `shipped_build` evidence have no `released_at`, the
-other kinds of evidence have one.
+`codestream_ga`, `shipped_build`, and `shipped_changelog` evidence have no
+`released_at`, the other kinds of evidence have one.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ _TIMELESS: frozenset[ProductReleaseEvidence] = frozenset(
         ProductReleaseEvidence.PRODUCT_GA,
         ProductReleaseEvidence.CODESTREAM_GA,
         ProductReleaseEvidence.SHIPPED_BUILD,
+        ProductReleaseEvidence.SHIPPED_CHANGELOG,
     }
 )
 """The kinds of evidence without a time."""

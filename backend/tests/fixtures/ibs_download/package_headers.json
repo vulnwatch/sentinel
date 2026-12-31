@@ -1,0 +1,60 @@
+{
+  "captured_at": "2026-12-31",
+  "source": "download.suse.de, anonymous ranged requests",
+  "headers": {
+    "sles_16_0_apache2_ga": {
+      "repository": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+      "location": "x86_64/apache2-2.4.63-160000.2.2.x86_64.rpm",
+      "source_rpm": "apache2-2.4.63-160000.2.2.src.rpm",
+      "live": {
+        "header_range": [
+          4504,
+          561605
+        ],
+        "changelog_entries": 601,
+        "responses": [
+          "HTTP/2 302  | content-length: 0 | location: https://dist.suse.de/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/x86_64/apache2-2.4.63-160000.2.2.x86_64.rpm | content-type: application/x-rpm",
+          "HTTP/1.1 206 Partial Content | Content-Length: 561605 | Content-Range: bytes 0-561604/927340 | Content-Type: application/x-rpm"
+        ]
+      },
+      "fixture": {
+        "header_range": [
+          256,
+          1620
+        ],
+        "changelog_entries": 6
+      },
+      "kept_cves": [
+        "CVE-2024-38474",
+        "CVE-2024-38475"
+      ]
+    },
+    "sles_16_0_apache2_latest": {
+      "repository": "SUSE:Products:SLE-Product-SLES:16.0:x86_64",
+      "location": "x86_64/apache2-2.4.72-160000.1.1.x86_64.rpm",
+      "source_rpm": "apache2-2.4.72-160000.1.1.src.rpm",
+      "live": {
+        "header_range": [
+          4504,
+          582157
+        ],
+        "changelog_entries": 612,
+        "responses": [
+          "HTTP/2 302  | content-length: 0 | location: https://dist.suse.de/ibs/SUSE/Products/SLE-Product-SLES/16.0/x86_64/product/x86_64/apache2-2.4.72-160000.1.1.x86_64.rpm | content-type: application/x-rpm",
+          "HTTP/1.1 206 Partial Content | Content-Length: 582157 | Content-Range: bytes 0-582156/961831 | Content-Type: application/x-rpm"
+        ]
+      },
+      "fixture": {
+        "header_range": [
+          256,
+          1813
+        ],
+        "changelog_entries": 6
+      },
+      "kept_cves": [
+        "CVE-2024-38474",
+        "CVE-2024-38475"
+      ]
+    }
+  }
+}
