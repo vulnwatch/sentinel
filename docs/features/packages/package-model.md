@@ -722,9 +722,8 @@ ship:
 - `shipped_changelog`: the changelog of every build of the package, or, when
   the repository ships none, of its flavors, that the first `SUSE:Products:`
   repository of the Product to ship any of them ships names the Ticket CVE;
-  `released_at` stays `NULL`. It covers the
-  Products that shipped the fix at their first customer shipment, in builds
-  that no advisory names.
+  `released_at` stays `NULL`. It covers the Products that shipped the fix at
+  their first customer shipment, in builds that no advisory names.
 
 Matching completes independently for each `TicketPackageProduct`; one
 Product/package match never suppresses an unresolved sibling package. No

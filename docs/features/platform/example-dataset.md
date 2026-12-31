@@ -234,13 +234,12 @@ The loader also stands in for the external sources and system processes of a
 real installation. Where a specification names a source or process as the
 origin of a fact or event — SMELT for package trees, maintainers, and the names
 of maintained packages, an advisory in `updateinfo.xml`, an IBS track release,
-a release build that a Product's pool ships, a codestream GA project, a
-build that a Product's repositories ship, or the changelogs of those builds
-for a Product release, a fetcher for
-an external identifier, the CVE Program CNA list for the name, types, and scope
-of a CNA, IBS for request evidence, or `src.suse.de` for pull requests — a
-dataset backend holds the same fact or event with fictional data from the
-loader.
+a release build that a Product's pool ships, a codestream GA project, a build
+that a Product's repositories ship, or the changelogs of those builds for a
+Product release, a fetcher for an external identifier, the CVE Program CNA list
+for the name, types, and scope of a CNA, IBS for request evidence, or
+`src.suse.de` for pull requests — a dataset backend holds the same fact or
+event with fictional data from the loader.
 
 ### Isolation
 
@@ -1219,8 +1218,7 @@ It holds the complete set of pull requests of the track in the listed state:
 observation proves the fix, but `jdoe` has already set the track to `FIXED`, so
 the affectedness does not change. The Ticket stays `Analyzed` although its
 `fictional-libidn` Git track is `FIXED` and `RELEASED` and its Products are
-released (Tickets): its
-`AFFECTED` IBS track is not resolution-complete.
+released (Tickets): its `AFFECTED` IBS track is not resolution-complete.
 
 ### References
 

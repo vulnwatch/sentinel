@@ -820,11 +820,10 @@ package headers, including zstd and `sha512`, and:
     addition, silent return for a missing, inactive, or CVE-less Ticket and for
     no occurrence, partial success, and the all-failed `FetcherError`.
 11. **Observability**: every structured log event and its frequency, bounded
-    reason categories, sanitized public errors, no changelog text in a log,
-    one log of a failed package header reused by several Products, exactly
-    one service-owned
-    audit event per recorded evidence, and none for every non-mutating
-    outcome.
+    reason categories, sanitized public errors, no changelog text in a log, one
+    log of a failed package header reused by several Products, exactly one
+    service-owned audit event per recorded evidence, and none for every
+    non-mutating outcome.
 
 Contract tests use sanitized fixtures of the `repomd.xml`, `updateinfo`, and
 `primary` documents and of package headers of Product repositories of Git
@@ -967,9 +966,10 @@ and for the 19 of the first kernel CVE below its five Git tracks, SUSE Linux
 Enterprise High Availability Extension 16.0 and 16.1 and SUSE Linux Micro
 Extras 6.0, 6.1, and 6.2 through the kernel flavors, each with its deciding
 repository as context; it recorded nothing for the third Ticket. It took 141
-seconds and 244 header examinations, sharing the kernel builds of SUSE Linux
-Micro 6.2 and SUSE Linux Enterprise Server 16.0. A second run selected the 19
-remaining occurrences, examined 9 package headers, and recorded nothing.
+seconds and 244 header examinations, reusing the header of each build for every
+Product that ships it, such as the kernel builds of SUSE Linux Micro 6.2 for
+SUSE Linux Enterprise Server 16.0. A second run selected the 19 remaining
+occurrences, examined 9 package headers, and recorded nothing.
 
 No hostile document was observed. A change to a consumer of these responses
 freshly verifies representative live responses and retains sanitized fixtures
