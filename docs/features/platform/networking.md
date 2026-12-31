@@ -523,16 +523,15 @@ change the request's security assumptions.
 **IBS Product-repodata exception**: the Product repository downloads do not
 enable automatic redirect following. A consumer of them may manually inspect
 and follow at most one HTTP 302 repository-artifact or package-header redirect
-from a request
-constructed from the validated `IBS_DOWNLOAD_BASE_URL` when the target is
-HTTPS, has exact host `dist.suse.de`, has no explicit port, preserves the
-complete expected path, and contains no user information, query, fragment, or
-traversal. A second redirect, downgrade, different host/port/path, or
-malformed location fails the repository examination.
-These requests are anonymous; no `Authorization` header or IBS credential is
-sent or forwarded. This narrow exception is owned by
-`docs/features/integrations/product-repository-downloads.md` and does not
-alter redirect behavior for another integration.
+from a request constructed from the validated `IBS_DOWNLOAD_BASE_URL` when the
+target is HTTPS, has exact host `dist.suse.de`, has no explicit port, preserves
+the complete expected path, and contains no user information, query, fragment,
+or traversal. A second redirect, downgrade, different host/port/path, or
+malformed location fails the examination. These requests are anonymous; no
+`Authorization` header or IBS credential is sent or forwarded. This narrow
+exception is owned by
+`docs/features/integrations/product-repository-downloads.md` and does not alter
+redirect behavior for another integration.
 
 ### Non-Fetcher Components
 

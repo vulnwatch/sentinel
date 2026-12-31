@@ -100,8 +100,8 @@ event type.
 - A database loaded with the example dataset holds the same events with
   fictional data: `package_maintainer_added` from fictional maintainer emails
   instead of package resolution, and `product_released` from fictional
-  advisory, track release, Product GA, codestream GA, and shipped build
-  evidence instead of Product release detection
+  advisory, track release, Product GA, codestream GA, shipped build, and
+  shipped changelog evidence instead of Product release detection
   (`docs/features/platform/example-dataset.md`, Attribution). The events of
   its aged Tickets keep the times of the load, later than their backdated
   creation time (`docs/features/platform/example-dataset.md`, Aged Tickets).
@@ -443,25 +443,24 @@ types not listed here MUST set `detail` to `NULL`.
   validation failures.
 - `product_released`: `evidence` is the recorded `release_evidence` value,
   exactly `advisory`, `track_release`, `product_ga`, `codestream_ga`,
-  `shipped_build`, or `shipped_changelog`. Its context key is required for
-  that value and absent for
-  the others: `advisory_id`, the validated advisory identifier, for `advisory`,
-  and for `shipped_build`, where it names the advisory that published the build
-  that a repository of the Product ships; `release_request_number`, the
-  positive number of an IBS release request, for `track_release`, where it
-  delivered the fix, and for `product_ga`, where it released the build that the
-  Product's pool ships; `ga_project`, the IBS GA project whose source
-  contains the fix, for `codestream_ga`; and `repository`, the exact
-  `repo_name` of the Product repository whose shipped builds were read, for
-  `shipped_changelog`. `new_value` is the recorded `released_at` for
-  `advisory` and `track_release` and `NULL` for `product_ga`,
-  `codestream_ga`, `shipped_build`, and `shipped_changelog`.
-  `TicketAuditLog.log_event()` MUST reject an `evidence` value outside the six
-  values, a missing context key, a context key of another evidence, a
-  non-positive or non-integer `release_request_number`, an empty or non-string
-  `repository`, and a `new_value` that is `NULL` for `advisory` or
-  `track_release` or set for `product_ga`, `codestream_ga`, `shipped_build`,
-  or `shipped_changelog`, raising `ValueError`. An event recorded before `evidence` existed keeps its
+  `shipped_build`, or `shipped_changelog`. Its context key is required for that
+  value and absent for the others: `advisory_id`, the validated advisory
+  identifier, for `advisory`, and for `shipped_build`, where it names the
+  advisory that published the build that a repository of the Product ships;
+  `release_request_number`, the positive number of an IBS release request, for
+  `track_release`, where it delivered the fix, and for `product_ga`, where it
+  released the build that the Product's pool ships; `ga_project`, the IBS GA
+  project whose source contains the fix, for `codestream_ga`; and `repository`,
+  the exact `repo_name` of the Product repository whose shipped builds were
+  read, for `shipped_changelog`. `new_value` is the recorded `released_at` for
+  `advisory` and `track_release` and `NULL` for `product_ga`, `codestream_ga`,
+  `shipped_build`, and `shipped_changelog`. `TicketAuditLog.log_event()` MUST
+  reject an `evidence` value outside the six values, a missing context key, a
+  context key of another evidence, a non-positive or non-integer
+  `release_request_number`, an empty or non-string `repository`, and a
+  `new_value` that is `NULL` for `advisory` or `track_release` or set for
+  `product_ga`, `codestream_ga`, `shipped_build`, or `shipped_changelog`,
+  raising `ValueError`. An event recorded before `evidence` existed keeps its
   `advisory_id` without `evidence`; it records advisory evidence.
 - `priority_changed`: a direct override event (non-NULL `user_id`) requires
   `detail = {"override_action": ...}` with exactly `set` (no override to a
@@ -1001,12 +1000,10 @@ required event sequence or explicit no-event outcome. For audited mutations:
    `Product.display_name` at mutation time, never `Product.name`
 9. `product_released.new_value` equals the actual persisted `released_at`
    timestamp, including retroactive advisory and track release times, and is
-   `NULL` for Product GA, codestream GA, shipped build, and shipped
-   changelog evidence;
-   `detail.evidence` equals
-   the persisted `release_evidence` with exactly its context key, and
-   `log_event()` rejects each invalid combination listed in the
-   `product_released` note
+   `NULL` for Product GA, codestream GA, shipped build, and shipped changelog
+   evidence; `detail.evidence` equals the persisted `release_evidence` with
+   exactly its context key, and `log_event()` rejects each invalid combination
+   listed in the `product_released` note
 10. Authorized-user eligibility events distinguish `override_action` values `set`,
     `changed`, and `cleared`; automatic events omit that key
 11. Maintainer acquisition creates one `package_maintainer_added` event per new

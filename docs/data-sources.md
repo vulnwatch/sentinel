@@ -531,8 +531,9 @@ that a Product's GA pool ships, or the codestream's GA project.
   build results, and Product repository metadata. Product detection consumes
   bounded `repomd.xml` integrity metadata, gzip- or zstd-compressed
   `updateinfo` stable security advisories with exact CVE, issued-time, and
-  `src`/`nosrc` source-package fields, and the source RPM file names of the
-  `primary` documents of Product pool repositories, and, through the API,
+  `src`/`nosrc` source-package fields, the source RPM file names of the
+  `primary` documents of Product pool repositories, and, for Git tracks, the
+  changelogs of ranged, digest-verified package headers, and, through the API,
   project metadata, codestream source history, the accepted release requests of
   a package into a codestream, and the source RPMs of their release packages'
   builds, which also attribute an advisory to a codestream when a Product ships
@@ -557,7 +558,8 @@ that a Product's GA pool ships, or the codestream's GA project.
   is in `docs/features/integrations/ibs-integration.md` (Origins and
   Authentication). Anonymous Product repository downloads use the configurable
   HTTPS MirrorCache front door at `download.suse.de/ibs`. A repository artifact
-  may perform one validated same-path HTTP 302 redirect to `dist.suse.de`;
+  or package header may perform one validated same-path HTTP 302 redirect to
+  `dist.suse.de`;
   Sentinel never sends or forwards IBS API credentials on this path. The
   download, integrity, and document rules are in
   `docs/features/integrations/product-repository-downloads.md`. Key API

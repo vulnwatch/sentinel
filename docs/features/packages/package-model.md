@@ -707,7 +707,8 @@ that records `track_release`, `product_ga`, or `codestream_ga`:
 
 For a Product occurrence below a Git track, `detect_git_product_releases`
 reads only the published Product repositories. It evaluates advisories first,
-then shipped builds, then their changelogs:
+then shipped builds, then the changelogs of the builds that the repositories
+ship:
 
 - `advisory`: as above, without attribution to a codestream; `released_at` is
   its issued time, the time of the update's build, which precedes its
@@ -719,8 +720,9 @@ then shipped builds, then their changelogs:
   container base images, that publish no advisory of their own, and those
   that ship a package only through its flavors.
 - `shipped_changelog`: the changelog of every build of the package, or, when
-  the repository ships none, of its flavors, that a repository of the Product
-  ships names the Ticket CVE; `released_at` stays `NULL`. It covers the
+  the repository ships none, of its flavors, that the first `SUSE:Products:`
+  repository of the Product to ship any of them ships names the Ticket CVE;
+  `released_at` stays `NULL`. It covers the
   Products that shipped the fix at their first customer shipment, in builds
   that no advisory names.
 
@@ -1706,8 +1708,8 @@ affected package:
    updateinfo advisories, exact source-package matching, and track release,
    Product GA, and codestream GA evidence), and
    `docs/features/packages/git-product-release-detection.md` for the Products
-   of Git tracks (advisories and shipped builds of the published Product
-   repositories).
+   of Git tracks (advisories, shipped builds, and the changelogs of the
+   builds of the published Product repositories).
 
 The two levels are detected through different mechanisms and update
 different data:
@@ -1784,7 +1786,7 @@ The following concerns are workflow-specific (service layer only):
 |---------|-------------|-------------|
 | Track + product resolution | SMELT v2 `maintained` (same endpoint) | SMELT v2 `maintained` (same endpoint) |
 | Release detection (track) | IBS expanded source-state diff with a per-track checkpoint | Package changelog at the commit of the codestream branch |
-| Release detection (product) | updateinfo.xml advisories, track releases, Product pool builds, and GA projects | Advisories and shipped builds of the published Product repositories |
+| Release detection (product) | updateinfo.xml advisories, track releases, Product pool builds, and GA projects | Advisories, shipped builds, and build changelogs of the published Product repositories |
 | Real-time events | IBS RabbitMQ | Pull request events of `src.suse.de` on the same bus, for pull requests, delivery, and track release; Product release has none |
 | Submission tracking | SRs and RRs, IBS submission tracking | Package and codestream pull requests, in the same detector as track release |
 
@@ -2892,8 +2894,8 @@ maintained package name sync (`sync_smelt_packages`) is specified in
   `docs/features/packages/git-track-release-detection.md`.
 - `detect_git_product_releases`: periodic task (daily at 04:30 UTC) that
   records release evidence for the Product occurrences below Git tracks of
-  active Tickets, from validated advisories and shipped builds of the
-  published Product repositories. See
+  active Tickets, from validated advisories, shipped builds, and the
+  changelogs of the builds of the published Product repositories. See
   `docs/features/packages/git-product-release-detection.md`.
 - `evaluate_lifecycle_transitions`: periodic task (daily at 04:15 UTC) that
   reconciles lifecycle-derived eligibility and Ticket gate state from current

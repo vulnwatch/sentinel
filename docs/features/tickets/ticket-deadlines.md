@@ -734,19 +734,17 @@ Tests MUST cover:
    every member `not_applicable`; `null` later phases for CVE-less Tickets, and
    an observable `qa` for Git tracks, done with the release evidence of every
    actionable eligible Product and completing `submission` and `um` through
-   monotonicity;
-   applicability for `ANALYSIS`, `AFFECTED`, and `FIXED` with and without an
-   actionable eligible Product; `not_applicable` for `NOT_AFFECTED` and
-   `WONT_FIX`; each completion evidence, including every RR state (`new`,
+   monotonicity; applicability for `ANALYSIS`, `AFFECTED`, and `FIXED` with and
+   without an actionable eligible Product; `not_applicable` for `NOT_AFFECTED`
+   and `WONT_FIX`; each completion evidence, including every RR state (`new`,
    `review`, `accepted` versus `declined`, `revoked`, `superseded`, `deleted`),
    an uncorrelated RR, SR-only evidence, a Git track with a codestream pull
    request in every state and with only a package pull request, and `qa`
    completion for each `release_evidence` value, including `product_ga`,
    `codestream_ga`, `shipped_build`, and `shipped_changelog` with
-   `released_at = NULL`, in both the
-   SQL and pure paths;
-   monotonic completion including `triage` on an `ANALYSIS` track; the `due_at
-   < evaluation_instant` boundary (equal instant is `pending`).
+   `released_at = NULL`, in both the SQL and pure paths; monotonic completion
+   including `triage` on an `ANALYSIS` track; the `due_at < evaluation_instant`
+   boundary (equal instant is `pending`).
 6. Every `current_phase` outcome, including `null` reached before a pending
    phase and `done` for an all-`not_applicable` track.
 7. One evaluation instant per response: a response spanning the boundary uses

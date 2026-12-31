@@ -57,7 +57,7 @@ The detector records exactly one kind of evidence for an occurrence:
 |---|---|---|---|---|
 | A validated stable security advisory in a repository of the Product names the Ticket CVE and the package | `advisory` | Earliest matching advisory issued time | Advisory ID | [Advisory Evidence](#advisory-evidence) |
 | A repository of the Product ships a source RPM of the package, or of one of its flavors, that a stable advisory of the track's Products published no earlier than their first security advisory that names the Ticket CVE | `shipped_build` | `NULL` | ID of the advisory that published the shipped build | [Shipped Build Evidence](#shipped-build-evidence) |
-| The changelog of every build of the package, or, when the repository ships none, of its flavors, that a repository of the Product ships names the Ticket CVE | `shipped_changelog` | `NULL` | Name of the repository whose builds were read | [Shipped Changelog Evidence](#shipped-changelog-evidence) |
+| The changelog of every build of the package, or, when the repository ships none, of its flavors, that the first `SUSE:Products:` repository of the Product to ship any of them ships names the Ticket CVE | `shipped_changelog` | `NULL` | Name of the repository whose builds were read | [Shipped Changelog Evidence](#shipped-changelog-evidence) |
 
 The kinds are evaluated in the order of the table, and each one only after the
 previous one completed without evidence. An occurrence reaches the shipped
@@ -113,7 +113,7 @@ data type and these consumer rules:
 |---|---|---|
 | Metadata not found (HTTP 404 for `repomd.xml`) | Complete, no advisory | Complete, ships nothing |
 | No entry of the data type | Complete, no advisory | Failed, as an XML structure failure |
-| Complete | The validated advisories | The set of source RPM file names of the binary packages, the **shipped files** |
+| Complete | The validated advisories | The set of source RPM file names of the binary packages, the **shipped files**, with the header locations of their binary packages |
 | Failed | Failed, with its failure category | Failed, with its failure category |
 
 The detector decides no outcome from the artifact location alone: it reads
@@ -153,7 +153,7 @@ the occurrence remains without a match after every current one completed.
 |---|---|
 | Complete, without a matching advisory | Continue |
 | Complete, with a matching advisory | Record `advisory` and stop the traversal of this occurrence |
-| Failed | The occurrence fails for this invocation with the repository's failure category; neither a later repository nor the shipped build evidence may produce a mutation |
+| Failed | The occurrence fails for this invocation with the repository's failure category; neither a later repository nor a later kind of evidence may produce a mutation |
 
 In the first repository that matches, the occurrence records the earliest
 issued time among its matching advisories as `released_at`
@@ -303,9 +303,15 @@ For one occurrence below track `T`, of package `L`, Ticket CVE `X`, and Product
 - The **flavor names** of `L` are the `name` values, other than `L`, of the
   builds of every track advisory ([Track Advisories](#track-advisories)),
   whatever its `type` and issued time.
-- The **changelog builds** of a complete `primary` examination of a Product
-  repository of `P` are its shipped files that belong to `L`, or, when none
-  does, its shipped files that belong to a flavor name of `L`.
+- The **changelog repositories** of `P` are its Product repositories whose
+  name starts with `SUSE:Products:`, in the order of [Product
+  Repositories](#product-repositories), current associations first. A
+  `SUSE:Updates:` repository holds only the updates after a first shipment,
+  whose builds can all carry a fix that the first shipment lacked, so it never
+  decides this evidence.
+- The **changelog builds** of a complete `primary` examination of a changelog
+  repository are its shipped files that belong to `L`, or, when none does, its
+  shipped files that belong to a flavor name of `L`.
 - The changelog of a changelog build is read from the package header of one
   binary package that the `primary` lists with that source RPM file name and a
   header location (`../integrations/product-repository-downloads.md`, Primary
@@ -319,13 +325,12 @@ For one occurrence below track `T`, of package `L`, Ticket CVE `X`, and Product
 
 ### Changelog Decision
 
-1. Examine the `primary` of the Product repositories of `P` in the order of
-   [Product Repositories](#product-repositories), current associations first.
+1. Examine the `primary` of the changelog repositories of `P` in their order.
    The **deciding repository** is the first one whose examination completes
    with at least one changelog build. A failed examination before it fails the
    occurrence with that examination's failure category. When every
    examination completes without a changelog build, including for a Product
-   without a Product repository, the occurrence completes without evidence.
+   without a changelog repository, the occurrence completes without evidence.
 2. Examine the package headers of the changelog builds of the deciding
    repository in ascending code-point order of their file names, and stop at
    the first complete examination whose changelog does not name `X`: the
@@ -357,11 +362,12 @@ changelog names are kept.
 A negative costs one header examination per deciding repository and package
 when the first changelog build lacks the reference, as it does for a fix that
 is not yet published. A positive reads every changelog build once and leaves
-the scope. On 2026-12-31 the header of a binary package of the Products of Git
-tracks had a median of at most 790 KB per repository and at most 21.9 MB, of
-a kernel build. Reading every changelog build that the 2,504 fixed tracks of
-the verification needed on the 9 Products of `SUSE:SLFO:1.2` and
-`SUSE:SLFO:1.3` took 281 header requests and 375 MiB ([External Contract
+the scope. On 2026-12-31 a package header of these Products had a median of
+at most 790 KB per repository and at most 21.9 MB, of a kernel build
+(`../integrations/product-repository-downloads.md`, External Contract
+Verification Status). Reading every changelog build that the 2,504 fixed
+tracks of the verification needed on the 9 Products of `SUSE:SLFO:1.2` and
+`SUSE:SLFO:1.3` took 281 header examinations and 375 MiB ([External Contract
 Verification Status](#external-contract-verification-status)).
 
 ## Accepted Limitations
@@ -439,9 +445,10 @@ Verification Status](#external-contract-verification-status)).
   `gstreamer` packages with one version and release
   ([External Contract Verification Status](#external-contract-verification-status),
   Flavors).
-- **False evidence without an advisory.** Under the three limitations above,
-  `shipped_build`, and under Changelog references `shipped_changelog`, can be
-  recorded for a Product that does not hold the fix, and recorded evidence is
+- **False evidence without an advisory.** Under Removed fix, Package
+  topology, and Builds of one version and release, `shipped_build`, and under
+  Changelog references and Flavor names, `shipped_changelog`, can be recorded
+  for a Product that does not hold the fix, and recorded evidence is
   irreversible. It can resolve the Ticket automatically. An
   analyst who finds the fix missing returns the track to `AFFECTED`, which
   reopens the Ticket through its gates while the Product stays actionable and
@@ -493,9 +500,9 @@ The outcomes are not persisted or exposed by an API. Examinations are reused
 within one invocation by exact repository identity and data type, with the
 R1/R2 consistency fetches and one restart of the shared rules, and package
 header examinations by source RPM file name ([Changelog
-Decision](#changelog-decision)). No response
-body, parsed document, cursor, or no-match result is retained across
-invocations in PostgreSQL, Redis, or the local filesystem.
+Decision](#changelog-decision)). No response body, parsed document, cursor, or
+no-match result is retained across invocations in PostgreSQL, Redis, or the
+local filesystem.
 
 Selection retains the expected Ticket, package, track, and Product of each
 occurrence, its Ticket CVE and package name, and the sibling Products of its
@@ -519,11 +526,11 @@ stages:
 2. **Build stage.** The occurrences whose advisory evidence completed without a
    match are evaluated one Product at a time, in ascending code-point order of
    Product CPE, under the shipped build evidence and then the shipped changelog
-   evidence. The examinations of one Product, those of the `updateinfo` of
-   its sibling Products, of its own `primary`, and of the package headers of
-   its changelog builds, complete before the
-   transactions of its occurrences that established evidence, and those
-   transactions complete before the examinations of the next Product begin.
+   evidence. The examinations of one Product, those of the `updateinfo` of its
+   sibling Products, of its own `primary`, and of the package headers of its
+   changelog builds, complete before the transactions of its occurrences that
+   established evidence, and those transactions complete before the
+   examinations of the next Product begin.
 
 The outcomes of one Product therefore persist even when a later Product fails
 or the run ends at its time limit. Each occurrence that established evidence
@@ -580,16 +587,15 @@ An effective mutation emits exactly one system-attributed `product_released`
 event through `package_service`, with the evidence, its time when it has one,
 and its context: the advisory ID, or the repository name for
 `shipped_changelog` (`ticket-audit-log.md`). A no-match, a malformed or
-retracted advisory, a repository or package header failure, duplicate
-evidence, and
-an idempotent or concurrent no-op create no Ticket audit event and no durable
-state. Audit history is never used as current release state.
+retracted advisory, a repository or package header failure, duplicate evidence,
+and an idempotent or concurrent no-op create no Ticket audit event and no
+durable state. Audit history is never used as current release state.
 
 Operational logging is structured and bounded:
 
 | Event | Level | Frequency and fields |
 |---|---|---|
-| `git_product_release_repository_failed` | WARNING | Once per failed examination per invocation, and for package headers at most once per repository and reason category per invocation; `repository`, `data_type` (`updateinfo`, `primary`, or `package_header`), `affected_occurrence_count` (the selected occurrences of the current stage, and in the build stage of the current Product, whose evaluation needs the examination when it fails), `reason_category`, optional `http_status` |
+| `git_product_release_repository_failed` | WARNING | Once per failed examination per invocation; `repository` (for a package header, the repository whose `primary` located it when its examination failed), `data_type` (`updateinfo`, `primary`, or `package_header`), `affected_occurrence_count` (the selected occurrences of the current stage, and in the build stage of the current Product, whose evaluation needs the examination when it fails), `reason_category`, optional `http_status` |
 | `git_product_release_advisories_ignored` | WARNING | At most once per repository and reason category per invocation; `repository`, `reason_category`, `advisory_count` |
 | `git_product_release_occurrence_failed` | WARNING | At most once per selected failed occurrence per invocation; `ticket_package_product_id`, `ticket_id`, `fetcher_name`, `repository` (a failed repository, or `null` for a local failure), `reason_category` |
 | `git_product_release_occurrence_stale` | WARNING | At most once per selected occurrence per invocation whose local transaction found the Ticket non-operable or the selected scope changed; `ticket_package_product_id`, `ticket_id`, `reason_category` |
@@ -599,8 +605,8 @@ Operational logging is structured and bounded:
 failure category of a repository or package header examination
 (`../integrations/product-repository-downloads.md`, Examination Outcomes),
 malformed advisory, scope changed, Ticket not operable, and database or audit
-failure. Logs never include response bodies, XML text, changelog text,
-advisory titles or descriptions, unsafe source values, URLs containing configuration,
+failure. Logs never include response bodies, XML text, changelog text, advisory
+titles or descriptions, unsafe source values, URLs containing configuration,
 credentials, or personal identifiers. Advisory IDs are included only in the
 service-owned audit event after full validation.
 
@@ -611,7 +617,7 @@ service-owned audit event after full validation.
 | Fetcher name | `detect_git_product_releases` |
 | Class name | `DetectGitProductReleases` |
 | Base class | `BaseFetcher` |
-| Description | Reconcile unreleased active-Ticket Product occurrences below Git tracks against validated advisories, shipped builds, and the changelogs of shipped builds of the published Product repositories |
+| Description | Reconcile unreleased active-Ticket Product occurrences below Git tracks against validated advisories, shipped builds, and the changelogs of the builds that the published Product repositories ship |
 | Schedule | Daily at 04:30 UTC (`30 4 * * *`) |
 | Source | Anonymous IBS Product download infrastructure (`IBS_DOWNLOAD_BASE_URL`) |
 | Scope | Product occurrences without release evidence below Git tracks of active Tickets with a CVE; exclusion, eligibility, affectedness, delivery, EOL, and actionability do not narrow scope |
@@ -644,9 +650,8 @@ service-owned audit event after full validation.
 
 This state-based complete scan is also first-run, re-enable, and long-gap
 recovery. Advisories, builds, and changelogs that predate the Ticket remain
-discoverable,
-and an advisory keeps its original issued time. The detector has no backfill
-mode, cursor, temporal window, or persistent cache.
+discoverable, and an advisory keeps its original issued time. The detector has
+no backfill mode, cursor, temporal window, or persistent cache.
 
 A run that reaches its soft time limit is finalized as `failure` with the
 sanitized timeout message of `docs/features/platform/fetcher-infrastructure.md`
@@ -757,42 +762,43 @@ package headers, including zstd and `sha512`, and:
    Product below two Git tracks, each recording the same advisory.
 5. **Shipped build evidence**: a Product without `updateinfo` that ships the
    build of a track advisory issued after, at, and before the fix time; a
-   Product whose own advisories name the package but not the CVE; a
-   recommended advisory as the publisher of the build; the fix time from the
-   earliest of several siblings; an excluded or released sibling; no track
-   advisory naming the CVE, without a primary request; exact whole-name
+   Product whose own advisories name the package but not the CVE; a recommended
+   advisory as the publisher of the build; the fix time from the earliest of
+   several siblings; an excluded or released sibling; no track advisory naming
+   the CVE, without a primary request by this evaluation; exact whole-name
    comparison; the first matching `primary` in the examination order deciding,
    with the context advisory of its shipped builds and its tiebreak; a failed
    sibling or primary examination beside a match recording the evidence, and
    without a match failing the occurrence with the first failed examination in
-   the examination order; a match in one architecture only; flavors: a
-   Product that ships only a flavor build listed in a track advisory with the
-   version and release of its entry named after the package, and one listed
-   only in another sibling advisory with the issued time of a track advisory,
-   each with that advisory as context; a source entry with the version and
-   release of the package but in an advisory with another issued time, one
-   with the issued time but another version or release, and one of a track
-   advisory issued before the fix time, none of which qualifies; a failed
-   sibling examination that holds only the flavor advisory, failing the
-   occurrence without a match.
+   the examination order; a match in one architecture only; flavors: a Product
+   that ships only a flavor build listed in a track advisory with the version
+   and release of its entry named after the package, and one listed only in
+   another sibling advisory with the issued time of a track advisory, each with
+   that advisory as context; a source entry with the version and release of the
+   package but in an advisory with another issued time, one with the issued
+   time but another version or release, and one of a track advisory issued
+   before the fix time, none of which qualifies; a failed sibling examination
+   that holds only the flavor advisory, failing the occurrence without a match.
 6. **Shipped changelog evidence**: a Product without `updateinfo` and one
    without any advisory naming the CVE whose every build names it, recording
    `shipped_changelog` with the deciding repository as context; one build
-   without it among several, completing without evidence after reading no
-   later header; a build that a CVE ID with a further digit names; a file name
-   that only shares the package name as a prefix; a Product that ships only
-   flavor builds, deciding by them, and one that ships the package and a flavor,
+   without it among several, completing without evidence after reading no later
+   header; a build that a CVE ID with a further digit names; a file name that
+   only shares the package name as a prefix; a Product that ships only flavor
+   builds, deciding by them, and one that ships the package and a flavor,
    deciding by the package's builds only; flavor names from a track advisory of
    any type and issued time, and no flavor name without a track advisory; the
    first repository with changelog builds deciding, a later repository with
    other builds not compared, a repository without changelog builds skipped, a
    failed `primary` before the deciding repository failing the occurrence, and
-   a Product without a repository; a failed header beside a negative
-   completing without evidence, and beside positives only failing the
-   occurrence; the header package with the smallest range end; one header
-   examination per source RPM file name per invocation, shared by several
-   occurrences, Products, and repositories; a header without `CHANGELOGTEXT`
-   as a changelog that names nothing.
+   a Product without a repository; a failed header beside a negative completing
+   without evidence, and beside positives only failing the occurrence; the
+   header package with the smallest range end, a build without a header
+   location as an RPM header failure, and one over the package header limit as
+   a resource-limit failure; a `SUSE:Updates:` repository that never decides;
+   one header examination per source RPM file name per invocation, shared by
+   several occurrences, Products, and repositories; a header without
+   `CHANGELOGTEXT` as a changelog that names nothing.
 7. **Evidence order**: no shipped build evaluation after an advisory match or
    an incomplete advisory evaluation, and no shipped changelog evaluation after
    a shipped build match or an incomplete shipped build evaluation.
@@ -805,23 +811,24 @@ package headers, including zstd and `sha512`, and:
    ambiguity as a whole-invocation failure; post-commit convergence
    publication with broker-operational absorption.
 9. **Fetcher**: exact metrics and run statuses, the empty run, the soft time
-   limit, a failed enumeration, the request delay before every repository
-   or package header request after the first in a run, including a redirect
-   and the requests of a consistency restart, the class value in a catch-up, no wait for a zero
-   delay, and no wait while a Ticket lock is held.
+   limit, a failed enumeration, the request delay before every repository or
+   package header request after the first in a run, including a redirect and
+   the requests of a consistency restart, the class value in a catch-up, no
+   wait for a zero delay, and no wait while a Ticket lock is held.
 10. **Catch-up**: Ticket convergence dispatching it, no dispatch on package
     addition, silent return for a missing, inactive, or CVE-less Ticket and for
     no occurrence, partial success, and the all-failed `FetcherError`.
 11. **Observability**: every structured log event and its frequency, bounded
     reason categories, sanitized public errors, no changelog text in a log,
-    the bounded logging of failed package headers, exactly one service-owned
+    one log of a failed package header reused by several Products, exactly
+    one service-owned
     audit event per recorded evidence, and none for every non-mutating
     outcome.
 
 Contract tests use sanitized fixtures of the `repomd.xml`, `updateinfo`, and
 `primary` documents and of package headers of Product repositories of Git
-tracks, captured from a live verification. Hostile documents and failure shapes that no live fixture
-represents use synthetic fixtures.
+tracks, captured from a live verification. Hostile documents and failure shapes
+that no live fixture represents use synthetic fixtures.
 
 ## External Contract Verification Status
 
@@ -904,13 +911,13 @@ Product catalog and read-only toward every external source, covered at least
 one released CVE in each of the 11 Git codestreams whose packages carry CVE
 fixes; the other 10 hold only release packages, and none of their sampled
 changelogs names a CVE. Every Product occurrence below a fixed track received
-`advisory` or `shipped_build` evidence, except Products that shipped the fix
-at their first customer shipment and Products without an advisory of the fix,
+`advisory` or `shipped_build` evidence, except Products that shipped the fix at
+their first customer shipment and Products without an advisory of the fix,
 whose changelogs that run did not yet read, and the Products that ship the
-kernel only through its flavors, whose builds that run did not yet count. One more Product had not yet
-published the fix. An update of several packages recorded `advisory` evidence
-for a package whose own changelog does not name the CVE (Updates of several
-packages). A second run recorded nothing.
+kernel only through its flavors, whose builds that run did not yet count. One
+more Product had not yet published the fix. An update of several packages
+recorded `advisory` evidence for a package whose own changelog does not name
+the CVE (Updates of several packages). A second run recorded nothing.
 
 A repeated end-to-end run of the kernel case on 2026-12-30, with the flavor
 builds, recorded `shipped_build` for SUSE Linux Enterprise High Availability
@@ -922,22 +929,17 @@ A further sanitized read-only verification on 2026-12-31 covered the
 changelog evidence, over the 73 `SUSE:Products:` repositories of the 25
 Products of that end-to-end run, every architecture included:
 
-- **Headers.** Every one of the 280,731 binary packages of their `primary`
-  documents had a header range, a location of safe segments, and a source RPM
-  file name that belongs to exactly one name. Of 365 package headers, four
-  random ones and the largest of each repository, each answered as
+- **Headers.** The header locations and package headers are recorded in
   `../integrations/product-repository-downloads.md` (External Contract
-  Verification Status) records and matched its `primary` entry and its
-  SHA-256 header digest; 12 had no `CHANGELOGTEXT`. The largest header range
-  was 21.9 MB, of a kernel build of SUSE Linux Enterprise Server 16.1, with
-  33,863 changelog entries.
+  Verification Status). The source RPM file name of every one of the 280,731
+  binary packages belongs to exactly one name.
 - **Example of the work item.** CVE-2024-38474 of `apache2`, which no advisory
   of SUSE Linux Enterprise 16 names, is named by the changelog of all 8 builds
   of SUSE Linux Enterprise Server 16.0, from the build of its first shipment
   `apache2-2.4.63-160000.2.2`, of all 3 builds of 16.1, and of the only build
   that SUSE Linux Enterprise Base Container Images 16.0 and 16.1 each ship.
   The build of the first shipment of the kernel of SUSE Linux Enterprise Server
-  16.1 names 6,595 CVEs that no advisory of 16.1 names.
+  16.1 names 6,595 CVEs that no kernel advisory of 16.1 names.
 - **Effect.** Over the 1,182 tracks of `SUSE:SLFO:1.2` and the 1,322 of
   `SUSE:SLFO:1.3` that were `FIXED` on a deployment with real Tickets, the rule
   applied after the advisory and shipped build evidence, with every Product of

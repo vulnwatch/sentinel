@@ -1667,14 +1667,13 @@ that CHECK in an Alembic migration.
 | product_ga | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | NULL |
 | codestream_ga | The track's GA project contains the Ticket CVE, the Product received no build of the package without it, and the Product has no pool build of the track | NULL |
 | shipped_build | Below a Git track: a repository of the Product ships a source RPM of the package, or of one of its flavors, that a stable advisory of the track's Products published no earlier than their first security advisory that names the Ticket CVE | NULL |
-| shipped_changelog | Below a Git track: the changelog of every build of the package, or, when the repository ships none, of its flavors, that a repository of the Product ships names the Ticket CVE | NULL |
+| shipped_changelog | Below a Git track: the changelog of every build of the package, or, when the repository ships none, of its flavors, that the first `SUSE:Products:` repository of the Product to ship any of them ships names the Ticket CVE | NULL |
 
 `advisory`, `track_release`, `product_ga`, and `codestream_ga` are recorded
 below IBS tracks, and `advisory`, `shipped_build`, and `shipped_changelog`
-below Git tracks. See
-`docs/features/packages/ibs-product-release-detection.md` and
-`docs/features/packages/git-product-release-detection.md` (Release Evidence)
-for the complete rules.
+below Git tracks. See `docs/features/packages/ibs-product-release-detection.md`
+and `docs/features/packages/git-product-release-detection.md` (Release
+Evidence) for the complete rules.
 
 #### WorkflowType Enum
 

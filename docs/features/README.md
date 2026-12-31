@@ -31,7 +31,7 @@ Index of all feature specification domains.
 ### Integrations
 
 - [ibs-integration.md](integrations/ibs-integration.md) — IBS REST source and request evidence plus anonymous Product repository downloads
-- [product-repository-downloads.md](integrations/product-repository-downloads.md) — Anonymous downloads of published Product RPM repositories: origin, redirect, integrity, resource and XML safety, `updateinfo` and `primary` documents
+- [product-repository-downloads.md](integrations/product-repository-downloads.md) — Anonymous downloads of published Product RPM repositories: origin, redirect, integrity, resource and XML safety, `updateinfo` and `primary` documents, and package headers
 - [ibs-rabbitmq-integration.md](integrations/ibs-rabbitmq-integration.md) — Standalone IBS RabbitMQ wake-up consumer, heartbeat, and status API
 - [bugzilla-needinfo-count.md](integrations/bugzilla-needinfo-count.md) — Count of open SUSE Bugzilla needinfo requests to the security team (`GET /api/v1/bugzilla/needinfo-count`)
 

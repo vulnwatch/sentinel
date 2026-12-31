@@ -234,8 +234,9 @@ The loader also stands in for the external sources and system processes of a
 real installation. Where a specification names a source or process as the
 origin of a fact or event — SMELT for package trees, maintainers, and the names
 of maintained packages, an advisory in `updateinfo.xml`, an IBS track release,
-a release build that a Product's pool ships, a codestream GA project, or a
-build that a Product's repositories ship for a Product release, a fetcher for
+a release build that a Product's pool ships, a codestream GA project, a
+build that a Product's repositories ship, or the changelogs of those builds
+for a Product release, a fetcher for
 an external identifier, the CVE Program CNA list for the name, types, and scope
 of a CNA, IBS for request evidence, or `src.suse.de` for pull requests — a
 dataset backend holds the same fact or event with fictional data from the
@@ -857,13 +858,13 @@ The resulting states follow the gates of `docs/features/tickets/tickets.md`:
 - `SNTL-22` and `SNTL-32` have no resolved severity, so each is in `Analysis`
   when `bwilson` marks it as a duplicate. `SNTL-32` keeps its repointed
   target `SNTL-21`.
-- `SNTL-26` is `Analyzed` and not `Resolved` through its `AFFECTED` IBS
-  track, while its `FIXED` Git tracks are resolution-complete: the eligible
-  Products `Micro 6.2` and `Server 16.0` of `fictional-libidn` are released
-  through an advisory and a shipped build, and `Server 16.0` of
-  `fictional-libunistring` through the changelogs of its builds. Those tracks
-  are `FIXED` before the SUSE assessment, while the Ticket is in `Analysis`, so its
-  `ANALYSIS` state never moves an `Analyzed` Ticket back.
+- `SNTL-26` is `Analyzed` and not `Resolved` through its `AFFECTED` IBS track,
+  while its `FIXED` Git tracks are resolution-complete: the eligible Products
+  `Micro 6.2` and `Server 16.0` of `fictional-libidn` are released through an
+  advisory and a shipped build, and `Server 16.0` of `fictional-libunistring`
+  through the changelogs of its builds. Those tracks are `FIXED` before the
+  SUSE assessment, while the Ticket is in `Analysis`, so its `ANALYSIS` state
+  never moves an `Analyzed` Ticket back.
 - `SNTL-29` and `SNTL-31` stay in `Analysis` without a package. The rejection
   of `CVE-2099-0027` does not ignore `SNTL-31`, which is no longer `New`.
 - `SNTL-30` is `Analyzed`: a Ticket without a CVE needs no SUSE assessment, and
@@ -1212,8 +1213,9 @@ It holds the complete set of pull requests of the track in the listed state:
 
 `SNTL-26` shows a codestream pull request that another one replaced. Its last
 observation proves the fix, but `jdoe` has already set the track to `FIXED`, so
-the affectedness does not change. The Ticket stays `Analyzed` although its Git
-track is `FIXED` and `RELEASED` and its Products are released (Tickets): its
+the affectedness does not change. The Ticket stays `Analyzed` although its
+`fictional-libidn` Git track is `FIXED` and `RELEASED` and its Products are
+released (Tickets): its
 `AFFECTED` IBS track is not resolution-complete.
 
 ### References

@@ -466,9 +466,8 @@ fix reached the product (`ibs-product-release-detection.md` and
 - The evidence arguments are coherent as the parameter table states:
   `released_at` is aware for `advisory` and `track_release` and `None` for
   `product_ga`, `codestream_ga`, `shipped_build`, and `shipped_changelog`, and
-  exactly the context
-  argument of the evidence is set. Otherwise raise `ValueError` before any
-  database operation
+  exactly the context argument of the evidence is set. Otherwise raise
+  `ValueError` before any database operation
 - Parent ticket must be operable (`ensure_ticket_operable`) — release
   detection does NOT apply to non-operable tickets (Ignored or
   Duplicated)
@@ -490,12 +489,12 @@ fix reached the product (`ibs-product-release-detection.md` and
    confirmation is irreversible; see below)
 5. Set `TicketPackageProduct.release_evidence` to `evidence` and
    `released_at` to the provided value
-6. Create `TicketAuditEvent` (`product_released`, `user_id = NULL`)
-   with `new_value` equal to the `released_at` timestamp in UTC ISO 8601
-   format, or `NULL` for `product_ga`, `codestream_ga`, `shipped_build`, and
-   `shipped_changelog`, and with the
-   event-time Product subject, `evidence`, and the context argument of the
-   evidence in `detail`, as defined in `ticket-audit-log.md`
+6. Create `TicketAuditEvent` (`product_released`, `user_id = NULL`) with
+   `new_value` equal to the `released_at` timestamp in UTC ISO 8601 format, or
+   `NULL` for `product_ga`, `codestream_ga`, `shipped_build`, and
+   `shipped_changelog`, and with the event-time Product subject, `evidence`,
+   and the context argument of the evidence in `detail`, as defined in
+   `ticket-audit-log.md`
 7. Call `reconcile_ticket_status()`
 8. Flush and return `changed` with the updated product
 

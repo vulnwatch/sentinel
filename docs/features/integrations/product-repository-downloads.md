@@ -265,9 +265,6 @@ or fetcher settings:
 | Compression ratio of an artifact | 100:1 |
 | Zstandard window size | 128 MiB |
 | Package header (header range end) | 64 MiB |
-| Signature header data store | 64 KiB |
-| Signature header index entries | 1,000 |
-| Main header index entries | 10,000 |
 
 For either response of an examination, `repomd.xml` or the artifact, one
 non-negative decimal `Content-Length` is accepted when present. Duplicate,
@@ -309,11 +306,12 @@ parser can buffer a whole unfinished token, whose size only the open-size
 limit bounds.
 
 A package header is held whole in memory, because its digest covers the
-complete main header. The largest header range measured on 2026-12-31 ended at
-21,881,173 bytes, of a kernel build whose changelog grows with each update; the
-package header limit exceeds it about threefold. The largest signature header
-data store measured had 5,348 bytes, and the largest main header 89 index
-entries.
+complete main header. A header range end above the package header limit fails
+the header examination as a resource-limit failure before the request. The
+largest header range measured on 2026-12-31 ended at 21,881,173 bytes, of a
+kernel build whose changelog grows with each update; the limit exceeds it
+about threefold. A header that outgrows it fails every examination, which each
+run logs, until the limit changes.
 
 ## Snapshot Consistency
 
@@ -456,23 +454,18 @@ because a skipped entry could hide a package that the repository ships. A
 complete examination yields the set of source RPM file names of the binary
 packages of the repository.
 
-A binary package entry has a **header location** when all of these hold:
+A binary package entry has a **header location** when both of these hold:
 
 - it has exactly one `location` child in `common` whose `href` passes
-  [Package location](#package-location);
-- it has exactly one `size` child in `common` whose `package` attribute is a
-  canonical unsigned decimal integer, the **package size**;
+  [Package location](#package-location); and
 - its `format` has exactly one `header-range` child in the namespace
   `http://linux.duke.edu/metadata/rpm` whose `start` and `end` attributes are
-  canonical unsigned decimal integers with
-  `112 ≤ start < end ≤ package size` and `end` within the package header limit
-  ([Resource and XML Safety](#resource-and-xml-safety)); and
-- its `name` child in `common` and the `ver` and `rel` attributes of its
-  `version` child in `common` are non-empty.
+  canonical unsigned decimal integers with `112 ≤ start < end`.
 
 These fields are consumed only by a consumer that reads package headers, and
-only for the entries whose header it reads. An entry without a header location
-does not fail the examination; its package header cannot be read.
+only for the entries of the builds whose header it reads. An entry without a
+header location does not fail the examination; its package header cannot be
+read.
 
 ## Package Header
 
@@ -490,8 +483,9 @@ Redirect Contract](#http-and-redirect-contract) permits.
 - The status is exactly 206. Any other status, also 200, fails the examination
   as an HTTP status failure before the body is read.
 - Exactly one `Content-Range` header has the exact form
-  `bytes 0-{end − 1}/{package size}`; a missing, duplicate, or different one is
-  a size failure.
+  `bytes 0-{end − 1}/{total}`, where `total` is a canonical unsigned decimal
+  integer of at least `end`; a missing, duplicate, or different one is a size
+  failure.
 - The media type and content coding follow [HTTP and Redirect
   Contract](#http-and-redirect-contract). A `Content-Length`, when present,
   follows [Resource and XML Safety](#resource-and-xml-safety) and equals `end`.
@@ -507,20 +501,17 @@ Redirect Contract](#http-and-redirect-contract) permits.
    header range start. Each header is the bytes `8e ad e8 01`, four ignored
    bytes, a 4-byte index entry count `n`, a 4-byte data store size `d`, `n`
    index entries of 16 bytes, each a 4-byte tag, type, offset, and count, and
-   a data store of `d` bytes. The main header ends at the end of its data
-   store, which equals the header range end. The index entry counts and the
-   signature data store size are within the limits of [Resource and XML
-   Safety](#resource-and-xml-safety).
-3. Every index entry has a type from 0 to 9 and an offset below `d`. A
-   consumed tag has at most one index entry, with the type and count of the
-   table below. A string is the bytes from its offset up to the next zero
-   byte, which lies within the data store; a string array of count `c` is `c`
-   such strings that follow each other.
+   a data store of `d` bytes. Each header lies within the received bytes, and
+   the main header ends at the end of its data store, which equals the header
+   range end.
+3. A consumed tag has at most one index entry, with an offset below `d` and the
+   type and count of the table below. A string is the bytes from its offset up
+   to the next zero byte, which lies within the data store; a string array of
+   count `c` is `c` such strings that follow each other.
 
 | Header | Tag | Type | Count | Rule |
 |---|---|---|---|---|
 | Signature | 273, SHA-256 header digest | 6, string | 1 | Required. 64 lowercase hexadecimal characters equal to the SHA-256 of the main header bytes, from its first byte to the end of its data store; a missing or different digest is a checksum failure |
-| Main | 1000 `NAME`, 1001 `VERSION`, 1002 `RELEASE`, 1022 `ARCH` | 6, string | 1 | Required. Equal byte for byte to the `name`, `version/@ver`, `version/@rel`, and `arch` of the entry |
 | Main | 1044 `SOURCERPM` | 6, string | 1 | Required. Equal byte for byte to the source RPM file name of the entry |
 | Main | 1082 `CHANGELOGTEXT` | 8, string array | At least 1 | Optional. Each string is one changelog entry, decoded as UTF-8 with replacement characters. Without the tag, the changelog has no entry |
 
@@ -576,20 +567,23 @@ Implementation tests of the readers must cover:
 - the package header: the exact `Range` request and its repetition after the
   redirect, credential absence, HTTP 200 and other statuses, a missing or
   different `Content-Range`, `Content-Length`, and body length, each accepted
-  media type and another one, a declared content coding, the lead magic and
-  major version, both header magics, each index and data store limit, a main
-  header start or end that differs from the header range, an index entry type
-  or offset out of range, an unterminated string, a duplicate consumed tag, a
-  consumed tag of another type or count, a missing or different SHA-256
-  digest, each mismatched identity tag, a missing `CHANGELOGTEXT`, and an
-  entry that is not valid UTF-8, each with its failure category.
+  media type and another one, a declared content coding, a header range end
+  over the limit, the lead magic and major version, both header magics, a
+  header that extends beyond the received bytes, a main header start or end
+  that differs from the header range, a consumed tag whose offset is out of
+  range, an unterminated string, a duplicate consumed tag, a consumed tag of
+  another type or count, a missing or different SHA-256 digest, and a
+  different `SOURCERPM`, each with its failure category; and a missing
+  `CHANGELOGTEXT` and an entry that is not valid UTF-8, each as a complete
+  examination.
 
 Contract tests use sanitized representative fixtures of `repomd.xml`,
-updateinfo, and primary documents and of package headers captured from a live verification (External
-Contract Verification Status). Hostile malformed upstream payloads, and any
-specified failure shape that no live fixture represents, are exercised through
-synthetic fixtures. A consumer's own specification defines the tests of its
-repository selection and of the meaning of results.
+updateinfo, and primary documents and of package headers captured from a live
+verification (External Contract Verification Status). Hostile malformed
+upstream payloads, and any specified failure shape that no live fixture
+represents, are exercised through synthetic fixtures. A consumer's own
+specification defines the tests of its repository selection and of the meaning
+of results.
 
 ## External Contract Verification Status
 
@@ -697,12 +691,12 @@ Sanitized read-only verification on 2026-12-31 of package headers examined the
 SUSE Linux Micro 6, and SUSE Multi-Linux Manager 5.1 and later, every
 architecture included:
 
-- **Header locations.** Every one of their 280,731 binary package entries had
-  a header location. Every location segment matched the package location
-  rule, and every header range started at byte 4,504 or 5,608. The largest
-  range end was 21,881,173 bytes, of a kernel package of SUSE Linux Enterprise
-  Server 16.1 for s390x; the median range end of a repository was at most
-  789,673 bytes.
+- **Header locations.** Every one of their 280,731 binary package entries had a
+  header location and a `size` at least as large as its header range end. Every
+  location segment matched the package location rule, and every header range
+  started at byte 4,504 or 5,608. The largest range end was 21,881,173 bytes,
+  of a kernel package of SUSE Linux Enterprise Server 16.1 for s390x; the
+  median range end of a repository was at most 789,673 bytes.
 - **Responses.** Of 365 ranged requests, four random packages and the largest
   one of each repository, 260 answered one same-path 302 to `dist.suse.de` as
   `application/x-rpm`, followed by HTTP 206 as `application/x-rpm`, and 105
@@ -717,9 +711,11 @@ architecture included:
   matched in every one, and `NAME`, `VERSION`, `RELEASE`, `ARCH`, and
   `SOURCERPM` equalled the entry. `NAME` and `SOURCERPM` were strings and
   `CHANGELOGTEXT` a string array of up to 33,863 entries; 12 headers had no
-  `CHANGELOGTEXT`. A further 281 headers read during the verification of
-  `docs/features/packages/git-product-release-detection.md` all answered HTTP
-  206 and matched their digest and source RPM file name.
+  `CHANGELOGTEXT`. In 25 further headers of SUSE Linux Micro 6.1, the SHA-256
+  digest was a string of count 1, `SOURCERPM` a string of count 1, and no
+  index entry had a type above 9. A further 281 headers read during the
+  verification of `docs/features/packages/git-product-release-detection.md`
+  all answered HTTP 206 and matched their digest and source RPM file name.
 
 No hostile upstream document was observed. Hostile documents are defined
 failure shapes, not claims about current repository policy. A change to a
