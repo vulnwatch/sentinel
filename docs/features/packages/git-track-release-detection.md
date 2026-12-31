@@ -956,7 +956,9 @@ Tests MUST cover:
     codestream for several candidates, and a failed lookup; no request to
     `src.suse.de` before the reconciliation and none for an empty selection;
     settled tracks, IBS tracks, and tracks of inactive or CVE-less Tickets not
-    selected; no request delay, no fetcher name, and the HTTP 401 policy; a
+    selected; a body that names more repositories than the database driver
+    binds as parameters of one statement, still selecting by condition 3;
+    no request delay, no fetcher name, and the HTTP 401 policy; a
     duplicate and an out-of-order event as idempotent observations; and an
     event whose payload state contradicts the current state, which decides.
 

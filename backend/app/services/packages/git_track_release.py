@@ -55,7 +55,8 @@ from typing import Final, Literal
 import httpx
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import and_, exists, false, func, or_, select
+from sqlalchemy import String, and_, any_, exists, false, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
@@ -1408,7 +1409,14 @@ async def select_pull_request_event_tracks(
     )
     by_package = _package_repository_name() == repository.name.lower()
     named_names = sorted({item.name.lower() for item in named})
-    by_named = _package_repository_name().in_(named_names) if named_names else false()
+    # One `varchar[]` parameter, not one per name: a body may name any
+    # number of repositories, and the driver binds at most 32,767
+    # parameters per statement.
+    by_named = (
+        _package_repository_name() == any_(literal(named_names, ARRAY(String())))
+        if named_names
+        else false()
+    )
     async with factory() as db:
         rows = (
             await db.execute(
