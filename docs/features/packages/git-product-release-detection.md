@@ -10,7 +10,8 @@ evidence ([Release Evidence](#release-evidence)): a validated stable security
 advisory in a repository of the Product; a build of the package, or of one of
 its flavors, that a repository of the Product ships and that an advisory of the
 track's Products published no earlier than the first advisory of the fix; and
-the changelogs of the builds that a repository of the Product ships, when every
+the changelogs of the builds of the package, or of its flavors, that the first
+`SUSE:Products:` repository of the Product to ship any of them ships, when every
 one of them names the fix.
 
 A Git track becomes `RELEASED` when its codestream pull request merges
