@@ -903,7 +903,7 @@ the root Ticket convergence wrapper after the complete roster is attempted.
 | `detect_ibs_product_releases` | Product occurrences below IBS tracks in active tickets | **Custom override** | Check current `updateinfo.xml` data, Product pool `primary.xml` data, and IBS track release, Product GA, and codestream GA evidence, including advisories and releases that predate Ticket convergence |
 | `sync_ibs_requests` | IBS tracks in active tickets | **Custom override** | Apply the same complete per-track request, correlation, provenance, and delivery reconciliation as periodic execution |
 | `detect_git_track_releases` | Git tracks in active tickets | **Custom override** | Apply the same per-track reconciliation of pull requests, delivery, and fix as periodic execution |
-| `detect_git_product_releases` | Product occurrences below Git tracks in active tickets | **Custom override** | Check the current advisories, shipped builds, and changelogs of shipped builds of the Product repositories, including those that predate Ticket convergence |
+| `detect_git_product_releases` | Product occurrences below Git tracks in active tickets | **Custom override** | Check the current advisories, shipped builds, and the changelogs of the builds that the Product repositories ship, including those that predate Ticket convergence |
 | `evaluate_lifecycle_transitions` | Product eligibility and gate-zone Ticket lifecycle reconciliation | **Custom override** | Verify lifecycle-aware current state after manual-zone eligibility convergence or an ordinary `Resolved` regression; EOL actionability itself is derived |
 
 `sync_ibs_requests.catch_up()` has no reduced catch-up algorithm: it

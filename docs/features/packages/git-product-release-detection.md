@@ -791,13 +791,13 @@ package headers, including zstd and `sha512`, and:
    first repository with changelog builds deciding, a later repository with
    other builds not compared, a repository without changelog builds skipped, a
    failed `primary` before the deciding repository failing the occurrence, and
-   a Product without a repository; a failed header beside a negative completing
-   without evidence, and beside positives only failing the occurrence; the
-   header package with the smallest range end, a build without a header
-   location as an RPM header failure, and one over the package header limit as
-   a resource-limit failure; a `SUSE:Updates:` repository that never decides;
-   one header examination per source RPM file name per invocation, shared by
-   several occurrences, Products, and repositories; a header without
+   a Product without a changelog repository; a failed header beside a negative
+   completing without evidence, and beside positives only failing the
+   occurrence; the header package with the smallest range end, a build without
+   a header location as an RPM header failure, and one over the package header
+   limit as a resource-limit failure; a `SUSE:Updates:` repository that never
+   decides; one header examination per source RPM file name per invocation,
+   shared by several occurrences, Products, and repositories; a header without
    `CHANGELOGTEXT` as a changelog that names nothing.
 7. **Evidence order**: no shipped build evaluation after an advisory match or
    an incomplete advisory evaluation, and no shipped changelog evaluation after

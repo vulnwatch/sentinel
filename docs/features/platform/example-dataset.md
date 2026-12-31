@@ -452,7 +452,7 @@ last run (CVEs). Every fetcher is disabled after the load.
 
 | CPE | Name | Version | Display name | Repository | Lifecycle dates | Phase | CVSS threshold |
 |---|---|---|---|---|---|---|---|
-| `cpe:/o:example:fles:16.0` | `FLES` | `16.0` | Fictional Linux Enterprise Server 16.0 | `SUSE:Updates:FLES:16.0:x86_64` | FCS `D − 365`, GS end `D + 1825` | `general_support` | none |
+| `cpe:/o:example:fles:16.0` | `FLES` | `16.0` | Fictional Linux Enterprise Server 16.0 | `SUSE:Updates:FLES:16.0:x86_64`, `SUSE:Products:FLES:16.0:x86_64` | FCS `D − 365`, GS end `D + 1825` | `general_support` | none |
 | `cpe:/o:example:fles:15:sp7` | `FLES` | `15-SP7` | Fictional Linux Enterprise Server 15 SP7 | `SUSE:Updates:FLES:15-SP7:x86_64` | FCS `D − 730`, GS end `D + 365` | `general_support` | none |
 | `cpe:/o:example:fles-ltss:15:sp5` | `FLES-LTSS` | `15-SP5` | Fictional Linux Enterprise Server LTSS 15 SP5 | `SUSE:Updates:FLES-LTSS:15-SP5:x86_64` | FCS `D − 1460`, GS end `D − 365`, ES end `D + 730` | `extended_support` | `7.0` |
 | `cpe:/o:example:fles-ltss:15:sp4` | `FLES-LTSS` | `15-SP4` | Fictional Linux Enterprise Server LTSS 15 SP4 | `SUSE:Updates:FLES-LTSS:15-SP4:x86_64` | FCS `D − 1825`, GS end `D − 730`, ES end `D − 30`, RS end `D + 365` | `reactive_support` | none |
@@ -467,11 +467,15 @@ Support, and RS the Reactive Support of
 Operations of the `Product catalog` step, each a system operation that stands
 for its synchronization fetcher:
 
-1. Product publication of the seven Products, each with the repositories
-   above, as one snapshot at `T`. `SUSE:Products:FLES:17.0:x86_64` is the pool
+1. Product publication of the seven Products, each with the repositories above,
+   as one snapshot at `T`. `SUSE:Products:FLES:17.0:x86_64` is the pool
    repository of `Server 17.0`, which holds its upcoming first customer
    shipment (`docs/features/packages/ibs-product-release-detection.md`, Product
-   GA Evidence and its Pool contents limitation).
+   GA Evidence and its Pool contents limitation), and
+   `SUSE:Products:FLES:16.0:x86_64` the Product repository of `Server 16.0`
+   whose builds Git Product release detection reads
+   (`docs/features/packages/git-product-release-detection.md`, Changelog
+   Builds).
 2. Lifecycle publication of the dates above for the six Products that have
    them.
 3. Threshold publication of the one threshold above.
@@ -794,7 +798,7 @@ named user is a system operation (Attribution).
 | `SNTL-21` | `bwilson` changes the title of the Ticket to `Fictional heap overflow in fictional-lz4` |
 | `SNTL-22` | `bwilson` adds `fictional-lz4`. `bwilson` marks `SNTL-32` as a duplicate of `SNTL-22`, then marks `SNTL-22` as a duplicate of `SNTL-21`, which repoints `SNTL-32` to `SNTL-21` with a system `duplicate_target_changed` event (`docs/features/tickets/ticket-service.md`, mark_as_duplicate). `bwilson` then sets the description of the `Duplicated` Ticket to `Reported a second time by a fictional partner; tracked in SNTL-21.` |
 | `SNTL-25` | `asmith` ignores the Ticket with the reason `other` |
-| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn` and `fictional-libunistring`, and `jdoe` sets each of their tracks to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order. Product release detection records the three kinds of Git evidence (`docs/features/packages/git-product-release-detection.md`, Release Evidence): on the `fictional-libidn` track, `Micro 6.2` with the advisory `SUSE-FLES-Micro-6.2-1` at `T − 22d`, and `Server 16.0` with the shipped build of the same advisory, which `Server 16.0` names in no advisory of its own, without a time; on the `fictional-libunistring` track, `Server 16.0` with the changelogs of the builds that its repository `SUSE:Updates:FLES:16.0:x86_64` ships, without a time |
+| `SNTL-26` | `bwilson` adds `fictional-glibc` and sets its track to `AFFECTED`. `bwilson` adds `fictional-libidn` and `fictional-libunistring`, and `jdoe` sets each of their tracks to `FIXED` (`admin_ticket_ops`). `bwilson` adds the SUSE assessment. The IBS observations and then the Git observations of `SNTL-26` are applied in order. Product release detection records the three kinds of Git evidence (`docs/features/packages/git-product-release-detection.md`, Release Evidence): on the `fictional-libidn` track, `Micro 6.2` with the advisory `SUSE-FLES-Micro-6.2-1` at `T − 22d`, and `Server 16.0` with the shipped build of the same advisory, which `Server 16.0` names in no advisory of its own, without a time; on the `fictional-libunistring` track, `Server 16.0` with the changelogs of the builds that its repository `SUSE:Products:FLES:16.0:x86_64` ships, without a time |
 | `SNTL-27` | `asmith` adds `fictional-bind`, sets its track to `AFFECTED`, and adds the SUSE assessment. The IBS observations of `SNTL-27` are applied in order |
 | `SNTL-29` | `asmith` makes the Ticket non-confidential |
 | `SNTL-30` | `asmith` adds `fictional-libarchive` and sets its track to `AFFECTED` |
