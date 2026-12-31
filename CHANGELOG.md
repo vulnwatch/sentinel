@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.0](https://github.com/vulnwatch/sentinel/compare/v0.36.0...v0.37.0) (2026-12-31)
+
+
+### Features
+
+* record Git Product releases from shipped build changelogs ([#1589](https://github.com/vulnwatch/sentinel/issues/1589)) ([26653a3](https://github.com/vulnwatch/sentinel/commit/26653a371bb47c925e76b5fe2a2837fd7576829b)), refs [#1586](https://github.com/vulnwatch/sentinel/issues/1586)
+
+
+### Bug Fixes
+
+* bind the unbounded ID sets of Git release queries as one array ([#1587](https://github.com/vulnwatch/sentinel/issues/1587)) ([d124428](https://github.com/vulnwatch/sentinel/commit/d124428fad90b32bd8becfa3ff0ec6fa1fa4c296)), refs [#1585](https://github.com/vulnwatch/sentinel/issues/1585)
+
 ## [0.36.0](https://github.com/vulnwatch/sentinel/compare/v0.35.1...v0.36.0) (2026-12-30)
 
 
