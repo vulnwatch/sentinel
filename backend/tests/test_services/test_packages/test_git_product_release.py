@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -41,7 +42,7 @@ import httpx
 import pytest
 from celery.exceptions import OperationalError as KombuOperationalError
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
@@ -56,6 +57,7 @@ from app.core.enums import (
 from app.models.product import Product
 from app.models.ticket import Ticket
 from app.models.ticket_package_product import TicketPackageProduct
+from app.models.ticket_package_track import TicketPackageTrack
 from app.services import package_service, task_publication
 from app.services.packages.git_product_release import (
     GitProductReleaseCandidate,
@@ -124,6 +126,9 @@ ISSUED_Z: Final = "2024-05-30T11:34:14Z"
 ADVISORY_ID: Final = "SUSE-FLES-16.0-1"
 WAIT: Final = 5
 """Upper bound, in seconds, of every wait that is expected to finish."""
+_BEYOND_PARAMETER_LIMIT: Final = 32_768
+"""One more than the 32,767 bind parameters that asyncpg accepts in one
+statement."""
 TICKET_LOCK: Final = re.compile(r"\bFROM ticket\b.*FOR UPDATE\s*$", re.DOTALL)
 
 
@@ -377,6 +382,71 @@ class TestSelection:
                 key=lambda sibling: sibling.cpe,
             )
         )
+
+    async def test_more_tracks_than_one_statement_binds_are_enumerated(
+        self, db_session: AsyncSession
+    ) -> None:
+        """Regression (#1585): the sibling query binds the selected tracks
+        as one parameter, so a selection of more Git tracks than one
+        statement may bind enumerates every candidate with its siblings and
+        tiers, periodically and for the Ticket."""
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        own = await seed.product(current=[SERVER], historical=[SERVER_HISTORICAL])
+        released = await seed.product(current=[BCI])
+        first = await _git(seed, ticket, own)
+        await _git(
+            seed,
+            ticket,
+            released,
+            release_evidence=ProductReleaseEvidence.ADVISORY,
+            released_at=ISSUED_AT,
+        )
+        track_ids = [uuid.uuid7() for _ in range(_BEYOND_PARAMETER_LIMIT)]
+        await db_session.execute(
+            insert(TicketPackageTrack),
+            [
+                {
+                    "id": track_id,
+                    "ticket_package_id": first.package_id,
+                    "workflow_type": WorkflowType.GIT.value,
+                    "reference": f"fictional-codestream-{index}",
+                }
+                for index, track_id in enumerate(track_ids)
+            ],
+        )
+        await db_session.execute(
+            insert(TicketPackageProduct),
+            [
+                {"ticket_package_track_id": track_id, "product_id": own.id}
+                for track_id in track_ids
+            ],
+        )
+
+        periodic = await load_git_product_release_candidates(db_session)
+        of_ticket = await load_git_product_release_candidates(
+            db_session, ticket_id=ticket.id
+        )
+
+        assert of_ticket == periodic
+        assert len(periodic) == _BEYOND_PARAMETER_LIMIT + 1
+        assert {c.track_id for c in periodic} == {first.track_id, *track_ids}
+        own_repositories = (SERVER, SERVER_HISTORICAL)
+        alone = (SiblingProduct(own.cpe, own_repositories),)
+        for candidate in periodic:
+            assert candidate.ticket_id == ticket.id
+            assert candidate.product_id == own.id
+            assert candidate.repositories == own_repositories
+            assert candidate.siblings == (
+                tuple(
+                    sorted(
+                        (*alone, SiblingProduct(released.cpe, (BCI,))),
+                        key=lambda sibling: sibling.cpe,
+                    )
+                )
+                if candidate.track_id == first.track_id
+                else alone
+            )
 
 
 # ---------------------------------------------------------------------------

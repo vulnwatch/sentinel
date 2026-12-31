@@ -140,6 +140,10 @@ _FIXTURE_REPOSITORY: Final = GitRepository("pool", "example-package")
 _FIXTURE_CODESTREAM: Final = GitRepository("products", "ExampleProducts")
 _FIXTURE_BRANCH: Final = "slfo-1.2"
 
+_BEYOND_PARAMETER_LIMIT: Final = 32_768
+"""One more than the 32,767 bind parameters that asyncpg accepts in one
+statement."""
+
 # ---------------------------------------------------------------------------
 # Builders (unit)
 # ---------------------------------------------------------------------------
@@ -1242,6 +1246,27 @@ class TestSelectionConditions:
         selected = await _select(
             fake, CS_REPO, named=["pool/unrelated-fictional", f"pool/{pkg}"]
         )
+
+        assert selected == [track.id]
+        assert fake.urls == [smelt(REFERENCE)]
+
+    async def test_more_named_repositories_than_one_statement_binds_still_select(
+        self, world: GitWorld, fake: FakeGit, pkg: str
+    ) -> None:
+        """Regression (#1585): the number of `PR:` lines is not limited, so
+        the named repositories are bound as one parameter; a body that
+        names more of them than one statement may bind still selects by
+        condition 3."""
+        seed = GitSeed(world.session, world)
+        track = await seed.track(await seed.ticket(), package_name=pkg)
+        await seed.commit()
+        _lookup(fake)
+        unrelated = [
+            f"pool/unrelated-fictional-{index}"
+            for index in range(_BEYOND_PARAMETER_LIMIT)
+        ]
+
+        selected = await _select(fake, CS_REPO, named=[*unrelated, f"pool/{pkg}"])
 
         assert selected == [track.id]
         assert fake.urls == [smelt(REFERENCE)]

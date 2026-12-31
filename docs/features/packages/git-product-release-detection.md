@@ -610,7 +610,10 @@ including zstd and `sha512`, and:
 1. **Selection**: active Tickets with a CVE only; release evidence already
    recorded; excluded, EOL, ineligible, and final-track occurrences included;
    an occurrence below an IBS track excluded, also of a Product that has an
-   occurrence below a Git track.
+   occurrence below a Git track; and more selected Git tracks than the
+   database driver binds as parameters of one statement, each enumerated
+   with its sibling Products and repository tiers, periodically and for one
+   Ticket.
 2. **Product repositories**: `SUSE:Products:` and `SUSE:Updates:` names, the
    `/product` and `/update` roots, rejected names, current-first and
    historical-fallback order, architecture ordering, and a Product without a

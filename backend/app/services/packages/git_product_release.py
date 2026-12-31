@@ -52,7 +52,8 @@ from typing import Final, Literal, assert_never
 import httpx
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import func, select
+from sqlalchemy import any_, func, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -200,7 +201,9 @@ async def load_git_product_release_candidates(
     if not rows:
         return []
 
-    track_ids = {row[3] for row in rows}
+    track_ids = sorted({row[3] for row in rows})
+    # One `uuid[]` parameter, not one per track: the selection is not
+    # bounded and the driver binds at most 32,767 parameters per statement.
     sibling_rows = (
         await db.execute(
             select(
@@ -209,7 +212,10 @@ async def load_git_product_release_candidates(
                 Product.cpe,
             )
             .join(Product, Product.id == TicketPackageProduct.product_id)
-            .where(TicketPackageProduct.ticket_package_track_id.in_(track_ids))
+            .where(
+                TicketPackageProduct.ticket_package_track_id
+                == any_(literal(track_ids, ARRAY(UUID(as_uuid=True))))
+            )
         )
     ).all()
     siblings_of: dict[uuid.UUID, list[tuple[str, uuid.UUID]]] = {}
