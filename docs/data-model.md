@@ -1666,7 +1666,7 @@ that CHECK in an Alembic migration.
 | track_release | A release of the track whose source contains the Ticket CVE reached a repository of the Product | Release request acceptance time |
 | product_ga | A pool repository of the Product ships the build of a release of the track that carries the Ticket CVE, no release delivered that build to the Product's repositories, and every later build that the Product received from the track still carries it | NULL |
 | codestream_ga | The track's GA project contains the Ticket CVE, the Product received no build of the package without it, and the Product has no pool build of the track | NULL |
-| shipped_build | Below a Git track: a repository of the Product ships a source RPM of the package, or of one of its flavors, that a stable advisory of the track's Products published no earlier than their first security advisory that names the Ticket CVE | NULL |
+| shipped_build | Below a Git track: a repository of the Product ships a source RPM of the package, or of one of its flavors, that a stable advisory of the Products of the track, or of a track that covers it, published no earlier than their first security advisory that names the Ticket CVE | NULL |
 | shipped_changelog | Below a Git track: the changelog of every build of the package, or, when the repository ships none, of its flavors, that the first `SUSE:Products:` repository of the Product to ship any of them ships names the Ticket CVE | NULL |
 
 `advisory`, `track_release`, `product_ga`, and `codestream_ga` are recorded

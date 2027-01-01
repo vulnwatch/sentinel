@@ -133,7 +133,9 @@ persisted `TicketPackageProduct` rows, whatever their exclusion markers.
 The **sources** of a track are its own codestream and the codestreams of all
 tracks that cover it. A fix in any source counts for the track, because every
 Product of the track receives the package from that source too. Two tracks with
-the same Products cover each other.
+the same Products cover each other. `git-product-release-detection.md` (Track
+Advisories) also uses this relation for the sibling Products of the track's
+Product occurrences.
 
 ### Source Results
 
