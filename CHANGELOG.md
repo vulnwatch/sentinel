@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/vulnwatch/sentinel/compare/v0.37.0...v0.38.0) (2027-01-01)
+
+
+### Features
+
+* date Git shipped builds by the Products of covering tracks ([#1591](https://github.com/vulnwatch/sentinel/issues/1591)) ([65bdb3f](https://github.com/vulnwatch/sentinel/commit/65bdb3ff6e5ae0462afa89fd24d6a4408ad80f7c)), refs [#1590](https://github.com/vulnwatch/sentinel/issues/1590)
+
 ## [0.37.0](https://github.com/vulnwatch/sentinel/compare/v0.36.0...v0.37.0) (2026-12-31)
 
 
