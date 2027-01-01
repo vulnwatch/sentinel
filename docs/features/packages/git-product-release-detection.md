@@ -390,10 +390,10 @@ Verification Status](#external-contract-verification-status)).
   only through updates whose advisories, in the repositories of every sibling
   Product, do not name the Ticket CVE, has no evidence. Its occurrence keeps
   its Ticket below `Resolved` until an analyst excludes it, overrides its
-  eligibility, or decides its track. The verification found such cases only
-  below a track with a covering track, whose Products give the evidence
-  ([External Contract Verification
-  Status](#external-contract-verification-status), Covering tracks).
+  eligibility, or decides its track. The verification found no such case once
+  the Products of covering tracks are sibling Products ([External Contract
+  Verification Status](#external-contract-verification-status), Covering
+  tracks).
 - **Products without an advisory of the fix.** A Product whose repositories
   have no matching advisory, whose sibling Products have no track advisory
   that names the Ticket CVE, and whose builds do not all name it in their
@@ -444,12 +444,9 @@ Verification Status](#external-contract-verification-status)).
   that of a covering track. A Product that receives a package from two Git
   codestreams, such as SUSE Linux Micro 6.0, holds the advisories of both, and
   each counts for the occurrences below both tracks and below every track that
-  one of them covers. The Products of a track that only overlaps another one,
-  without containment, are no sibling Products of it, and neither are those of
-  a track that the occurrence's track covers. When several tracks cover a
-  track, the Products of all of them are sibling Products, as their
-  codestreams are all sources of the track (`git-track-release-detection.md`,
-  Tracks That Serve the Same Products). A shipped file is identified by its
+  one of them covers. A track that only overlaps the occurrence's track,
+  without containment, adds no sibling Products, so its advisories do not
+  date the fix. A shipped file is identified by its
   file name alone, which the release number of a build makes distinct in
   practice.
 - **Builds of one version and release.** A flavor is recognized by its version
@@ -522,9 +519,10 @@ no-match result is retained across invocations in PostgreSQL, Redis, or the
 local filesystem.
 
 Selection retains the expected Ticket, package, track, and Product of each
-occurrence, its Ticket CVE and package name, and its sibling Products.
-Together these values form the semantic locator passed to the package
-mutation boundary after I/O.
+occurrence, its Ticket CVE, and its package name, which form the semantic
+locator passed to the package mutation boundary after I/O, and its sibling
+Products, a snapshot of the selection that the local transaction does not
+revalidate.
 
 Known repository and pre-finalization per-occurrence database failures are
 converted to per-occurrence outcomes so that siblings continue.
@@ -759,15 +757,17 @@ package headers, including zstd and `sha512`, and:
 1. **Selection**: active Tickets with a CVE only; release evidence already
    recorded; excluded, EOL, ineligible, and final-track occurrences included;
    an occurrence below an IBS track excluded, also of a Product that has an
-   occurrence below a Git track; and more selected Git tracks than the
-   database driver binds as parameters of one statement, each enumerated
-   with its sibling Products and repository tiers, periodically and for one
-   Ticket; the sibling Products of a track with a covering Git track of the
-   same package, whose Product set is a proper superset, an equal set, or the
-   union of two covering tracks, neither of which gains the other's Products;
-   none from a track that only overlaps, an IBS track, a
-   Git track of another package, or a track of another Ticket; and an
-   excluded covering track or Product that still covers.
+   occurrence below a Git track; and more selected Git tracks and packages
+   than the database driver binds as parameters of one statement, each
+   enumerated with its sibling Products and repository tiers, periodically
+   and for one Ticket. **Covering tracks**: the sibling Products of a track
+   gain those of a Git track of the same package with a proper superset of
+   its Products, also when every occurrence of that track already has
+   release evidence, and nothing from one with an equal set; a track covered
+   by two tracks that only overlap each other gains the Products of both,
+   and neither of them gains the other's; a track that only overlaps, an IBS
+   track, a Git track of another package, and a track of another Ticket add
+   nothing; an excluded covering track or Product still covers.
 2. **Product repositories**: `SUSE:Products:` and `SUSE:Updates:` names, the
    `/product` and `/update` roots, rejected names, current-first and
    historical-fallback order, architecture ordering, and a Product without a
@@ -804,7 +804,8 @@ package headers, including zstd and `sha512`, and:
    covering tracks: an occurrence below a covered track whose fix time comes
    only from an advisory of a Product of the covering track, recording
    `shipped_build` with the context advisory of its covering occurrence, in
-   the same invocation as that one, and no evidence for an occurrence whose
+   the same invocation as that one and in a later one after every covering
+   occurrence has recorded its evidence, and no evidence for an occurrence whose
    Product has none below the covering track either.
 6. **Shipped changelog evidence**: a Product without `updateinfo` and one
    without any advisory naming the CVE whose every build names it, recording
@@ -1022,16 +1023,17 @@ covered the sibling Products of covering tracks:
 An end-to-end run on 2027-01-01, against a throwaway database with the real
 Product catalog and read-only toward every external source, held one Ticket
 of CVE-2023-52752 with `kernel-source` and `kernel-source-rt`. A first run
-with the sibling Products of the own track only left SUSE Linux Micro 6.1 and
+with the sibling Products of its own track only left SUSE Linux Micro 6.1 and
 Extras 6.1 below the `SUSE:SLFO:1.1` tracks without evidence, while their
 occurrences below `SUSE:SLFO:Kernel:1.0` recorded `shipped_build`. A second
 run with the sibling Products of the covering tracks recorded `shipped_build`
-for the three, with the context advisories of the covering occurrences:
+for the three occurrences, with the context advisories of the covering ones:
 `SUSE-SLE-Micro-6.0-kernel-1` and `SUSE-SLE-Micro-Extras-6.0-kernel-1` for
 `kernel-source`, `SUSE-SLE-Micro-6.0-kernel-2` for `kernel-source-rt`. A third
 run recorded nothing. The occurrences that stayed without evidence were
-those of `kernel-source-rt` below `SUSE:SLFO:1.2` and `SUSE:SLFO:1.3`, which
-no track covers.
+those of `kernel-source-rt` below `SUSE:SLFO:1.2` and `SUSE:SLFO:1.3`, whose
+Products ship no build of it: they ship the real-time kernel as the flavor
+`kernel-rt` of `kernel-source` (Accepted Limitations, Kernel live patches).
 
 No hostile document was observed. A change to a consumer of these responses
 freshly verifies representative live responses and retains sanitized fixtures
