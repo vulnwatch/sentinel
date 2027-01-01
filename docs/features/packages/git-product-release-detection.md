@@ -445,8 +445,8 @@ Verification Status](#external-contract-verification-status)).
   codestreams, such as SUSE Linux Micro 6.0, holds the advisories of both, and
   each counts for the occurrences below both tracks and below every track that
   one of them covers. A track that only overlaps the occurrence's track,
-  without containment, adds no sibling Products, so its advisories do not
-  date the fix. A shipped file is identified by its
+  without containment, adds no sibling Products, so the advisories of its
+  other Products do not date the fix. A shipped file is identified by its
   file name alone, which the release number of a build makes distinct in
   practice.
 - **Builds of one version and release.** A flavor is recognized by its version
