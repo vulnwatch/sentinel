@@ -36,7 +36,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import httpx
 import pytest
@@ -76,6 +76,7 @@ from tests.support.git_product_release import (
     MICRO,
     OCCURRENCE_FAILED,
     OTHER_GIT_REFERENCE,
+    OTHER_PACKAGE,
     PACKAGE,
     REPOSITORY_FAILED,
     RUN_COMPLETED,
@@ -393,10 +394,11 @@ class TestSelection:
     async def test_more_tracks_than_one_statement_binds_are_enumerated(
         self, db_session: AsyncSession
     ) -> None:
-        """Regression (#1585): the sibling query binds the selected tracks
-        as one parameter, so a selection of more Git tracks than one
-        statement may bind enumerates every candidate with its siblings and
-        tiers, periodically and for the Ticket."""
+        """Regression (#1585): the sibling query binds the selected
+        packages as one parameter, so a selection of more Git tracks than
+        one statement may bind enumerates every candidate with its siblings
+        and tiers, periodically and for the Ticket. The first track covers
+        every other one, so all share its sibling Products."""
         seed = Seed(db_session)
         ticket = await seed.ticket()
         own = await seed.product(current=[SERVER], historical=[SERVER_HISTORICAL])
@@ -439,21 +441,282 @@ class TestSelection:
         assert len(periodic) == _BEYOND_PARAMETER_LIMIT + 1
         assert {c.track_id for c in periodic} == {first.track_id, *track_ids}
         own_repositories = (SERVER, SERVER_HISTORICAL)
-        alone = (SiblingProduct(own.cpe, own_repositories),)
+        both = tuple(
+            sorted(
+                (
+                    SiblingProduct(own.cpe, own_repositories),
+                    SiblingProduct(released.cpe, (BCI,)),
+                ),
+                key=lambda sibling: sibling.cpe,
+            )
+        )
         for candidate in periodic:
             assert candidate.ticket_id == ticket.id
             assert candidate.product_id == own.id
             assert candidate.repositories == own_repositories
-            assert candidate.siblings == (
-                tuple(
-                    sorted(
-                        (*alone, SiblingProduct(released.cpe, (BCI,))),
-                        key=lambda sibling: sibling.cpe,
-                    )
-                )
-                if candidate.track_id == first.track_id
-                else alone
+            assert candidate.siblings == both
+
+
+# ---------------------------------------------------------------------------
+# Sibling Products of covering tracks (Testing Requirements 1 and 5)
+# ---------------------------------------------------------------------------
+
+KERNEL_REFERENCE: Final = "SUSE:FLFO:Kernel:1.0"
+MICRO_60: Final = "SUSE:Products:FLES-Micro:6.0:x86_64"
+MICRO_61: Final = "SUSE:Products:FLES-Micro:6.1:x86_64"
+
+
+def _sibling_cpes(
+    candidates: list[GitProductReleaseCandidate], occurrence: Occurrence
+) -> list[str]:
+    (candidate,) = [c for c in candidates if c.occurrence_id == occurrence.id]
+    return [sibling.cpe for sibling in candidate.siblings]
+
+
+class TestCoveringTracks:
+    async def test_proper_superset_adds_its_products(
+        self, db_session: AsyncSession
+    ) -> None:
+        """A Git track of the same package whose Products contain all of
+        the track's covers it; its Products, with their repositories,
+        become sibling Products of the covered track's occurrences."""
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        micro_61 = await seed.product(current=[MICRO_61])
+        micro_60 = await seed.product(current=[MICRO_60])
+        covered = await _git(seed, ticket, micro_61)
+        covering = await _git(seed, ticket, micro_61, reference=KERNEL_REFERENCE)
+        other = await _git(seed, ticket, micro_60, reference=KERNEL_REFERENCE)
+
+        found = await selected(db_session, covered, covering, other)
+
+        both = sorted([micro_61.cpe, micro_60.cpe])
+        assert _sibling_cpes(found, covered) == both
+        assert _sibling_cpes(found, covering) == both
+        (candidate,) = [c for c in found if c.occurrence_id == covered.id]
+        assert candidate.repositories == (MICRO_61,)
+        assert set(candidate.siblings) == {
+            SiblingProduct(micro_61.cpe, (MICRO_61,)),
+            SiblingProduct(micro_60.cpe, (MICRO_60,)),
+        }
+
+    async def test_equal_sets_change_nothing(self, db_session: AsyncSession) -> None:
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        first = await seed.product()
+        second = await seed.product()
+        occurrences = [
+            await _git(seed, ticket, product, reference=reference)
+            for reference in (GIT_REFERENCE, OTHER_GIT_REFERENCE)
+            for product in (first, second)
+        ]
+
+        found = await selected(db_session, *occurrences)
+
+        for occurrence in occurrences:
+            assert _sibling_cpes(found, occurrence) == sorted([first.cpe, second.cpe])
+
+    async def test_two_covering_tracks_add_their_union(
+        self, db_session: AsyncSession
+    ) -> None:
+        """Two tracks that each contain the track's Products both cover it;
+        they only overlap each other, so neither gains the other's."""
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        shared = await seed.product()
+        left = await seed.product()
+        right = await seed.product()
+        covered = await _git(seed, ticket, shared)
+        left_shared = await _git(seed, ticket, shared, reference=OTHER_GIT_REFERENCE)
+        await _git(seed, ticket, left, reference=OTHER_GIT_REFERENCE)
+        right_shared = await _git(seed, ticket, shared, reference=KERNEL_REFERENCE)
+        await _git(seed, ticket, right, reference=KERNEL_REFERENCE)
+
+        found = await selected(db_session, covered, left_shared, right_shared)
+
+        assert _sibling_cpes(found, covered) == sorted(
+            [shared.cpe, left.cpe, right.cpe]
+        )
+        assert _sibling_cpes(found, left_shared) == sorted([shared.cpe, left.cpe])
+        assert _sibling_cpes(found, right_shared) == sorted([shared.cpe, right.cpe])
+
+    async def test_overlap_ibs_other_package_and_other_ticket_do_not_cover(
+        self, db_session: AsyncSession
+    ) -> None:
+        """Only a Git track of the same `TicketPackage` whose Products
+        contain all of the track's covers it."""
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        own = await seed.product()
+        mine = await seed.product()
+        extra = await seed.product()
+        occurrence = await _git(seed, ticket, own)
+        await _git(seed, ticket, mine)
+        # Overlap without containment: `mine` is missing.
+        await _git(seed, ticket, own, reference=OTHER_GIT_REFERENCE)
+        await _git(seed, ticket, extra, reference=OTHER_GIT_REFERENCE)
+        # Supersets below an IBS track, a Git track of another package, and
+        # the same package and codestream of another Ticket.
+        for product in (own, mine, extra):
+            await seed.occurrence(ticket, product, reference=IBS_REFERENCE)
+            await _git(
+                seed,
+                ticket,
+                product,
+                package_name=OTHER_PACKAGE,
+                reference=KERNEL_REFERENCE,
             )
+        other_ticket = await seed.ticket()
+        for product in (own, mine, extra):
+            await _git(seed, other_ticket, product, reference=KERNEL_REFERENCE)
+
+        found = await selected(db_session, occurrence)
+
+        assert _sibling_cpes(found, occurrence) == sorted([own.cpe, mine.cpe])
+
+    @pytest.mark.parametrize(
+        "excluded",
+        [
+            pytest.param("track", id="excluded-track"),
+            pytest.param("product", id="excluded-product"),
+        ],
+    )
+    async def test_excluded_covering_track_or_product_still_covers(
+        self, db_session: AsyncSession, excluded: Literal["track", "product"]
+    ) -> None:
+        seed = Seed(db_session)
+        ticket = await seed.ticket()
+        micro_61 = await seed.product(current=[MICRO_61])
+        micro_60 = await seed.product(current=[MICRO_60])
+        covered = await _git(seed, ticket, micro_61)
+        await _git(
+            seed,
+            ticket,
+            micro_61,
+            reference=KERNEL_REFERENCE,
+            excluded=excluded if excluded == "track" else None,
+        )
+        await _git(
+            seed,
+            ticket,
+            micro_60,
+            reference=KERNEL_REFERENCE,
+            excluded=excluded if excluded == "product" else None,
+        )
+
+        found = await selected(db_session, covered)
+
+        assert _sibling_cpes(found, covered) == sorted([micro_61.cpe, micro_60.cpe])
+
+    async def _kernel_world(
+        self, world: ReleaseWorld, *, covering: bool, ships_fix: bool = True
+    ) -> tuple[Occurrence, list[Occurrence], ProductServer]:
+        """The topology of #1590: `micro_61` below `GIT_REFERENCE` and,
+        when `covering`, below `KERNEL_REFERENCE` with `micro_60`. Only an
+        advisory of `micro_60` names the CVE; a later update publishes
+        build `2.1` with one issued time to both Products, whose advisory
+        of `micro_61` does not name it. `micro_61` ships its first build
+        `0.1`, whose changelog does not name the CVE, and, when
+        `ships_fix`, build `2.1`, whose changelog does."""
+        seed = Seed(world.session, world)
+        ticket = await seed.ticket()
+        micro_61 = await seed.product(current=[MICRO_61])
+        micro_60 = await seed.product(current=[MICRO_60])
+        covered = await _git(seed, ticket, micro_61)
+        others = []
+        if covering:
+            others = [
+                await _git(seed, ticket, micro_61, reference=KERNEL_REFERENCE),
+                await _git(seed, ticket, micro_60, reference=KERNEL_REFERENCE),
+            ]
+        await seed.commit()
+        assert covered.cve_id is not None
+        later = ISSUED + 86_400
+        repositories = ProductServer()
+        repositories.add(
+            MICRO_60,
+            updateinfo=updates(
+                security("SUSE-FLES-Micro-6.0-1", covered.cve_id, release="1.1"),
+                security(
+                    "SUSE-FLES-Micro-6.0-2",
+                    "CVE-2024-10001",
+                    release="2.1",
+                    issued=later,
+                ),
+            ),
+        )
+        builds = {build(release="0.1"): fixes()}
+        if ships_fix:
+            builds[build(release="2.1")] = fixes(covered.cve_id)
+        repositories.ship(
+            MICRO_61,
+            builds,
+            updateinfo=updates(
+                security(
+                    "SUSE-FLES-Micro-6.1-2",
+                    "CVE-2024-10001",
+                    release="2.1",
+                    issued=later,
+                )
+            ),
+        )
+        return covered, others, repositories
+
+    async def test_covered_track_records_the_shipped_build_of_the_covering_one(
+        self, world: ReleaseWorld
+    ) -> None:
+        """Regression (#1590): the fix time comes only from an advisory of
+        a Product of the covering track; the covered occurrence records
+        `shipped_build` in the same invocation as its covering occurrence,
+        with the same context advisory."""
+        covered, (covering, micro_60), repositories = await self._kernel_world(
+            world, covering=True
+        )
+
+        result = await _reconcile(world, repositories, covered, covering, micro_60)
+
+        assert result == _summary(selected=3, updated=3)
+        assert await release_evidence(world, covered) == "shipped_build"
+        assert await release_evidence(world, covering) == "shipped_build"
+        events = await events_of(world, covered.ticket_id)
+        assert sorted(events, key=repr) == sorted(
+            [
+                released_event(micro_60, "SUSE-FLES-Micro-6.0-1", ISSUED_Z),
+                released_event(covering, "SUSE-FLES-Micro-6.0-2", None),
+                released_event(covered, "SUSE-FLES-Micro-6.0-2", None),
+            ],
+            key=repr,
+        )
+
+    async def test_no_covering_track_records_nothing(self, world: ReleaseWorld) -> None:
+        """The same repositories without the covering track: no advisory of
+        the track's own Products names the fix, and the first build lacks
+        it in its changelog, so nothing is recorded (Accepted Limitations,
+        Fix without an advisory after the first shipment)."""
+        covered, _others, repositories = await self._kernel_world(world, covering=False)
+
+        result = await _reconcile(world, repositories, covered)
+
+        assert result == _summary(selected=1, no_op=1)
+        assert await release_evidence(world, covered) is None
+        assert repositories.requested(MICRO_60, "updateinfo") == 0
+        assert repositories.header_requests(MICRO_61) == 1
+
+    async def test_product_without_evidence_below_the_covering_track_either(
+        self, world: ReleaseWorld
+    ) -> None:
+        """A Product that ships no qualifying build has no evidence below
+        the covering track, and none below the covered one."""
+        covered, (covering, _micro_60), repositories = await self._kernel_world(
+            world, covering=True, ships_fix=False
+        )
+
+        result = await _reconcile(world, repositories, covered, covering)
+
+        assert result == _summary(selected=2, no_op=2)
+        assert await release_evidence(world, covered) is None
+        assert await release_evidence(world, covering) is None
+        assert await events_of(world, covered.ticket_id) == []
 
 
 # ---------------------------------------------------------------------------

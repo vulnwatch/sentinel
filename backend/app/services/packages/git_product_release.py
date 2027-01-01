@@ -11,7 +11,8 @@ catch-up of `detect_git_product_releases`:
   selection: occurrences without release evidence below a Git track of an
   active Ticket with a CVE, each with its semantic locator, the Ticket
   CVE, the package name, its Product's CPE and Product repositories, and
-  the sibling Products of its track with theirs. VA exclusion, lifecycle,
+  its sibling Products (those of its track and of every Git track of the
+  same package that covers it) with theirs. VA exclusion, lifecycle,
   EOL, eligibility, affectedness, and delivery never narrow the scope.
 - `reconcile_git_product_releases()` is the I/O orchestration and never
   takes a lock. One `GitProductExaminations` serves both stages (each
@@ -120,8 +121,9 @@ class GitProductReleaseCandidate:
     semantic locator; `product_id` and `product_cpe` identify the catalog
     Product. `repositories` are the qualified Product repositories of the
     Product in tier order; `siblings` are the Products of every occurrence
-    below the track, this one included, in ascending code-point order of
-    CPE (Track Advisories).
+    below the track, this one included, and below every Git track of the
+    same package that covers it, in ascending code-point order of CPE
+    (Track Advisories).
     """
 
     occurrence_id: uuid.UUID
@@ -167,8 +169,9 @@ async def load_git_product_release_candidates(
     track with `workflow_type = git` of an active Ticket that has a CVE;
     with `ticket_id`, only that Ticket's occurrences (none for a missing,
     inactive, or CVE-less Ticket). The sibling Products of a track are the
-    Products of all its occurrences, whatever their exclusion,
-    eligibility, lifecycle, or release evidence. A repository association
+    Products of all its occurrences and of those of every Git track of the
+    same package that covers it, whatever their exclusion, eligibility,
+    lifecycle, or release evidence. A repository association
     is current when its `catalog_last_seen_at` equals the latest complete
     catalog snapshot (`MAX(Product.catalog_last_seen_at)`), otherwise
     historical. Database exceptions propagate.
@@ -206,28 +209,44 @@ async def load_git_product_release_candidates(
     if not rows:
         return []
 
-    track_ids = sorted({row[3] for row in rows})
-    # One `uuid[]` parameter, not one per track: the selection is not
-    # bounded and the driver binds at most 32,767 parameters per statement.
-    sibling_rows = (
+    package_ids = sorted({row[2] for row in rows})
+    # Every occurrence of every Git track of the selected packages: the
+    # selected tracks and the tracks that can cover them. One `uuid[]`
+    # parameter, not one per package: the selection is not bounded and the
+    # driver binds at most 32,767 parameters per statement.
+    occurrence_rows = (
         await db.execute(
             select(
+                TicketPackageTrack.ticket_package_id,
                 TicketPackageProduct.ticket_package_track_id,
                 TicketPackageProduct.product_id,
                 Product.cpe,
             )
+            .select_from(TicketPackageProduct)
+            .join(
+                TicketPackageTrack,
+                TicketPackageTrack.id == TicketPackageProduct.ticket_package_track_id,
+            )
             .join(Product, Product.id == TicketPackageProduct.product_id)
             .where(
-                TicketPackageProduct.ticket_package_track_id
-                == any_(literal(track_ids, ARRAY(UUID(as_uuid=True))))
+                TicketPackageTrack.ticket_package_id
+                == any_(literal(package_ids, ARRAY(UUID(as_uuid=True)))),
+                TicketPackageTrack.workflow_type == WorkflowType.GIT.value,
             )
         )
     ).all()
-    siblings_of: dict[uuid.UUID, list[tuple[str, uuid.UUID]]] = {}
-    for track_id, product_id, cpe in sibling_rows:
-        siblings_of.setdefault(track_id, []).append((cpe, product_id))
+    cpe_of = {product_id: cpe for _, _, product_id, cpe in occurrence_rows}
+    siblings_of = _sibling_products(
+        (
+            (package_id, track_id, product_id)
+            for package_id, track_id, product_id, _ in occurrence_rows
+        ),
+        tracks={row[3] for row in rows},
+    )
 
-    product_ids = {product_id for _, product_id, _ in sibling_rows}
+    product_ids = {
+        product_id for members in siblings_of.values() for product_id in members
+    }
     snapshot = select(func.max(Product.catalog_last_seen_at)).scalar_subquery()
     repositories = (
         await db.execute(
@@ -249,12 +268,17 @@ async def load_git_product_release_candidates(
         )
         for product_id in product_ids
     }
+    by_members: dict[frozenset[uuid.UUID], tuple[SiblingProduct, ...]] = {}
+    for members in siblings_of.values():
+        if members not in by_members:
+            by_members[members] = tuple(
+                SiblingProduct(cpe=cpe, repositories=ordered[product_id])
+                for cpe, product_id in sorted(
+                    (cpe_of[product_id], product_id) for product_id in members
+                )
+            )
     siblings = {
-        track_id: tuple(
-            SiblingProduct(cpe=cpe, repositories=ordered[product_id])
-            for cpe, product_id in sorted(members)
-        )
-        for track_id, members in siblings_of.items()
+        track_id: by_members[members] for track_id, members in siblings_of.items()
     }
 
     return [
@@ -281,6 +305,42 @@ async def load_git_product_release_candidates(
             package_name,
         ) in rows
     ]
+
+
+def _sibling_products(
+    occurrences: Iterable[tuple[uuid.UUID, uuid.UUID, uuid.UUID]],
+    *,
+    tracks: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+    """The sibling Product IDs of each of `tracks` (Track Advisories).
+
+    `occurrences` are the `(package, track, Product)` IDs of every
+    occurrence below every Git track of the packages of `tracks`. The
+    sibling Products of a track are its own Products and those of every
+    other Git track of the same package whose Products contain all of its
+    own, which covers it (git-track-release-detection.md, Tracks That
+    Serve the Same Products). Tracks with equal Product sets cover each
+    other and add nothing, so coverage compares the distinct Product sets
+    of each package rather than its tracks.
+    """
+    products_of: dict[uuid.UUID, set[uuid.UUID]] = {}
+    package_of: dict[uuid.UUID, uuid.UUID] = {}
+    for package_id, track_id, product_id in occurrences:
+        products_of.setdefault(track_id, set()).add(product_id)
+        package_of[track_id] = package_id
+    sets_of: dict[uuid.UUID, set[frozenset[uuid.UUID]]] = {}
+    for track_id, members in products_of.items():
+        sets_of.setdefault(package_of[track_id], set()).add(frozenset(members))
+
+    siblings: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
+    for track_id in tracks:
+        own = frozenset(products_of[track_id])
+        covered = set(own)
+        for other in sets_of[package_of[track_id]]:
+            if other > own:
+                covered |= other
+        siblings[track_id] = frozenset(covered)
+    return siblings
 
 
 async def reconcile_git_product_releases(

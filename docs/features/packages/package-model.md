@@ -124,8 +124,8 @@ Delivery progress is tracked independently from affectedness:
   repositories, a release build that the product's GA pool ships, the
   codestream's GA project, or, for a Git track, a build of the package or of
   one of its flavors that the product's repositories ship and that an advisory
-  of the track's Products published no earlier than the first advisory of the
-  fix
+  of the Products of the track, or of a track that covers it, published no
+  earlier than the first advisory of the fix
 
 The `delivery_status` is persisted as a column (not computed from request-action
 joins at query time) because request reconciliation, presentation, and anomaly
@@ -714,11 +714,14 @@ ship:
   its issued time, the time of the update's build, which precedes its
   publication.
 - `shipped_build`: a repository of the Product ships a source RPM of the
-  package, or of one of its flavors, that a stable advisory of the track's
-  Products published no earlier than their first security advisory that names
-  the Ticket CVE; `released_at` stays `NULL`. It covers the Products, such as
-  container base images, that publish no advisory of their own, and those
-  that ship a package only through its flavors.
+  package, or of one of its flavors, that a stable advisory of the Products of
+  the track, or of a track that covers it
+  (`git-track-release-detection.md`, Tracks That Serve the Same Products),
+  published no earlier than their first security advisory that names the
+  Ticket CVE; `released_at` stays `NULL`. It covers the Products, such as
+  container base images, that publish no advisory of their own, those that
+  ship a package only through its flavors, and those below a track whose
+  codestream SMELT lists although the fix reaches them from a covering one.
 - `shipped_changelog`: the changelog of every build of the package, or, when
   the repository ships none, of its flavors, that the first `SUSE:Products:`
   repository of the Product to ship any of them ships names the Ticket CVE;

@@ -128,7 +128,7 @@ ShippedChangelogOutcome = ShippedChangelogEvidence | NoEvidence | EvidenceFailur
 
 @dataclass(frozen=True, slots=True)
 class SiblingProduct:
-    """One sibling Product of a track: its CPE and its Product
+    """One sibling Product of an occurrence: its CPE and its Product
     repositories in tier order."""
 
     cpe: str
@@ -189,8 +189,8 @@ async def evaluate_shipped_build(
     """The shipped build evidence of one occurrence whose advisory
     evidence completed without a match (Shipped Build Evidence, Decision).
 
-    `siblings` are the sibling Products of the occurrence's track, its own
-    Product included, in ascending code-point order of CPE; `repositories`
+    `siblings` are the occurrence's sibling Products, its own Product
+    included, in ascending code-point order of CPE; `repositories`
     are the occurrence's own Product repositories in tier order.
     """
     track, snapshots, failures = await _track_advisories(
